@@ -103,8 +103,7 @@ def prepare(work):
     phase('下载并校验应用核心及运行库', 0.15)
     cache = work / 'downloads'; cache.mkdir(exist_ok=True)
     core = download(shared.CORE['url'], shared.CORE['sha256'], cache)
-    target = work / 'zx300-remix-full.zip'
-    if not target.exists(): assemble(core, target, cache)
+    target = shared.prepare_cached(core, work, cache)
     phase('校验完整安装包', 0.75)
     inspect(target)
     event('package', path=str(target), detail='完整安装包已校验，可在安装时复用。')

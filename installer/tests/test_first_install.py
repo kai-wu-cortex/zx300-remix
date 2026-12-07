@@ -29,6 +29,30 @@ class Bundles(unittest.TestCase):
   with self.assertRaises(ValueError):a.inspect(self.make('dev/block/boot'),False)
  def test_download_requires_https(self):
   with self.assertRaises(ValueError):a.download('http://example.test/file','a'*64,self.root)
+ def test_prepared_cache_tracks_core_and_preserves_old_packages(self):
+  core=self.make();legacy=self.root/'zx300-remix-full.zip';legacy.write_bytes(b'old recovery package')
+  with patch.object(a,'RUNTIME_REQUIRED',[]):
+   first=a.prepare_cached(core,self.root,self.root)
+   self.assertEqual(first,a.prepare_cached(core,self.root,self.root))
+   with zipfile.ZipFile(core) as z:payload={n:z.read(n) for n in z.namelist()}
+   m=json.loads(payload['manifest.json']);m['version']='next';payload['manifest.json']=json.dumps(m).encode()
+   with zipfile.ZipFile(core,'w') as z:
+    for n,data in payload.items():z.writestr(n,data)
+   second=a.prepare_cached(core,self.root,self.root)
+   self.assertNotEqual(first,second);self.assertTrue(first.exists())
+   self.assertEqual(a.inspect(second)['source_core_sha256'],a.file_sha(core))
+   self.assertEqual(legacy.read_bytes(),b'old recovery package')
+ def test_self_consistent_but_wrong_cached_core_rejected(self):
+  core=self.make()
+  with patch.object(a,'RUNTIME_REQUIRED',[]):
+   target=a.prepare_cached(core,self.root,self.root)
+   with zipfile.ZipFile(target) as z:payload={n:z.read(n) for n in z.namelist()}
+   m=json.loads(payload['manifest.json']);n=next(iter(m['files']))
+   payload['payload/'+n]=b'bad';m['files'][n]['sha256']=a.sha(b'bad')
+   payload['manifest.json']=json.dumps(m).encode()
+   with zipfile.ZipFile(target,'w') as z:
+    for n,data in payload.items():z.writestr(n,data)
+   with self.assertRaisesRegex(ValueError,'pinned core'):a.prepare_cached(core,self.root,self.root)
  def test_assemble_extracts_only_pinned_regular_members(self):
   data=b'library';buf=io.BytesIO()
   with tarfile.open(fileobj=buf,mode='w:gz') as tar:

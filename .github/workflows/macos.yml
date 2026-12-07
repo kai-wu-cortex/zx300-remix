@@ -23,13 +23,13 @@ jobs:
       - name: Validate relocated bundle without external Python or ADB
         run: |
           mkdir -p "$RUNNER_TEMP/ZX300 中文 空格"
-          ditto "dist/0.3.0-macos-preview.1/ZX300 Remix Installer.app" "$RUNNER_TEMP/ZX300 中文 空格/ZX300 Remix Installer.app"
+          ditto "dist/0.3.1-preview.1/ZX300 Remix Installer.app" "$RUNNER_TEMP/ZX300 中文 空格/ZX300 Remix Installer.app"
           codesign --verify --deep --strict "$RUNNER_TEMP/ZX300 中文 空格/ZX300 Remix Installer.app"
           env PATH=/usr/bin:/bin PYTHONHOME=/not-present PYTHONPATH=/not-present "$RUNNER_TEMP/ZX300 中文 空格/ZX300 Remix Installer.app/Contents/MacOS/ZX300Installer" --self-test
       - uses: actions/upload-artifact@v4
         with:
           name: macos-installer-${{ matrix.os }}
           path: |
-            dist/0.3.0-macos-preview.1/*.zip
-            dist/0.3.0-macos-preview.1/SHA256SUMS
+            dist/0.3.1-preview.1/*.zip
+            dist/0.3.1-preview.1/SHA256SUMS
           if-no-files-found: error

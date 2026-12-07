@@ -1,6 +1,6 @@
 # macOS 图形化安装器
 
-版本：0.3.0-macos-preview.1，SwiftUI 原生 App，macOS 13 或更新，通用二进制支持 Apple Silicon / Intel。App 内置 Python 3.14.10 和 ADB 37.0.3，无需 Homebrew、Python、Android SDK 或命令行配置。后续应用组件需要联网下载。
+版本：0.3.1-preview.1，SwiftUI 原生 App，macOS 13 或更新，通用二进制支持 Apple Silicon / Intel。App 内置 Python 3.14.10 和 ADB 37.0.3，无需 Homebrew、Python、Android SDK 或命令行配置。后续应用组件需要联网下载。
 
 ## 支持边界：请先读这一段
 
@@ -12,7 +12,7 @@
 
 ## 使用
 
-1. 下载 Release 的 `zx300-remix-macos-universal-0.3.0-macos-preview.1.zip` 并解压，将 **ZX300 Remix Installer.app** 放入“应用程序”或自己的可写目录。
+1. 下载 Release 的 `zx300-remix-macos-universal-0.3.1-preview.1.zip` 并解压，将 **ZX300 Remix Installer.app** 放入“应用程序”或自己的可写目录。
 2. 打开 App。连接播放器，暂停音频、开启 ADB 并关闭大容量存储，然后点“检查设备”。多台 ADB 设备、错误机型、固件接口不匹配都会停止。
 3. 选择已经保存的原厂备份文件夹。程序只能检查目录非空，不能证明原厂分区备份完整或一定可恢复。
 4. 选择工作目录，或保留默认的 `~/Library/Application Support/ZX300 Remix/Installer`。“准备安装包”可以提前联网下载和校验；安装时也会自动准备。
@@ -38,3 +38,5 @@
 自动化测试覆盖无 ADB/多设备拒绝、缺少备份与确认拒绝、同目录互斥、错误设备恢复拒绝、事务写入顺序和不重复重启。构建过程执行内置 Python 的导入、SSL/LZMA 与 ADB version 自检，不发送 USB 指令。Apple Silicon / Intel 的界面与实机刷写结果以 Release 的 VALIDATION.json 为准，不能把模拟测试描述成新设备完整实测。
 
 开发者通过 `./script/build_and_run.sh` 构建并运行，`--preview` 打开不接触设备的界面预览，`--verify` 检查启动进程。`python3 scripts/package_macos.py` 生成通用 App 和 ZIP。运行库锁定见 `installer/macos/runtime.lock.json`。
+
+本版安装包缓存按核心 SHA256 独立保存并重新校验，避免复用旧的完整安装包；旧包保留供旧安装记录恢复。已安装 Remix 的设备仍不会被首次安装流程覆盖。

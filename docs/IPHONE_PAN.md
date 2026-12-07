@@ -33,6 +33,6 @@ Apple 的说明：[通过蓝牙连接个人热点](https://support.apple.com/en-
 ZX300_BTSTACK=/path/to/pinned/btstack python3 -m unittest discover -s tests -p 'test_pan_*.py' -v
 ```
 
-构建可指定 `ZX300_BTSTACK` 和 `ZX300_PAN_OUT`，仍强制校验依赖提交。该变更尚未替换已发布 Mac/Windows 安装器所锁定的旧 core 包；源码支持和用户本机更新不代表旧 Release 已包含它。
+构建可指定 `ZX300_BTSTACK` 和 `ZX300_PAN_OUT`，仍强制校验依赖提交。v0.3.1-preview.1 的核心包及 Mac/Windows 安装器已锁定本次更新。旧版 Release 不包含此更新；首次安装器不会覆盖已安装的 Remix。
 
 本次设备备份在 `/system/vendor/rockbox-zx300/before-iphone-pan-v1`。回退需先暂停 PAN 服务，再还原该目录的 `client`、`service.sh` 和 `sony-cloud-body.js` 到原路径，并重新载入 UI；不删除账号或配对密钥。不要在 PAN 客户端运行时覆盖原可执行文件。

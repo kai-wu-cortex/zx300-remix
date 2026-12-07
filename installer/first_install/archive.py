@@ -63,6 +63,7 @@ def deb_data(path):
 
 def assemble(core,out,cache):
  m=inspect(core,False);m['kind']='first-install-complete'
+ m['source_core_sha256']=file_sha(core)
  runtime=m['runtime'];by_package={}
  for n,s in runtime['files'].items():by_package.setdefault(s['package'],[]).append((n,s))
  out=Path(out)
@@ -87,3 +88,18 @@ def assemble(core,out,cache):
  finally:
   if partial.exists():partial.unlink()
  return out
+
+def prepare_cached(core,directory,cache):
+ # A fixed filename could silently reuse a valid but obsolete full package.
+ # Bind the cache to the complete core digest, and verify its provenance and
+ # payloads before reuse. Preserve old packages for recovery of old journals.
+ digest=file_sha(core);expected=inspect(core,False)
+ target=Path(directory)/('zx300-remix-full-'+digest+'.zip')
+ if not target.exists():assemble(core,target,cache)
+ actual=inspect(target)
+ if (actual.get('source_core_sha256')!=digest or
+     actual.get('version')!=expected.get('version') or
+     actual.get('runtime')!=expected.get('runtime') or
+     any(actual['files'].get(n)!=spec for n,spec in expected['files'].items())):
+  raise ValueError('Cached full package does not match the pinned core')
+ return target

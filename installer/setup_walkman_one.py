@@ -7,13 +7,13 @@ attempt is NEVER automatically retried. Existing stock backups are required.
 from pathlib import Path
 import argparse, ctypes, gzip, hashlib, importlib.util, io, json, os, re, shutil
 import subprocess, sys, tarfile, time
-from first_install.archive import download, inspect, file_sha, assemble
+from first_install.archive import download, inspect, file_sha, assemble, prepare_cached
 from first_install.layout import MODEL_IDS
 from remix import require
 HERE=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('remix_full_cli',HERE/'first_install.py')
 full=importlib.util.module_from_spec(spec);spec.loader.exec_module(full)
-CORE={'url':'https://github.com/kai-wu-cortex/zx300-remix/releases/download/v0.2.0-preview.1/zx300-remix-core-0.2.0-preview.1.zip','sha256':'87a301086c7352252f8b47806677c9fa6506db6bfa61a9dbaaaacc674b9fd8f5'}
+CORE={'url':'https://github.com/kai-wu-cortex/zx300-remix/releases/download/v0.3.1-preview.1/zx300-remix-core-0.3.1-preview.1.zip','sha256':'18f259d4f05ff5c9c81de0cd5e2f58266aa812f2c775c3992afc9c3f53566e7c'}
 SCSI={'url':'https://www.rockbox.org/realwiki/pub/Main/SonyNWDestTool/scsitool-nwz-v27.exe','sha256':'71893c46299d0465cad41c8dcd4fcf630e003e578648b32512760ef4a43e284a'}
 UPG_SHA='0e1a4ccc1b2970e63551fb20e802df058e0c3cc3633aee2650346dccd62e981b'
 TOKEN_FILE='.zx300-remix-setup-token'
@@ -80,10 +80,8 @@ def overlay(destination):
 def prepare(out,core):
  cache=out/'downloads';cache.mkdir(exist_ok=True)
  core=Path(core) if core else download(CORE['url'],CORE['sha256'],cache)
- require(file_sha(core)==CORE['sha256'],'This bootstrap requires the pinned v0.2 core package')
- target=out/'zx300-remix-full.zip'
- if not target.exists():assemble(core,target,cache)
- inspect(target)
+ require(file_sha(core)==CORE['sha256'],'This bootstrap requires the pinned core package for this release')
+ target=prepare_cached(core,out,cache)
  lock=json.loads((HERE/'first_install/bootstrap.lock.json').read_text())['walkman-one']
  for role in ['install','uninstall']:
   s=lock[role];src=download(s['url'],s['sha256'],cache)

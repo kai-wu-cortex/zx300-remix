@@ -181,7 +181,7 @@ struct InstallerView: View {
                     Label("macOS 原生安装器", systemImage: "desktopcomputer").font(.caption)
                     Text("内置 Python 与 ADB\n无需配置命令行环境").font(.caption).foregroundStyle(.secondary).lineSpacing(4)
                     Divider()
-                    Text("0.3.0 · 实验预览版").font(.caption2).foregroundStyle(.secondary)
+                    Text("0.3.1 · 实验预览版").font(.caption2).foregroundStyle(.secondary)
                 }.padding(.bottom, 20)
             }.padding(.horizontal, 22).frame(width: 190).background(Color(nsColor: .windowBackgroundColor))
             Divider()

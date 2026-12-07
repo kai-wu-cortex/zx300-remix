@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'installer'))
 from first_install.archive import download, file_sha
 
-VERSION = '0.2.2-windows-preview.1'
+VERSION = '0.3.1-preview.1'
 
 
 def extract_runtime(archive, destination, selected=None):

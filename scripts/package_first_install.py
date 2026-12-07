@@ -4,7 +4,7 @@ from pathlib import Path,PurePosixPath
 import argparse,io,json,hashlib,subprocess,sys,tarfile,zipfile,re
 R=Path(__file__).resolve().parents[1];sys.path.insert(0,str(R/'installer'))
 from first_install.archive import inspect,sha
-p=argparse.ArgumentParser();p.add_argument('--build-workspace',type=Path,required=True);p.add_argument('--native',type=Path,required=True);p.add_argument('--out',type=Path,required=True);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--build-workspace',type=Path,required=True);p.add_argument('--native',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--pan-client',type=Path);a=p.parse_args()
 w=a.build_workspace.resolve();files={};B='system/vendor/rockbox-zx300/'
 def add(n,data,mode=0o644):
  if n in files:raise ValueError('Duplicate '+n)
@@ -14,7 +14,7 @@ for name in ['launcher','supervisor','sony-qt-probe-patch','sony-probe-send','wi
  copy(B+name,a.native/name,0o755)
 for name,source in {'run.sh':'zx300_run.sh','sony-handoff.sh':'zx300_sony_handoff.sh','sony-cloud-entry.sh':'zx300_sony_cloud_entry.sh','autostart.sh':'zx300_autostart.sh'}.items():copy(B+name,R/'tools'/source,0o755)
 for dest,source in {'cloud-player':'cloud-player','state':'state','btmw-handoff':'btmw-handoff'}.items():copy(B+'network/'+dest,a.native/source,0o755)
-copy(B+'network/client',w/'build/pan-r22/zx300-pan-client',0o755)
+copy(B+'network/client',a.pan_client or w/'build/pan-r22/zx300-pan-client',0o755)
 copy(B+'network/cloud-music',a.native/'cloud-music',0o755)
 copy(B+'wiliwili-network-probe',a.native/'wiliwili-network-probe',0o755)
 for dest,source in {'networkctl.sh':'networkctl.sh','service.sh':'network_service.sh','restore.sh':'network_restore.sh','watchdog.sh':'network_watchdog.sh','worker.sh':'worker.sh','dhcp-hook.sh':'dhcp_hook.sh'}.items():copy(B+'network/'+dest,R/'tools/pan'/source,0o755)
@@ -74,7 +74,7 @@ for tree,prefix in [(w/'build/pan-r22/btstack','BTstack'),(w/'build/pan-r22/curl
 # Dependency copyright files from the validated runtime, excluding any state.
 for f in (w/'build/wiliwili-zx300/runtime/licenses').iterdir():
  if f.is_file() and not f.name.endswith('.copyright'):copy('contents/.wiliwili-zx300/licenses/'+re.sub(r'[^A-Za-z0-9._+-]','_',f.name),f)
-m={'schema':2,'kind':'first-install-core','version':'0.2.0-preview.1','runtime':json.loads((R/'installer/first_install/runtime.lock.json').read_text()),'files':{}}
+m={'schema':2,'kind':'first-install-core','version':'0.3.1-preview.1','source_commit':subprocess.check_output(['git','rev-parse','HEAD'],cwd=R,text=True).strip(),'runtime':json.loads((R/'installer/first_install/runtime.lock.json').read_text()),'files':{}}
 a.out.parent.mkdir(parents=True,exist_ok=True)
 with zipfile.ZipFile(a.out,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
  for n,(data,mode) in sorted(files.items()):z.writestr('payload/'+n,data);m['files'][n]={'mode':mode,'size':len(data),'sha256':sha(data)}
