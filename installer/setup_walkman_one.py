@@ -115,10 +115,12 @@ def wait_adb(adb,state,timeout):
   require(len(serials)<=1,'Disconnect other ADB devices before continuing; no automatic device selection.')
   if serials:
    d=full.FullDevice(serials[0],adb)
+   d.shell_timeout=10
    try:
     # Only read commands until the staged challenge and physical model match.
     require(d.shell('cat /contents/'+TOKEN_FILE)==state['token'],'Different device')
     require(full.check(d)==state['model'],'Physical model changed')
+    d.shell_timeout=900
     return d
    except (ValueError,subprocess.SubprocessError):pass
   if time.monotonic()-last_notice>20:
@@ -128,13 +130,18 @@ def wait_adb(adb,state,timeout):
 
 def wait_activation(d,timeout):
  deadline=time.monotonic()+timeout
+ d.shell_timeout=10
+ last_notice=0
  while time.monotonic()<deadline:
   try:
    d.shell('test -f /data/zx300-remix-first/complete && test ! -f /data/zx300-remix-first/rolled-back')
    d.shell('for pf in /tmp/zx300-launcher.pid /tmp/zx300-wiliwili/pid; do test -s "$pf" || exit 1; read p < "$pf"; case "$p" in '+"''|*[!0-9]*) exit 1;; esac; kill -0 \"$p\" || exit 1; done")
    d.shell(full.B+' grep -l libzx300_display_r7.so /proc/[0-9]*/maps >/dev/null')
+   d.shell_timeout=900
    return
   except (ValueError,subprocess.SubprocessError):time.sleep(3)
+  if time.monotonic()-last_notice>20:
+   print('Waiting for Remix services after the activation reboot...',flush=True);last_notice=time.monotonic()
  raise ValueError('Installation completed, but startup verification timed out. Keep the setup folder and inspect the player; firmware will not be reflashed on resume.')
 
 def run(a):

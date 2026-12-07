@@ -11,7 +11,7 @@ HERE=Path(__file__).resolve().parent
 class FullDevice(Device):
  def shell(self,command):
   wrapped='( '+command+'\n); rc=$?; echo __ZXREMIX_RC_${rc}__'
-  p=subprocess.run(self.prefix+['shell',wrapped],capture_output=True,text=True,timeout=900)
+  p=subprocess.run(self.prefix+['shell',wrapped],capture_output=True,text=True,timeout=getattr(self,'shell_timeout',900))
   text=p.stdout.replace('\r','')
   require(p.returncode==0 and text.rstrip().endswith('__ZXREMIX_RC_0__'),'Device transaction stopped: '+(text+p.stderr)[-1200:])
   return text.rsplit('__ZXREMIX_RC_',1)[0].strip()
