@@ -2,7 +2,8 @@
 
 - 安装器：51 项本地单元测试通过，覆盖包拒绝、备份、事务回退和独立运行环境。
 - 下载/账号/缓存：8 项回归通过，含真实本地 TLS 中断响应、Range 续传及错误区间拒绝。
-- PAN 控制：5 项通过；宿主机另有 2 项依赖 BTstack 的 SDP 测试跳过，不能算通过。
+- PAN 控制：5 项通过；补充指定锁定 BTstack 源码后，2 项 SDP 测试也已通过。
+- C 原生回归：API、离线缓存、预取、Sony/PAN PCM、环形缓冲和重采样通过 ASan/UBSan 检查；SBC 编码头与大小检查通过。
 - 网易云 QML：87 passed / 0 failed（包含 setup/cleanup），覆盖歌词、连拼、封面缓存、输出选单和触控；Linux Qt 离屏结果不等同于硬件帧率。
 - 本次重新构建 launcher、cloud-player、cloud-music、控制桥和普通 PAN/PAN+A2DP 两个 ARM 客户端；AstraPod/wiliwili 应用二进制沿用上版锁定产物。
 - Mac 通用包及 Windows 内置运行环境的构建、签名校验和跨平台 CI 结果以 Release 的 VALIDATION.json 为准；其中记录提交及产物来源，不包含设备隐私日志。

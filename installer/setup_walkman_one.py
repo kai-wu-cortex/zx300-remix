@@ -13,7 +13,7 @@ from remix import require
 HERE=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('remix_full_cli',HERE/'first_install.py')
 full=importlib.util.module_from_spec(spec);spec.loader.exec_module(full)
-CORE={'url':'https://github.com/kai-wu-cortex/zx300-remix/releases/download/v0.3.1-preview.1/zx300-remix-core-0.3.1-preview.1.zip','sha256':'18f259d4f05ff5c9c81de0cd5e2f58266aa812f2c775c3992afc9c3f53566e7c'}
+CORE={'url': 'https://github.com/kai-wu-cortex/zx300-remix/releases/download/v0.4.0/zx300-remix-core-0.4.0.zip', 'sha256': '5de67fafc6a35d1f54d2e037682b167c669b5ac955cc32c321a3ec986203a1bd'}
 SCSI={'url':'https://www.rockbox.org/realwiki/pub/Main/SonyNWDestTool/scsitool-nwz-v27.exe','sha256':'71893c46299d0465cad41c8dcd4fcf630e003e578648b32512760ef4a43e284a'}
 UPG_SHA='0e1a4ccc1b2970e63551fb20e802df058e0c3cc3633aee2650346dccd62e981b'
 TOKEN_FILE='.zx300-remix-setup-token'

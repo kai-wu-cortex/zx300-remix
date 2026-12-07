@@ -14,10 +14,10 @@ Walkman One 是基础固件；当前 Remix 仍依赖 Wampy 的启动文件和特
 
 ## 2. 准备配套引导及 Remix 包
 
-从 [v0.3.1-preview.1 Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.3.1-preview.1) 下载 tools、core 和 SHA256SUMS，校验并解压工具包。在工具包目录运行：
+从 [v0.4.0 Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.0) 下载 tools、core 和 SHA256SUMS，校验并解压工具包。在工具包目录运行：
 
 ```sh
-python3 installer/first_install.py prepare --base walkman-one --core /path/to/zx300-remix-core-0.3.1-preview.1.zip --out prepared
+python3 installer/first_install.py prepare --base walkman-one --core /path/to/zx300-remix-core-0.4.0.zip --out prepared
 ```
 
 `--base walkman-one` 选择已安装的基础固件类型，**不会自动安装 Walkman One**。命令会准备固定版本 Wampy 安装/卸载工具、所需运行库和 `prepared/zx300-remix-full.zip`。
