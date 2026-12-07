@@ -13,3 +13,13 @@ jobs:
       - run: python3 -m unittest discover -s installer/tests -v
       - run: python3 scripts/audit_public.py
       - run: python3 -m compileall -q installer scripts
+  windows-bootstrap:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s installer/tests -p test_bootstrap.py -v
+      - run: python installer/setup_walkman_one.py --help
+      - run: python -m compileall -q installer

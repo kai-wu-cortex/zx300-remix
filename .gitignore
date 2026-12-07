@@ -4,6 +4,7 @@
 /firmware/
 /evidence/
 /backups/
+/zx300-setup/
 /.private/
 __pycache__/
 *.pyc
