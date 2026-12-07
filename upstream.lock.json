@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "astrapod": {
+    "url": "https://github.com/gfhdhytghd/AstraPod.git",
+    "commit": "c3b1be7a62771e3c19fb74000a02f4c63edb460d",
+    "patch": "patches/astrapod-zx300.patch",
+    "patch_sha256": "bd0fc285989f2673fa23bbb649ec140f8ebc81583e28a597d9dc9b310d0bb9bb",
+    "note": "Consolidated working-tree snapshot, includes later cherry-picked UI/lyrics changes. Optional proprietary artwork is excluded."
+  },
+  "wiliwili": {
+    "url": "https://github.com/xfangfang/wiliwili.git",
+    "revisions": "patches/wiliwili-zx300/revisions.json"
+  },
+  "pan": {
+    "dependencies": "tools/pan/dependencies.json"
+  }
+}

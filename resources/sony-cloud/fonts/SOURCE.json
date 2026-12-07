@@ -1,0 +1,8 @@
+{
+  "source": "Debian fonts-noto-cjk /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+  "face_index": 2,
+  "family": "Noto Sans CJK SC",
+  "format": "Unmodified face extracted from the collection, no subsetting",
+  "license": "SIL Open Font License 1.1; see LICENSE.txt",
+  "sha256": "9c77f8ffa101c985f6cf2c1f06c7ce1e83defc4395d99be75d8cebf1f57745a6"
+}

@@ -1,0 +1,6 @@
+Generated with AstraPod c3b1be7a62771e3c19fb74000a02f4c63edb460d tools/gen_about_art.py.
+Font: OpenHarmony global_system_resources/fonts/HarmonyOS_Sans.ttf
+Git blob: 1c6aadb61276a418aea072ee72bbc6fec59ae942
+Host: Pillow 11.3, fontconfig, qrencode; basic text layout (no RAQM).
+Command: FONTCONFIG_FILE=build/logo-fontconfig.xml python3 sources/astrapod/tools/gen_about_art.py build/about_art.h
+See upstream source for generator and artwork licensing.

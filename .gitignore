@@ -1,0 +1,14 @@
+/sources/
+/build/
+/dist/
+/firmware/
+/evidence/
+/backups/
+/.private/
+__pycache__/
+*.pyc
+.DS_Store
+core
+.env
+*.tlv
+*.log

@@ -1,0 +1,330 @@
+/* SPDX-License-Identifier: MIT
+ * Private loopback native UI service, included by the ZX300 launcher.
+ * All commands map to fixed executable/verb pairs. Never executes client code.
+ */
+#include "cJSON.h"
+#include "qrcodegen.h"
+#ifndef NROOT
+#define NROOT "/tmp/zx300-native-cloud"
+#endif
+#ifndef NCACHE
+#define NCACHE "/contents/.astrapod-zx300/cloud"
+#endif
+#include "cache.h"
+struct native_job {pid_t pid;char kind[24],arg[300],out[160],err[160];};
+static struct {
+ bool active,paused,hold,waiting,ended,liked,stream_failed,offline,offline_only,clearing;bool key_down[KEY_MAX+1];uint64_t heartbeat;
+ struct native_job jobs[5],stream,prefetch;
+ char thumb_id[24];unsigned thumb_revision;uint64_t thumb_started;
+ char prefetch_path[512],prefetch_id[24],prefetch_cached_id[24];unsigned prefetch_received,prefetch_total;int prefetch_status;bool prefetch_failed;pid_t player;int player_in,player_out,volume,index;
+ char player_line[1024],stream_path[512],message[180];size_t player_used;
+ unsigned revision,art_revision,lyric_revision,volume_revision,art_attempts;uint64_t art_retry_at,art_last_attempt;bool art_ready;char kind[24],result[131072],lrc[65536];
+ char qr_bits[12000];int qr_size;unsigned elapsed,received,total;
+ cJSON *queue;
+} native={.player_in=-1,.player_out=-1,.volume=31};
+static void native_line(const char *path,char *out,size_t size){out[0]=0;FILE*f=fopen(path,"r");if(!f)return;if(fgets(out,size,f))out[strcspn(out,"\r\n")]=0;fclose(f);}
+static void native_read(const char *path,char *out,size_t size){out[0]=0;FILE*f=fopen(path,"rb");if(!f)return;size_t n=fread(out,1,size-1,f);fclose(f);out[n]=0;}
+static bool native_id(const char*s){size_t n=strlen(s);return n>0&&n<=18&&strspn(s,"0123456789")==n;}
+static const char*nstr(const cJSON*j,const char*k){cJSON*v=cJSON_GetObjectItemCaseSensitive(j,k);return cJSON_IsString(v)?v->valuestring:"";}
+static int nint(cJSON*j,const char*k){cJSON*v=cJSON_GetObjectItemCaseSensitive(j,k);return cJSON_IsNumber(v)?v->valueint:0;}
+static void native_cancel(pid_t *pid){
+ if(*pid<=1)return;kill(*pid,SIGTERM);
+ for(int i=0;i<60;i++){int status;pid_t r=waitpid(*pid,&status,WNOHANG);if(r==*pid||r<0){*pid=0;return;}usleep(5000);}
+ kill(*pid,SIGKILL);int status;while(waitpid(*pid,&status,0)<0&&errno==EINTR){}*pid=0;
+}
+static pid_t native_spawn(const char *script,const char *verb,const char *arg,const char*out,const char*err){
+ pid_t p=fork();if(p)return p;
+ setenv("ZX300_PAN_NATIVE_UI","1",1);
+ int o=open(out,O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW,0600),e=open(err,O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW,0600);
+ if(o<0||e<0)_exit(126);dup2(o,1);dup2(e,2);close(o);close(e);
+ int null=open("/dev/null",O_RDONLY);if(null>=0){dup2(null,0);close(null);}
+ /* CLOEXEC descriptors include the HTTP listener, evdev, lock, and pipes. */
+ execl("/system/xbin/busybox","busybox","sh",script,verb,arg,NULL);_exit(127);
+}
+static bool native_job_start(int slot,const char *kind,const char *verb,const char *arg,bool network){
+ struct native_job*j=&native.jobs[slot];if(j->pid)return false;
+ snprintf(j->kind,sizeof(j->kind),"%s",kind);snprintf(j->arg,sizeof(j->arg),"%s",arg);
+ snprintf(j->out,sizeof(j->out),NROOT "/job%d.out",slot);snprintf(j->err,sizeof(j->err),NROOT "/job%d.err",slot);
+ j->pid=native_spawn(network?BASE "/network/networkctl.sh":BASE "/network/worker.sh",verb,arg,j->out,j->err);
+ if(j->pid<0){j->pid=0;return false;}return true;
+}
+static void native_player_command(const char *cmd){if(native.player_in>=0){size_t n=strlen(cmd);if(write(native.player_in,cmd,n)!=(ssize_t)n){} }}
+static void native_remove_stream(char *path){
+ if(!*path)return;if(strncmp(path,NCACHE "/stream-",strlen(NCACHE "/stream-"))){*path=0;return;}char p[540];unlink(path);snprintf(p,sizeof(p),"%s.state",path);unlink(p);snprintf(p,sizeof(p),"%s.state.next",path);unlink(p);*path=0;
+}
+/* Read producer-published bytes, including the period before the first playable
+ * 64 KiB. File size is sparse reservation, never download progress. */
+static int native_stream_progress(const char*path,unsigned*received,unsigned*total){
+ if(!*path)return -2;char p[540];snprintf(p,sizeof(p),"%s.state",path);FILE*f=fopen(p,"r");if(!f)return -2;
+ unsigned long a=0,t=0;int status=-1;int count=fscanf(f,"%lu %lu %d",&a,&t,&status);fclose(f);
+ if(count!=3||!t||t>32u*1024u*1024u||a>t||status < -1||status>1)return -2;
+ *received=a;*total=t;return status;
+}
+static cJSON*native_song(void);
+static struct {pid_t pid;char path[512];} cache_saves[2];
+static void native_save_audio(const char*path,const cJSON*song,int slot){
+ if(native.clearing||!song||!*path||cache_saves[slot].pid||!strcmp(cache_saves[slot].path,path)||strncmp(path,NCACHE "/stream-",strlen(NCACHE "/stream-")))return;
+ unsigned received=0,total=0;if(native_stream_progress(path,&received,&total)!=1||received!=total)return;
+ char prefix[96];snprintf(prefix,sizeof(prefix),NCACHE "/stream-%s-",nstr(song,"id"));if(strncmp(path,prefix,strlen(prefix)))return;
+ int fd=cache_open(path);if(fd<0)return;pid_t p=fork();if(!p){bool ok=cache_commit(fd,song,total);close(fd);_exit(ok?0:1);}close(fd);
+ if(p>0){cache_saves[slot].pid=p;snprintf(cache_saves[slot].path,sizeof(cache_saves[slot].path),"%s",path);}
+}
+static void native_save_tick(void){
+ for(int i=0;i<2;i++)if(cache_saves[i].pid){int s;pid_t p=waitpid(cache_saves[i].pid,&s,WNOHANG);if(p){cache_saves[i].pid=0;if(p<0||!WIFEXITED(s)||WEXITSTATUS(s))snprintf(native.message,sizeof(native.message),"离线缓存未保存，请检查存储空间");}}
+ native_save_audio(native.stream_path,native_song(),0);
+ cJSON*next=cJSON_GetArrayItem(native.queue,native.index+1);if(!strcmp(nstr(next,"id"),native.prefetch_id))native_save_audio(native.prefetch_path,next,1);
+}
+static void native_drop_prefetch(void){
+ cJSON*next=cJSON_GetArrayItem(native.queue,native.index+1);if(!strcmp(nstr(next,"id"),native.prefetch_id))native_save_audio(native.prefetch_path,next,1);
+ native_cancel(&native.prefetch.pid);native_remove_stream(native.prefetch_path);
+ native.prefetch_id[0]=native.prefetch_cached_id[0]=0;native.prefetch_received=native.prefetch_total=0;native.prefetch_status=-2;native.prefetch_failed=false;
+}
+static bool native_start_stream(struct native_job*j,char*path,size_t size,const char*id,const char*slot){
+ snprintf(j->out,sizeof(j->out),NROOT "/%s.out",slot);snprintf(j->err,sizeof(j->err),NROOT "/%s.err",slot);
+ unlink(j->out);unlink(j->err);snprintf(j->arg,sizeof(j->arg),"%s",id);
+ j->pid=native_spawn(BASE "/network/worker.sh","ui-stream",id,j->out,j->err);
+ if(j->pid<=0){j->pid=0;*path=0;return false;}
+ snprintf(path,size,NCACHE "/stream-%s-%ld.mp3",id,(long)j->pid);return true;
+}
+static void native_stop_audio(void){
+ native_save_audio(native.stream_path,native_song(),0);
+ native_player_command("stop\n");native_cancel(&native.player);native_cancel(&native.stream.pid);
+ if(native.player_in>=0)close(native.player_in);if(native.player_out>=0)close(native.player_out);
+ native.player_in=native.player_out=-1;native.player_used=0;native.waiting=false;native.paused=false;native.received=native.total=0;native.stream_failed=false;
+ if(native.offline)native.stream_path[0]=0;else native_remove_stream(native.stream_path);native.offline=false;
+}
+static cJSON*native_song(void){return cJSON_GetArrayItem(native.queue,native.index);}
+static bool native_art_start(void){
+ const char*id=nstr(native_song(),"id");
+ if(!native.active||!native_id(id)||native.jobs[1].pid||native.art_attempts>=3||native.art_ready)return false;
+ if(native.art_retry_at && now()<native.art_retry_at)return false;
+ native.art_attempts++;native.art_retry_at=0;native.art_last_attempt=now();
+ bool ok=native_job_start(1,"art","ui-art",id,false);
+ if(!ok)native.art_retry_at=now()+3000;
+ return ok;
+}
+/* Browsing artwork has its own single worker. It must not replace the current
+ * song's art job, metadata result, lyric revision or playback queue. */
+static bool native_thumbnail(const char*id){
+ if(!native_id(id)||native.jobs[4].pid||native.waiting||native.clearing)return false;
+ char file[160];snprintf(file,sizeof(file),NCACHE "/%s.jpg",id);
+ struct stat st;
+ if(lstat(file,&st)==0&&S_ISREG(st.st_mode)&&st.st_size>0&&st.st_size<=1048576){
+  snprintf(native.thumb_id,sizeof(native.thumb_id),"%s",id);native.thumb_revision++;return true;
+ }
+ char net[64];native_line("/tmp/zx300-pan-r22/status",net,sizeof(net));
+ if(strcmp(net,"connected"))return false;
+ bool ok=native_job_start(4,"thumbnail","ui-art",id,false);
+ if(ok)native.thumb_started=now();return ok;
+}
+static void native_play(int index){
+ int n=cJSON_GetArraySize(native.queue);if(index<0||index>=n)return;
+ const char*id=nstr(cJSON_GetArrayItem(native.queue,index),"id");
+ int prefetched=native_stream_progress(native.prefetch_path,&native.prefetch_received,&native.prefetch_total);
+ bool reuse=*native.prefetch_id&&!strcmp(id,native.prefetch_id)&&!native.prefetch_failed&&prefetched!=-1&&
+     (native.prefetch.pid>0||prefetched==1);
+ native_cancel(&native.jobs[4].pid);
+ native_stop_audio();native.index=index;native.elapsed=native.received=native.total=0;native.ended=false;native.liked=false;native.lrc[0]=0;native.lyric_revision++;
+ native.message[0]=0;
+ char cached[512];native.offline=cache_ready(id,cached,sizeof(cached));
+ if(native.offline){native_drop_prefetch();snprintf(native.stream_path,sizeof(native.stream_path),"%s",cached);native.waiting=true;native_stream_progress(cached,&native.received,&native.total);}
+ else if(native.offline_only){native_drop_prefetch();native.waiting=false;}
+ else if(reuse){
+  native.stream=native.prefetch;snprintf(native.stream_path,sizeof(native.stream_path),"%s",native.prefetch_path);
+  native.received=native.prefetch_received;native.total=native.prefetch_total;native.waiting=true;
+  memset(&native.prefetch,0,sizeof(native.prefetch));native.prefetch_path[0]=native.prefetch_id[0]=0;
+  native.prefetch_received=native.prefetch_total=0;native.prefetch_failed=false;
+ }else{
+  native_drop_prefetch();native.waiting=native_start_stream(&native.stream,native.stream_path,sizeof(native.stream_path),id,"stream");
+ }
+ native_cancel(&native.jobs[1].pid);native_cancel(&native.jobs[2].pid);
+ native.art_attempts=0;native.art_ready=false;native.art_retry_at=0;
+ native_cancel(&native.jobs[3].pid);
+ if(native.offline||native.offline_only){char file[512];snprintf(file,sizeof(file),NCACHE "/%s.jpg",id);native.art_ready=access(file,R_OK)==0;native.art_attempts=3;native.art_revision++;snprintf(file,sizeof(file),NCACHE "/%s.lrc",id);native_read(file,native.lrc,sizeof(native.lrc));native.lyric_revision++;}
+ else {native_art_start();native_job_start(2,"lyrics","ui-lyrics",id,false);native_job_start(3,"liked","ui-liked",id,false);}
+ if(!native.waiting){native.stream_failed=true;snprintf(native.message,sizeof(native.message),native.offline_only?"该歌曲缓存不完整，请联网重新播放后再试":"无法连接音源，请重试");}
+}
+static void native_close(void){
+ native_stop_audio();native_drop_prefetch();for(int i=0;i<5;i++)native_cancel(&native.jobs[i].pid);
+ native.active=false;native.clearing=false;native.hold=false;native.qr_size=0;memset(native.key_down,0,sizeof(native.key_down));
+}
+static void native_toggle(void){
+ if(!native.player){if(native.waiting){native.paused=!native.paused;return;}if(native.queue)native_play(native.index);return;}
+ native.paused=!native.paused;native_player_command(native.paused?"pause 1\n":"pause 0\n");
+}
+static void native_volume(int v){
+ if(v<0)v=0;if(v>120)v=120;native.volume=v;native.volume_revision++;char cmd[40];snprintf(cmd,sizeof(cmd),"volume %d\n",v);native_player_command(cmd);
+ FILE*f=fopen("/data/rockbox-zx300/native-cloud-volume.new","w");if(f){fprintf(f,"%d\n",v);if(!fclose(f))rename("/data/rockbox-zx300/native-cloud-volume.new","/data/rockbox-zx300/native-cloud-volume");}
+}
+static void native_key(unsigned code,int value){
+ if(!native.active||code>KEY_MAX)return;
+ if(code==35){native.hold=value!=0;return;}
+ bool was_down=native.key_down[code],pressed=value!=0&&value!=2&&!was_down;
+ native.key_down[code]=value!=0;if(native.hold)return;
+ if(pressed||(value==2&&was_down)){if(code==115)native_volume(native.volume+1);if(code==114)native_volume(native.volume-1);}
+ if(pressed){if(code==105)native_play(native.index>0?native.index-1:0);if(code==106)native_play(native.index+1);if(code==28)native_toggle();}
+}
+static void native_qr(const char*text){
+ uint8_t temp[qrcodegen_BUFFER_LEN_FOR_VERSION(10)],bits[qrcodegen_BUFFER_LEN_FOR_VERSION(10)];native.qr_size=0;
+ if(!qrcodegen_encodeText(text,temp,bits,qrcodegen_Ecc_MEDIUM,1,10,qrcodegen_Mask_AUTO,true))return;
+ int n=qrcodegen_getSize(bits);if(n*n+1>(int)sizeof(native.qr_bits))return;
+ for(int y=0;y<n;y++)for(int x=0;x<n;x++)native.qr_bits[y*n+x]=qrcodegen_getModule(bits,x,y)?'1':'0';
+ native.qr_bits[n*n]=0;native.qr_size=n;
+}
+static const char*native_error(const char*s){
+ if(strstr(s,"login_required"))return "请先登录网易云音乐";
+ if(strstr(s,"not_available"))return "该歌曲暂无可用音源或需要相应播放权限";
+ if(strstr(s,"no_lyrics"))return "这首歌暂无歌词";
+ if(strstr(s,"qr_expired"))return "二维码已过期，请重新获取";
+ if(strstr(s,"clock")||strstr(s,"entropy"))return "联网初始化尚未完成，请稍后重试";
+ return "请求未完成，请检查网络后重试";
+}
+static void native_tick(void){
+ native_save_tick();
+ if(native.active&&now()-native.heartbeat>20000)native_close();
+ if(native.jobs[4].pid&&now()-native.thumb_started>30000)native_cancel(&native.jobs[4].pid);
+ for(int i=0;i<5;i++){
+  struct native_job*j=&native.jobs[i];if(!j->pid)continue;int status;pid_t p=waitpid(j->pid,&status,WNOHANG);if(!p)continue;j->pid=0;
+  bool ok=p>0&&WIFEXITED(status)&&WEXITSTATUS(status)==0;
+  if(i==4){if(ok){snprintf(native.thumb_id,sizeof(native.thumb_id),"%.18s",j->arg);native.thumb_revision++;}continue;}
+  if(i==3){char liked[32];native_line(j->out,liked,sizeof(liked));native.liked=ok&&!strcmp(liked,"liked");continue;}
+  if(i==1){native.art_ready=ok;if(ok)native.art_revision++;else native.art_retry_at=native.art_attempts<3?now()+(native.art_attempts==1?1500:5000):0;continue;}
+  if(i==2){native_read(j->out,native.lrc,sizeof(native.lrc));if(!ok)native.lrc[0]=0;native.lyric_revision++;continue;}
+  native.revision++;snprintf(native.kind,sizeof(native.kind),"%s",j->kind);
+  if(ok){native_read(j->out,native.result,sizeof(native.result));native.message[0]=0;if(!strcmp(j->kind,"clear-cache"))native.clearing=false;
+   if(!strcmp(j->kind,"login")||!strcmp(j->kind,"verify")){
+    char *url=strchr(native.result,'\t');if(url){url++;url[strcspn(url,"\r\n")]=0;native_qr(url);}
+   }
+   if(!strcmp(j->arg,nstr(native_song(),"id"))){if(!strcmp(j->kind,"like"))native.liked=true;if(!strcmp(j->kind,"unlike"))native.liked=false;}
+  }else{if(!strcmp(j->kind,"clear-cache"))native.clearing=false;char err[2048];native_read(j->err,err,sizeof(err));native.result[0]=0;snprintf(native.message,sizeof(native.message),"%s",native_error(err));}
+ }
+ if(native.art_retry_at && now()>=native.art_retry_at)native_art_start();
+ native_stream_progress(native.stream_path,&native.received,&native.total);
+ if(native.waiting){
+  char out[512];native_line(native.stream.out,out,sizeof(out));
+  char prefix[100];snprintf(prefix,sizeof(prefix),"/CloudMusic/stream-%.18s-",native.stream.arg);
+  if(native.offline||(!strncmp(out,prefix,strlen(prefix))&&!strstr(out,"..")&&strlen(out)<450)){
+   char announced[512];snprintf(announced,sizeof(announced),NCACHE "/%s",out+12);
+   if(!native.offline&&strcmp(announced,native.stream_path))return;
+   struct stat st;if(stat(native.stream_path,&st)==0){
+    int in[2]={-1,-1},output[2]={-1,-1};
+    if(pipe2(in,O_CLOEXEC)==0&&pipe2(output,O_CLOEXEC)==0){
+     if(native.paused){ssize_t sent=write(in[1],"pause 1\n",8);(void)sent;}
+     native.player=fork();if(!native.player){dup2(in[0],0);dup2(output[1],1);close(in[0]);close(in[1]);close(output[0]);close(output[1]);char v[12];snprintf(v,sizeof(v),"%d",native.volume);execl(BASE "/network/cloud-player","cloud-player",native.stream_path,v,NULL);_exit(127);}
+     close(in[0]);close(output[1]);native.player_in=in[1];native.player_out=output[0];fcntl(output[0],F_SETFL,O_NONBLOCK);fcntl(in[1],F_SETFL,O_NONBLOCK);
+     if(native.player<0){native.player=0;snprintf(native.message,sizeof(native.message),"无法启动播放");}else native.message[0]=0;
+    }else{if(in[0]>=0){close(in[0]);close(in[1]);}snprintf(native.message,sizeof(native.message),"无法创建音频通道");}
+    native.waiting=false;
+   }
+  }
+ }
+ if(native.stream.pid){int status;pid_t p=waitpid(native.stream.pid,&status,WNOHANG);if(p){native.stream.pid=0;if(p<0||!WIFEXITED(status)||WEXITSTATUS(status)){char err[2048];native_read(native.stream.err,err,sizeof(err));snprintf(native.message,sizeof(native.message),"%s",native_error(err));native.stream_failed=true;native.waiting=false;native_player_command("stop\n");}}}
+ if(native.player_out>=0){char c;while(read(native.player_out,&c,1)==1){if(c=='\n'){
+  native.player_line[native.player_used]=0;native.player_used=0;cJSON*j=cJSON_Parse(native.player_line);
+  if(j){cJSON*v=cJSON_GetObjectItem(j,"elapsed");if(cJSON_IsNumber(v))native.elapsed=v->valueint;
+   if(cJSON_IsTrue(cJSON_GetObjectItem(j,"ended"))){native.ended=true;if(cJSON_IsTrue(cJSON_GetObjectItem(j,"error")))snprintf(native.message,sizeof(native.message),"音频输出失败，请返回后重试");}cJSON_Delete(j);
+  }
+ }else if(native.player_used<sizeof(native.player_line)-1)native.player_line[native.player_used++]=c;}}
+ if(native.player){int status;pid_t p=waitpid(native.player,&status,WNOHANG);if(p){native.player=0;if(native.player_in>=0)close(native.player_in);if(native.player_out>=0)close(native.player_out);native.player_in=native.player_out=-1;
+  if(p>0&&WIFEXITED(status)&&!WEXITSTATUS(status)&&native.ended&&native.index+1<cJSON_GetArraySize(native.queue))native_play(native.index+1);
+  else if(!native.ended)snprintf(native.message,sizeof(native.message),"播放进程已停止，请重试");
+ }}
+}
+static bool native_prefetch_due(unsigned elapsed,int duration){
+ if(duration<=0||elapsed>=(unsigned)duration)return false;
+ unsigned lead=(unsigned)duration/4;if(lead>30000)lead=30000;
+ return (unsigned)duration-elapsed<=lead;
+}
+static void native_prefetch_tick(void){
+ cJSON*next=cJSON_GetArrayItem(native.queue,native.index+1);const char*id=nstr(next,"id");
+ if(*native.prefetch_id && strcmp(native.prefetch_id,id))native_drop_prefetch();
+ if(*native.prefetch_id){
+  native.prefetch_status=native_stream_progress(native.prefetch_path,&native.prefetch_received,&native.prefetch_total);
+  if(native.prefetch_status==-1)native.prefetch_failed=true;
+  if(native.prefetch.pid){int status;pid_t p=waitpid(native.prefetch.pid,&status,WNOHANG);if(p){native.prefetch.pid=0;
+   native.prefetch_status=native_stream_progress(native.prefetch_path,&native.prefetch_received,&native.prefetch_total);
+   native.prefetch_failed=p<0||!WIFEXITED(status)||WEXITSTATUS(status)!=0||native.prefetch_status!=1;
+  }}return;
+ }
+ if(native.offline_only||(*native.prefetch_cached_id&&!strcmp(id,native.prefetch_cached_id)))return;
+ if(!native.active||!native.player||native.paused||!native_id(id)||!native_prefetch_due(native.elapsed,nint(native_song(),"duration")))return;
+ if(native_stream_progress(native.stream_path,&native.received,&native.total)!=1)return;
+ char cached_next[512];if(cache_ready(id,cached_next,sizeof(cached_next))){snprintf(native.prefetch_cached_id,sizeof(native.prefetch_cached_id),"%s",id);return;}
+ snprintf(native.prefetch_id,sizeof(native.prefetch_id),"%s",id);native.prefetch_status=-2;
+ native.prefetch_failed=!native_start_stream(&native.prefetch,native.prefetch_path,sizeof(native.prefetch_path),id,"prefetch");
+}
+
+static cJSON*native_state(void){
+ cJSON*j=cJSON_CreateObject();char net[64],phone[64];native_line("/tmp/zx300-pan-r22/status",net,sizeof(net));native_line("/data/rockbox-zx300/network/phone",phone,sizeof(phone));
+ cJSON_AddBoolToObject(j,"active",native.active);cJSON_AddBoolToObject(j,"hold",native.hold);cJSON_AddBoolToObject(j,"busy",native.jobs[0].pid!=0);
+ cJSON_AddBoolToObject(j,"thumbnailBusy",native.jobs[4].pid!=0);cJSON_AddStringToObject(j,"thumbnailId",native.thumb_id);cJSON_AddNumberToObject(j,"thumbnailRevision",native.thumb_revision);
+ cJSON_AddBoolToObject(j,"autoConnect",access("/data/rockbox-zx300/network/autoconnect",F_OK)==0);cJSON_AddStringToObject(j,"network",net);cJSON_AddStringToObject(j,"phone",phone);cJSON_AddStringToObject(j,"message",native.message);
+ cJSON_AddNumberToObject(j,"revision",native.revision);cJSON_AddStringToObject(j,"kind",native.kind);cJSON_AddStringToObject(j,"result",native.result);
+ cJSON_AddNumberToObject(j,"qrSize",native.qr_size);cJSON_AddStringToObject(j,"qrBits",native.qr_size?native.qr_bits:"");
+ cJSON_AddNumberToObject(j,"volumeRevision",native.volume_revision);
+ cJSON_AddStringToObject(j,"artState",native.art_ready?"ready":native.jobs[1].pid||native.art_attempts<3?"loading":"failed");
+ cJSON_AddNumberToObject(j,"artRevision",native.art_revision);cJSON_AddNumberToObject(j,"lyricRevision",native.lyric_revision);cJSON_AddStringToObject(j,"lyrics",native.lrc);
+ cJSON *p=cJSON_AddObjectToObject(j,"player");cJSON *song=native_song();if(song)cJSON_AddItemToObject(p,"song",cJSON_Duplicate(song,true));
+ cJSON_AddBoolToObject(p,"offline",native.offline);cJSON_AddBoolToObject(p,"offlineOnly",native.offline_only);
+ cJSON_AddNumberToObject(p,"elapsed",native.elapsed);cJSON_AddNumberToObject(p,"volume",native.volume);cJSON_AddBoolToObject(p,"paused",native.paused);
+ cJSON_AddBoolToObject(p,"running",native.player!=0);cJSON_AddBoolToObject(p,"waiting",native.waiting);cJSON_AddBoolToObject(p,"liked",native.liked);
+ cJSON_AddNumberToObject(p,"received",native.received);cJSON_AddNumberToObject(p,"total",native.total);cJSON_AddNumberToObject(p,"index",native.index);
+ cJSON *cache=cJSON_AddObjectToObject(j,"cache");bool next=*native.prefetch_id!=0;
+ unsigned received=next?native.prefetch_received:native.received,total=next?native.prefetch_total:native.total;
+ const char*phase=next?(native.prefetch_failed?"failed":native.prefetch_status==1?"complete":total?"downloading":"connecting"):
+     (native.stream_failed?"failed":native.waiting&&!total?"connecting":total&&received==total?"complete":total?"downloading":"idle");
+ cJSON_AddStringToObject(cache,"target",next?"next":"current");cJSON_AddStringToObject(cache,"phase",phase);
+ cJSON_AddStringToObject(cache,"songId",next?native.prefetch_id:nstr(song,"id"));
+ cJSON_AddNumberToObject(cache,"received",received);cJSON_AddNumberToObject(cache,"total",total);
+ cJSON_AddNumberToObject(cache,"percent",total?(int)((uint64_t)received*100/total):-1);
+ if(native.queue)cJSON_AddItemToObject(j,"queue",cJSON_Duplicate(native.queue,true));return j;
+}
+static bool native_cache_job(bool clear,unsigned offset){
+ struct native_job*j=&native.jobs[0];if(j->pid)return false;
+ if(clear){native.clearing=true;native_stop_audio();native_drop_prefetch();for(int i=0;i<2;i++){native_cancel(&cache_saves[i].pid);cache_saves[i].path[0]=0;}cJSON_Delete(native.queue);native.queue=NULL;native.index=0;native.offline_only=false;}
+ snprintf(j->kind,sizeof(j->kind),"%s",clear?"clear-cache":"cached");snprintf(j->out,sizeof(j->out),NROOT "/job0.out");snprintf(j->err,sizeof(j->err),NROOT "/job0.err");
+ j->pid=fork();if(!j->pid){
+  int fd=open(j->out,O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW,0600);if(fd<0)_exit(1);
+  int failed=0;if(clear){failed=cache_clear_directory(OFFLINE,true)+cache_clear_directory(NCACHE,false);}else cache_import_legacy();
+  cJSON*result=cache_catalog(offset);cJSON_AddNumberToObject(result,"failed",failed);char*data=cJSON_PrintUnformatted(result);bool ok=data&&write(fd,data,strlen(data))==(ssize_t)strlen(data);free(data);cJSON_Delete(result);close(fd);_exit(ok?0:1);
+ }
+ if(j->pid<0){j->pid=0;native.clearing=false;return false;}return true;
+}
+static bool native_action(cJSON*j){
+ const char*cmd=nstr(j,"command"),*arg=nstr(j,"arg");if(strlen(arg)>256)return false;
+ if(!strcmp(cmd,"close")){native_close();return true;}
+ if(!native.active)return false;
+ if(!strcmp(cmd,"cached")){char*end;unsigned long offset=strtoul(*arg?arg:"0",&end,10);if(*end||offset>1000000)return false;return native_cache_job(false,offset);}
+ if(!strcmp(cmd,"clear-cache")){if(!cJSON_IsTrue(cJSON_GetObjectItem(j,"confirm")))return false;return native_cache_job(true,0);}
+ if(native.clearing)return false;
+ if(!strcmp(cmd,"thumbnail"))return native_thumbnail(arg);
+ if(!strcmp(cmd,"cancel")){native_cancel(&native.jobs[0].pid);return true;}
+ if(!strcmp(cmd,"art")){
+  if(strcmp(arg,nstr(native_song(),"id"))||!native_id(arg))return false;
+  bool bad=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j,"bad"));
+  if(bad&&native.art_ready){char file[160];snprintf(file,sizeof(file),NCACHE "/%s.jpg",arg);unlink(file);native.art_ready=false;native.art_retry_at=0;}
+  if(!bad&&native.art_attempts>=3&&!native.jobs[1].pid&&now()-native.art_last_attempt>=5000){native.art_attempts=0;native.art_retry_at=0;}
+  native_art_start();return true;
+ }
+ if(!strcmp(cmd,"toggle")){native_toggle();return true;}
+ if(!strcmp(cmd,"previous")){native_play(native.index>0?native.index-1:0);return true;}
+ if(!strcmp(cmd,"next")){native_play(native.index+1);return true;}
+ if(!strcmp(cmd,"volume")){int v=nint(j,"value");if(v<0||v>120)return false;native_volume(v);return true;}
+ if(!strcmp(cmd,"seek")){int v=nint(j,"value");if(v<0||v>86400000)return false;char buf[40];snprintf(buf,sizeof(buf),"seek %d\n",v);native_player_command(buf);return true;}
+ if(!strcmp(cmd,"enqueue")){
+  cJSON*song=cJSON_GetObjectItem(j,"song");if(!native_id(nstr(song,"id"))||strlen(nstr(song,"name"))>512||strlen(nstr(song,"artist"))>512||!native.queue)return false;
+  if(cJSON_GetArraySize(native.queue)>=20)cJSON_DeleteItemFromArray(native.queue,19);
+  native_drop_prefetch();return cJSON_InsertItemInArray(native.queue,native.index+1,cJSON_Duplicate(song,true));
+ }
+ if(!strcmp(cmd,"play")){
+  cJSON*q=cJSON_GetObjectItem(j,"queue");int count=cJSON_GetArraySize(q),index=nint(j,"index");if(!cJSON_IsArray(q)||count<1||count>20||index<0||index>=count)return false;
+  for(int i=0;i<count;i++){cJSON*s=cJSON_GetArrayItem(q,i);if(!native_id(nstr(s,"id"))||strlen(nstr(s,"name"))>512||strlen(nstr(s,"artist"))>512||nint(s,"duration")<0)return false;}
+  cJSON*copy=cJSON_Duplicate(q,true);if(!copy)return false;native_stop_audio();native_drop_prefetch();cJSON_Delete(native.queue);native.queue=copy;native.offline_only=cJSON_IsTrue(cJSON_GetObjectItem(j,"offline"));native_play(index);return true;
+ }
+ struct {const char*cmd,*verb;bool network;} verbs[]={
+ {"search","ui-search",false},{"account","ui-account",false},{"favorites","ui-favorites",false},{"playlists","ui-playlists",false},{"playlist","ui-playlist",false},
+ {"login","ui-login",false},{"login-poll","ui-login-poll",false},{"verify","ui-verify",false},{"logout","ui-logout",false},{"like","ui-like",false},{"unlike","ui-unlike",false},
+ {"scan","scan",true},{"select-phone","select",true},{"connect","connect",true},{"disconnect","disconnect",true}};
+ for(unsigned i=0;i<sizeof(verbs)/sizeof(verbs[0]);i++)if(!strcmp(cmd,verbs[i].cmd))return native_job_start(0,cmd,verbs[i].verb,arg,verbs[i].network);
+ return false;
+}

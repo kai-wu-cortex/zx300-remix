@@ -1,0 +1,398 @@
+/* SPDX-License-Identifier: MIT
+ * Bounded, off-UI-thread NetEase public catalog/cache worker for ZX300.
+ * Private persistent account sessions; no entitlement override or volume changes.
+ */
+#define _DEFAULT_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#include <curl/curl.h>
+#include "cJSON.h"
+#include <mbedtls/md5.h>
+#include <mbedtls/platform.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/file.h>
+#ifndef CLOUD_HOST_TEST
+#include <sys/prctl.h>
+#endif
+#include <sys/statvfs.h>
+#include <time.h>
+#include <unistd.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <strings.h>
+#include <sys/socket.h>
+#include <sys/ioctl.h>
+#include <sys/time.h>
+#include <net/if.h>
+#include <arpa/inet.h>
+#include <poll.h>
+
+#ifndef ROOT
+#define ROOT "/tmp/zx300-pan-r22"
+#endif
+#ifndef CACHE
+#define CACHE "/contents/.astrapod-zx300/cloud"
+#endif
+#ifndef ACCOUNT
+#define ACCOUNT "/data/rockbox-zx300/cloud-account"
+#endif
+#define META_MAX (512u * 1024u)
+#define AUDIO_MAX (32u * 1024u * 1024u)
+static volatile sig_atomic_t cancelled;
+static void stop_request(int sig){(void)sig;cancelled=1;}
+static int transfer(void *p,curl_off_t dt,curl_off_t dn,curl_off_t ut,curl_off_t un)
+{(void)p;(void)dt;(void)dn;(void)ut;(void)un;return cancelled?1:0;}
+static int ui_mode, stream_mode;
+static char stream_path[256], stream_state[272];
+static size_t stream_total, stream_ready_at;
+static int stream_announced;
+/* Publish only after fflush: the decoder must never read sparse/unwritten bytes. */
+static int publish_stream(size_t available, int status) {
+    if(!stream_ready_at && available>=10) {
+        unsigned char header[10];FILE *in=fopen(stream_path,"rb");
+        if(!in)return 0;
+        size_t got=fread(header,1,sizeof(header),in);fclose(in);
+        if(got!=sizeof(header))return 0;
+        size_t tag=0;
+        if(!memcmp(header,"ID3",3)) {
+            if((header[6]|header[7]|header[8]|header[9])&128)return 0;
+            tag=10+((size_t)header[6]<<21)+((size_t)header[7]<<14)+((size_t)header[8]<<7)+header[9];
+            if(tag>=stream_total)return 0;
+        }
+        stream_ready_at=tag+65536;
+    }
+    char tmp[280]; snprintf(tmp,sizeof(tmp),"%s.next",stream_state);
+    FILE *f=fopen(tmp,"w"); if(!f)return 0;
+    int ok=fprintf(f,"%zu %zu %d\n",available,stream_total,status)>0;
+    if(fclose(f))ok=0;
+    if(!ok||rename(tmp,stream_state)){unlink(tmp);return 0;}
+    if(!stream_announced && status>=0 && ((stream_ready_at && available>=stream_ready_at) || available==stream_total)) {
+        const char *name=strrchr(stream_path,'/');
+        printf("/CloudMusic/%s\n",name+1);fflush(stdout);stream_announced=1;
+    }
+    return 1;
+}
+struct sink { char *data; size_t size, max; FILE *file; mbedtls_md5_context *md5; };
+static const char *err = "request_failed";
+static size_t receive(void *data, size_t n, size_t m, void *ctx) {
+    struct sink *s = ctx;
+    if(cancelled)return 0;
+    if (n && m > SIZE_MAX/n) return 0;
+    size_t bytes=n*m;
+    if (bytes > s->max-s->size) { err="response_too_large"; return 0; }
+    if (s->file) {
+        if (fwrite(data,1,bytes,s->file)!=bytes) { err="cache_write_failed"; return 0; }
+        if (s->md5 && mbedtls_md5_update(s->md5,data,bytes)) return 0;
+    } else {
+        char *p=realloc(s->data,s->size+bytes+1);
+        if (!p) { err="out_of_memory"; return 0; }
+        s->data=p; memcpy(p+s->size,data,bytes); p[s->size+bytes]=0;
+    }
+    s->size+=bytes;
+    if(stream_mode && s->file && s->md5 &&
+       (fflush(s->file)||!publish_stream(s->size,0))) {err="stream_publish_failed";return 0;}
+    return bytes;
+}
+static int account_ready(void) {
+    struct stat st;
+    if(mkdir(ACCOUNT,0700)&&errno!=EEXIST)return 0;
+    if(lstat(ACCOUNT,&st)||!S_ISDIR(st.st_mode)||st.st_uid!=geteuid()||(st.st_mode&077))return 0;
+    return 1;
+}
+static int fetch(const char *url, struct sink *s, long seconds) {
+    CURL *c=curl_easy_init(); if (!c) return 0;
+    curl_easy_setopt(c,CURLOPT_URL,url);
+#ifndef CLOUD_HOST_TEST
+    curl_easy_setopt(c,CURLOPT_INTERFACE,"bnep0");
+#endif
+    /* Session cookies go only to the first-party API, never to artwork/audio
+     * CDNs. Credentials remain in private internal storage, not USB storage. */
+    int auth=!strncmp(url,"https://music.163.com/api/",26);
+    int account_lock=-1;
+    if(auth) {
+        if(!account_ready()){curl_easy_cleanup(c);err="account_storage_failed";if(account_lock>=0)close(account_lock);return 0;}
+        account_lock=open(ACCOUNT "/transfer.lock",O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC,0600);
+        if(account_lock<0||flock(account_lock,LOCK_EX)){if(account_lock>=0)close(account_lock);curl_easy_cleanup(c);return 0;}
+        int fd=open(ACCOUNT "/cookies.next",O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW,0600);
+        if(fd<0){close(account_lock);curl_easy_cleanup(c);return 0;}close(fd);
+        curl_easy_setopt(c,CURLOPT_COOKIEFILE,ACCOUNT "/cookies.txt");
+        curl_easy_setopt(c,CURLOPT_COOKIEJAR,ACCOUNT "/cookies.next");
+    }
+    curl_easy_setopt(c,CURLOPT_PROXY,"");
+    curl_easy_setopt(c,CURLOPT_PROTOCOLS_STR,"https");
+    curl_easy_setopt(c,CURLOPT_REDIR_PROTOCOLS_STR,"https");
+    curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,0L);
+    curl_easy_setopt(c,CURLOPT_SSL_VERIFYPEER,1L);
+    curl_easy_setopt(c,CURLOPT_SSL_VERIFYHOST,2L);
+    curl_easy_setopt(c,CURLOPT_CAINFO,ROOT "/ca.pem");
+    curl_easy_setopt(c,CURLOPT_IPRESOLVE,CURL_IPRESOLVE_V4);
+    curl_easy_setopt(c,CURLOPT_CONNECTTIMEOUT,15L);
+    curl_easy_setopt(c,CURLOPT_TIMEOUT,seconds);
+    curl_easy_setopt(c,CURLOPT_LOW_SPEED_LIMIT,512L);
+    curl_easy_setopt(c,CURLOPT_LOW_SPEED_TIME,20L);
+    curl_easy_setopt(c,CURLOPT_MAXFILESIZE_LARGE,(curl_off_t)s->max);
+    curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);
+    curl_easy_setopt(c,CURLOPT_NOPROGRESS,0L);
+    curl_easy_setopt(c,CURLOPT_XFERINFOFUNCTION,transfer);
+    curl_easy_setopt(c,CURLOPT_USERAGENT,"ZX300-PAN/0.1");
+    curl_easy_setopt(c,CURLOPT_REFERER,"https://music.163.com/");
+    curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,receive);
+    curl_easy_setopt(c,CURLOPT_WRITEDATA,s);
+    CURLcode r=curl_easy_perform(c);
+    long status=0; curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&status);
+    if (r!=CURLE_OK) fprintf(stderr,"transport=%d %s\n",r,curl_easy_strerror(r));
+    else if (status!=200) { err="http_status"; fprintf(stderr,"http_status=%ld\n",status); }
+    curl_easy_cleanup(c);
+    if(auth) {
+        if(r==CURLE_OK&&status==200) {
+            int fd=open(ACCOUNT "/cookies.next",O_RDONLY|O_NOFOLLOW);
+            if(fd>=0){fsync(fd);close(fd);}
+            if(rename(ACCOUNT "/cookies.next",ACCOUNT "/cookies.txt")){err="account_storage_failed";if(account_lock>=0)close(account_lock);return 0;}
+            fd=open(ACCOUNT,O_RDONLY|O_DIRECTORY);
+            if(fd<0){err="account_storage_failed";if(account_lock>=0)close(account_lock);return 0;}
+            int synced=fsync(fd);close(fd);
+            if(synced){err="account_storage_failed";if(account_lock>=0)close(account_lock);return 0;}
+        } else unlink(ACCOUNT "/cookies.next");
+    }
+    if(account_lock>=0)close(account_lock);
+    return r==CURLE_OK && status==200;
+}
+static cJSON *json_get(const char *url) {
+    struct sink s={.max=META_MAX};
+    int ok=fetch(url,&s,35);
+    cJSON *j=ok && s.data ? cJSON_ParseWithLength(s.data,s.size+1):NULL;
+    free(s.data);
+    const cJSON *code=cJSON_GetObjectItemCaseSensitive(j,"code");
+    if (!cJSON_IsNumber(code) || code->valueint!=200) {
+        if (ok) err="service_response_rejected";
+        cJSON_Delete(j); return NULL;
+    }
+    return j;
+}
+static int numeric_id(const char *s) {
+    size_t n=strlen(s); if (!n || n>16) return 0;
+    for (size_t i=0;i<n;i++) if (s[i]<'0'||s[i]>'9') return 0;
+    return strspn(s,"0")!=n;
+}
+static const char *str(const cJSON *j,const char *key) {
+    const cJSON *v=cJSON_GetObjectItemCaseSensitive(j,key);
+    return cJSON_IsString(v)?v->valuestring:NULL;
+}
+static int emit(cJSON *j) {
+    char *text=cJSON_PrintUnformatted(j); if (!text) return 0;
+    puts(text); free(text); return 1;
+}
+static int save_text(const char *id,const char *ext,const char *text) {
+    char path[256],tmp[256];snprintf(path,sizeof(path),CACHE "/%s.%s",id,ext);
+    snprintf(tmp,sizeof(tmp),CACHE "/%s.%s.new",id,ext);
+    FILE *f=fopen(tmp,"wb");if(!f)return 0;
+    int ok=fwrite(text,1,strlen(text),f)==strlen(text);
+    if(fflush(f)||fsync(fileno(f)))ok=0;
+    if(fclose(f))ok=0;
+    if(ok&&!rename(tmp,path))return 1;
+    unlink(tmp);return 0;
+}
+static int cached_valid(const char *id) {
+    char path[256],expected[40]={0};snprintf(path,sizeof(path),CACHE "/%s.md5",id);
+    FILE *f=fopen(path,"rb");if(!f)return 0;size_t n=fread(expected,1,32,f);fclose(f);if(n!=32)return 0;
+    snprintf(path,sizeof(path),CACHE "/%s.mp3",id);f=fopen(path,"rb");if(!f)return 0;
+    mbedtls_md5_context md;mbedtls_md5_init(&md);mbedtls_md5_starts(&md);
+    unsigned char buf[8192],digest[16];char hex[33];size_t total=0;
+    while((n=fread(buf,1,sizeof(buf),f))){total+=n;if(total>AUDIO_MAX||cancelled)break;mbedtls_md5_update(&md,buf,n);}
+    int ok=!ferror(f)&&total>0&&total<=AUDIO_MAX&&!cancelled;fclose(f);mbedtls_md5_finish(&md,digest);mbedtls_md5_free(&md);
+    for(int i=0;i<16;i++)snprintf(hex+i*2,3,"%02x",digest[i]);
+    if(ok&&!strcmp(expected,hex)){printf("/CloudMusic/%s.mp3\n",id);return 1;}return 0;
+}
+static void field(const char *s) {
+    if(!s)s="";
+    size_t len=strlen(s);if(len>240){len=240;while(len&&((unsigned char)s[len]&0xc0)==0x80)len--;}
+    for(size_t i=0;i<len;i++)putchar((unsigned char)s[i]<32?' ':s[i]);
+}
+static int song_rows(cJSON *songs) {
+    int count=cJSON_GetArraySize(songs);if(count>20)count=20;
+    for(int i=0;i<count;i++) {
+        cJSON *s=cJSON_GetArrayItem(songs,i),*id=cJSON_GetObjectItemCaseSensitive(s,"id");
+        if(!cJSON_IsNumber(id)||id->valuedouble<=0)continue;
+        char sid[32];snprintf(sid,sizeof(sid),"%.0f",id->valuedouble);if(!numeric_id(sid))continue;
+        char *meta=cJSON_PrintUnformatted(s);if(meta){save_text(sid,"json",meta);free(meta);}
+        cJSON *d=cJSON_GetObjectItemCaseSensitive(s,"duration");
+        if(!d)d=cJSON_GetObjectItemCaseSensitive(s,"dt");
+        printf("%s\t%d\t",sid,cJSON_IsNumber(d)?d->valueint:0);field(str(s,"name"));putchar('\t');
+        cJSON *artists=cJSON_GetObjectItemCaseSensitive(s,"artists");if(!artists)artists=cJSON_GetObjectItemCaseSensitive(s,"ar");
+        field(str(cJSON_GetArrayItem(artists,0),"name"));putchar('\n');
+    }return 1;
+}
+static int search_rows(cJSON *j) {
+    return song_rows(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(j,"result"),"songs"));
+}
+#include "cloud_account.inc"
+static int cover_bytes(const unsigned char *data,size_t n) {
+    return (n>=4 && data[0]==0xff && data[1]==0xd8 && data[n-2]==0xff && data[n-1]==0xd9) ||
+        (n>=24 && !memcmp(data,"\211PNG\r\n\032\n",8) && !memcmp(data+n-8,"IEND",4));
+}
+static const char *cover_url(cJSON *song) {
+    const char *s=str(cJSON_GetObjectItemCaseSensitive(song,"al"),"picUrl");
+    return s&&*s?s:str(cJSON_GetObjectItemCaseSensitive(song,"album"),"picUrl");
+}
+static int artwork(const char *id) {
+    char path[256],buf[16384];snprintf(path,sizeof(path),CACHE "/%s.jpg",id);
+    int fd=open(path,O_RDONLY|O_NOFOLLOW);struct stat st;
+    if(fd>=0){
+        if(!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_size>=4&&st.st_size<=1048576){
+            unsigned char *data=malloc(st.st_size);
+            int valid=data&&read(fd,data,st.st_size)==st.st_size&&cover_bytes(data,st.st_size);
+            free(data);if(valid){close(fd);puts(path);return 1;}
+        }close(fd);
+    }
+    snprintf(path,sizeof(path),CACHE "/%s.json",id);FILE *f=fopen(path,"rb");size_t n=0;
+    if(f){n=fread(buf,1,sizeof(buf)-1,f);fclose(f);}buf[n]=0;
+    cJSON *j=cJSON_Parse(buf),*detail=NULL;
+    const char *src=cover_url(j);
+    // Favorites use al, older search results album; queue rows may have neither.
+    if(!src||!*src){char api[256];snprintf(api,sizeof(api),"https://music.163.com/api/song/detail/?id=%s&ids=%%5B%s%%5D",id,id);
+        detail=json_get(api);src=cover_url(cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(detail,"songs"),0));}
+    CURLU *u=curl_url();char *host=NULL,*url=NULL;int ok=0;
+    if(!src||!u||curl_url_set(u,CURLUPART_URL,src,0)||curl_url_get(u,CURLUPART_HOST,&host,0))goto done;
+    size_t hn=strlen(host);if(hn<=14||strcmp(host+hn-14,".music.126.net"))goto done;
+    if(curl_url_set(u,CURLUPART_SCHEME,"https",0)||curl_url_set(u,CURLUPART_QUERY,"param=480y480",0)||curl_url_get(u,CURLUPART_URL,&url,0))goto done;
+    struct sink s={.max=1024*1024};
+    if(fetch(url,&s,20)&&cover_bytes((unsigned char*)s.data,s.size)){
+        char tmp[256];snprintf(path,sizeof(path),CACHE "/%s.jpg",id);snprintf(tmp,sizeof(tmp),CACHE "/%s.jpg.new",id);
+        int out=open(tmp,O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW,0600);
+        f=out>=0?fdopen(out,"wb"):NULL;if(!f&&out>=0)close(out);
+        if(f){ok=fwrite(s.data,1,s.size,f)==s.size;if(fclose(f))ok=0;if(ok&&rename(tmp,path))ok=0;if(!ok)unlink(tmp);}
+    }free(s.data);
+done:
+    curl_free(host);curl_free(url);curl_url_cleanup(u);cJSON_Delete(detail);cJSON_Delete(j);return ok;
+}
+static int cache_song(const char *id) {
+    if(!stream_mode&&ui_mode&&cached_valid(id))return 1;
+    char api[256]; snprintf(api,sizeof(api),"https://music.163.com/api/song/enhance/player/url?ids=%%5B%s%%5D&br=128000",id);
+    cJSON *j=json_get(api); if (!j) return 0;
+    cJSON *song=cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(j,"data"),0);
+    const cJSON *code=cJSON_GetObjectItemCaseSensitive(song,"code");
+    const char *url=str(song,"url"), *type=str(song,"type"), *hash=str(song,"md5");
+    const cJSON *size=cJSON_GetObjectItemCaseSensitive(song,"size");
+    const cJSON *trial=cJSON_GetObjectItemCaseSensitive(song,"freeTrialInfo");
+    if (!cJSON_IsNumber(code)||code->valueint!=200||!url||!type||strcmp(type,"mp3")||
+        (trial&&!cJSON_IsNull(trial))) { err="song_not_available_without_login_or_full_access"; cJSON_Delete(j); return 0; }
+    if (!cJSON_IsNumber(size)||size->valuedouble<1||size->valuedouble>AUDIO_MAX) {
+        err="audio_exceeds_cache_limit"; cJSON_Delete(j); return 0;
+    }
+    /* Service often returns an HTTP CDN URL; require the SAME resource over TLS. */
+    CURLU *u=curl_url(); char *host=NULL,*scheme=NULL,*secure=NULL,*user=NULL;
+    int ok=0; FILE *f=NULL; char part[256]={0},path[256];
+    mbedtls_md5_context md5; mbedtls_md5_init(&md5);
+    if (!u || curl_url_set(u,CURLUPART_URL,url,0) || curl_url_get(u,CURLUPART_HOST,&host,0) ||
+        curl_url_get(u,CURLUPART_SCHEME,&scheme,0)) { err="invalid_audio_url"; goto done; }
+    const char suffix[]=".music.126.net";
+    size_t hn=strlen(host),sn=strlen(suffix);
+    if (hn<=sn||strcmp(host+hn-sn,suffix)||(strcmp(scheme,"http")&&strcmp(scheme,"https"))||
+        !curl_url_get(u,CURLUPART_USER,&user,0)) { err="unexpected_audio_host"; goto done; }
+    if (curl_url_set(u,CURLUPART_SCHEME,"https",0)||curl_url_get(u,CURLUPART_URL,&secure,0)) goto done;
+    if (mkdir(CACHE,0700)<0 && errno!=EEXIST) { err="cache_directory_failed"; goto done; }
+    struct statvfs space;
+    if (statvfs(CACHE,&space) || (double)space.f_bavail*space.f_frsize < size->valuedouble+4u*1024u*1024u) {
+        err="insufficient_cache_space"; goto done;
+    }
+    snprintf(path,sizeof(path),CACHE "/%s.mp3",id);
+    snprintf(part,sizeof(part),CACHE "/%s.XXXXXX",id);
+    if(stream_mode) {
+        snprintf(part,sizeof(part),CACHE "/stream-%s-%ld.mp3",id,(long)getpid());
+        snprintf(stream_path,sizeof(stream_path),"%s",part);
+        snprintf(stream_state,sizeof(stream_state),"%s.state",part);
+        stream_total=(size_t)size->valuedouble;
+    }
+    int fd=stream_mode?open(part,O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW,0600):mkstemp(part);
+    if (fd<0) { err="cache_open_failed"; goto done; }
+    if(stream_mode && (ftruncate(fd,stream_total)||!publish_stream(0,0))) {close(fd);goto done;}
+    f=fdopen(fd,"wb"); if (!f) { close(fd); goto done; }
+    mbedtls_md5_starts(&md5);
+    struct sink body={.max=AUDIO_MAX,.file=f,.md5=&md5};
+    if (!fetch(secure,&body,240)) goto done;
+    if (body.size!=(size_t)size->valuedouble) { err="incomplete_audio"; goto done; }
+    unsigned char digest[16]; char hex[33];
+    mbedtls_md5_finish(&md5,digest);
+    for (int i=0;i<16;i++) snprintf(hex+i*2,3,"%02x",digest[i]);
+    if (!hash || strlen(hash)!=32 || strcmp(hash,hex)) { err="audio_checksum_mismatch"; goto done; }
+    if (fflush(f)||fsync(fileno(f))) { err="cache_flush_failed"; goto done; }
+    if (fclose(f)) { f=NULL; goto done; } f=NULL;
+    if(stream_mode) {
+        if(!publish_stream(stream_total,1))goto done;
+        fprintf(stderr,"stream_complete bytes=%zu\n",stream_total);
+        part[0]=0;ok=1;goto done;
+    }
+    if (rename(part,path)) { err="cache_commit_failed"; goto done; } part[0]=0;
+    if(!save_text(id,"md5",hex)){err="cache_metadata_failed";goto done;}
+    if(ui_mode){printf("/CloudMusic/%s.mp3\n",id);ok=1;goto done;}
+    cJSON *result=cJSON_CreateObject();
+    cJSON_AddBoolToObject(result,"ok",1); cJSON_AddStringToObject(result,"path",path);
+    cJSON_AddStringToObject(result,"song_id",id); cJSON_AddNumberToObject(result,"bytes",body.size);
+    cJSON_AddStringToObject(result,"md5",hex); ok=emit(result); cJSON_Delete(result);
+done:
+    if(f)fclose(f);
+    if(stream_mode && !ok && *stream_state)publish_stream(0,-1);
+    /* Streaming readers retain this inode until the UI stops playback. */
+    if(part[0] && !stream_mode)unlink(part);
+    mbedtls_md5_free(&md5); curl_free(host);curl_free(scheme);curl_free(secure);curl_free(user);
+    curl_url_cleanup(u); cJSON_Delete(j); return ok;
+}
+int main(int argc,char **argv) {
+    if(argc==3&&!strncmp(argv[1],"ui-",3)){ui_mode=1;argv[1]+=3;}
+    stream_mode=argc==3&&!strcmp(argv[1],"stream");
+#ifndef CLOUD_HOST_TEST
+    if(stream_mode) {
+        pid_t parent=getppid();
+        if(parent==1||prctl(PR_SET_PDEATHSIG,SIGTERM)||getppid()!=parent)return 1;
+    }
+#endif
+    int account_cmd=argc==3&&(!strcmp(argv[1],"login")||!strcmp(argv[1],"login-poll")||!strcmp(argv[1],"account")||!strcmp(argv[1],"logout")||!strcmp(argv[1],"favorites")||!strcmp(argv[1],"playlists")||!strcmp(argv[1],"playlist")||!strcmp(argv[1],"like")||!strcmp(argv[1],"unlike")||!strcmp(argv[1],"liked")||!strcmp(argv[1],"verify"));
+    if(argc!=3 || (!stream_mode&&!account_cmd&&strcmp(argv[1],"search")&&strcmp(argv[1],"lyrics")&&strcmp(argv[1],"cache")&&strcmp(argv[1],"probe")&&strcmp(argv[1],"art"))) {
+        fprintf(stderr,"usage: cloud-music search TEXT | lyrics SONG_ID | cache SONG_ID | probe HTTPS_URL\n"); return 2;
+    }
+    umask(077);
+    if(!strcmp(argv[1],"logout"))return account_command("logout",argv[2])?0:1;
+    signal(SIGTERM,stop_request);signal(SIGINT,stop_request);mkdir(CACHE,0700);
+    if(time(NULL)<1767225600) { fprintf(stderr,"clock_needs_sync\n"); return 3; }
+    /* Linux 3.10 lacks getrandom. Use the kernel CSPRNG only after this boot's
+     * persistent seed initialization; never substitute timestamps or rand(). */
+    if(access(ROOT "/entropy-ready",R_OK)) { fprintf(stderr,"entropy_needs_seed\n"); return 3; }
+    mbedtls_platform_dev_random="/dev/urandom";
+    if(curl_global_init(CURL_GLOBAL_DEFAULT)) return 4;
+    int ok=0;
+    if(account_cmd)ok=account_command(argv[1],argv[2]);
+    else if(!strcmp(argv[1],"probe")) {
+        struct sink s={.max=META_MAX};
+        ok=fetch(argv[2],&s,35);
+        if(ok)printf("{\"ok\":true,\"bytes\":%zu}\n",s.size);
+        free(s.data);
+    }else if(!strcmp(argv[1],"search")) {
+        if(strlen(argv[2])>256||!*argv[2]) { err="invalid_query"; goto done; }
+        CURL *c=curl_easy_init();
+        char *q=c?curl_easy_escape(c,argv[2],0):NULL;
+        if(q) {
+            char url[1200];snprintf(url,sizeof(url),"https://music.163.com/api/search/get/web?s=%s&type=1&limit=20&offset=0",q);
+            cJSON *j=json_get(url);if(j){ok=ui_mode?search_rows(j):emit(j);cJSON_Delete(j);}curl_free(q);
+        }
+        curl_easy_cleanup(c);
+    }else if(!numeric_id(argv[2])) err="invalid_song_id";
+    else if(stream_mode||!strcmp(argv[1],"cache")) ok=cache_song(argv[2]);
+    else if(!strcmp(argv[1],"art"))ok=artwork(argv[2]);
+    else {
+        char url[256];snprintf(url,sizeof(url),"https://music.163.com/api/song/lyric?id=%s&lv=-1&kv=-1&tv=-1",argv[2]);
+        cJSON *j=json_get(url);if(j){
+            if(ui_mode){const char *lrc=str(cJSON_GetObjectItemCaseSensitive(j,"lrc"),"lyric");
+                if(lrc&&strlen(lrc)<64000){ok=save_text(argv[2],"lrc",lrc);if(ok)puts(lrc);}else {err="no_lyrics";ok=0;}}
+            else ok=emit(j);
+            cJSON_Delete(j);
+        }
+    }
+done:
+    if(!ok)fprintf(stderr,"error=%s\n",err);
+    curl_global_cleanup();return ok?0:1;
+}

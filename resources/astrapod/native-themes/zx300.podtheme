@@ -1,0 +1,25 @@
+podbox-theme=1
+# ZX300 480x800 portrait menu, based on the built-in Scrim theme.
+font.list=26-noto-sans-medium
+font.list_value=22-noto-sans-medium
+font.title=26-noto-sans-medium
+font.body=22-noto-sans-medium
+font.status=18-noto-sans
+font.status_title=26-noto-sans-medium
+font.pane_title=26-noto-sans-medium
+font.pane_text=20-noto-sans
+metric.row_height=54
+metric.list_x=18
+metric.list_y=72
+metric.list_bottom=18
+metric.list_text_height=32
+metric.list_text_padding=14
+metric.list_icon_gap=14
+metric.status_height=56
+metric.status_pad_left=18
+metric.status_pad_right=14
+metric.status_text_y=12
+metric.status_title_height=32
+metric.status_icon_y=16
+background.list=solid
+motion_scale=50

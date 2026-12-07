@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZX300 网易云安全验证</title>
+<style>body{font:17px system-ui;margin:30px auto;padding:20px;max-width:420px;background:#fafafa;color:#222}button{background:#fa2c4f;color:white;border:0;border-radius:12px;padding:16px;font:inherit;width:100%}button:disabled{opacity:.55}p{line-height:1.6}#captcha{margin:20px 0}</style></head>
+<body><h1>网易云安全验证</h1><p>请手动完成网易官方验证，随后播放器会继续登录。无需输入密码。</p>
+<button id="go">开始安全验证</button><div id="captcha"></div><p id="msg">请保持手机蓝牙网络共享开启。</p>
+<script>
+let widget=null,submitting=false,initializing=false,expired=false,sdkPromise=null,proofSubmitted=false;
+const msg=document.getElementById('msg'),go=document.getElementById('go');
+function loadSDK(){
+  if(typeof window.initNECaptcha==='function')return Promise.resolve();
+  if(sdkPromise)return sdkPromise;
+  sdkPromise=new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    const timeout=setTimeout(()=>{script.remove();sdkPromise=null;reject(Error('load_timeout'));},12000);
+    script.src='https://cstaticdun.126.net/load.min.js';
+    script.onload=()=>{clearTimeout(timeout);if(typeof window.initNECaptcha==='function')resolve();else{sdkPromise=null;reject(Error('missing_sdk'));}};
+    script.onerror=()=>{clearTimeout(timeout);script.remove();sdkPromise=null;reject(Error('load_failed'));};
+    document.head.appendChild(script);
+  });
+  return sdkPromise;
+}
+async function submitProof(error,data){
+  if(expired||submitting)return;
+  if(error||!data||typeof data.validate!=='string'||!data.validate){msg.textContent='验证未完成，可以重试。';return;}
+  submitting=true;go.disabled=true;msg.textContent='正在交给播放器确认…';
+  try{
+    const r=await fetch(location.pathname+'proof',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({validate:data.validate})});
+    if(r.status===409){msg.textContent='该验证结果已提交，请重新完成一次验证。';return;}
+    if(r.status===410){expired=true;msg.textContent='登录已过期，请回播放器重新扫码登录。';return;}
+    if(!r.ok)throw Error('submit_failed');
+    proofSubmitted=true;msg.textContent='验证结果已提交，请等待播放器确认。';
+  }catch(e){msg.textContent='连接已失效，请在播放器重新打开验证入口。';}
+  finally{submitting=false;go.disabled=expired;}
+}
+go.onclick=async()=>{
+  if(expired||submitting||initializing)return;
+  initializing=true;proofSubmitted=false;go.disabled=true;msg.textContent='正在加载网易验证组件…';
+  try{
+    await loadSDK();if(expired)return;
+    if(widget){widget.destroy();widget=null;}
+    await new Promise((resolve,reject)=>{
+      let finished=false;
+      const timer=setTimeout(()=>{if(!finished){finished=true;reject(Error('init_timeout'));}},15000);
+      window.initNECaptcha({captchaId:'73a18dc827b24b18ad0783701a75277d',element:'#captcha',mode:'popup',width:'320px',protocol:'https',
+        onVerify:submitProof,onClose:()=>{if(!expired&&!submitting&&!proofSubmitted)msg.textContent='验证未完成，可以再次点击。';}},
+        c=>{if(finished)return;finished=true;clearTimeout(timer);widget=c;try{if(typeof c.popUp!=='function')throw Error('popup_unsupported');c.popUp();resolve();}catch(e){reject(Error('popup_failed'));}},
+        ()=>{if(finished)return;finished=true;clearTimeout(timer);reject(Error('init_failed'));});
+    });
+    msg.textContent='请手动完成弹出的网易验证。';
+  }catch(e){
+    const messages={load_timeout:'验证脚本下载超时，请检查手机网络后重试。',load_failed:'验证脚本下载失败，请检查手机网络后重试。',missing_sdk:'验证脚本未正确初始化，请重新打开页面。',init_timeout:'网易验证服务初始化超时，请重试。',init_failed:'网易验证服务初始化失败，请重试。',popup_failed:'验证弹窗打开失败，请重新打开页面。'};
+    const code=Object.prototype.hasOwnProperty.call(messages,e.message)?e.message:'unexpected';
+    msg.textContent=(messages[code]||'验证组件出现异常，请重新打开页面。')+'（'+code+'）';
+  }
+  finally{initializing=false;go.disabled=expired||submitting;}
+};
+async function checkState(){
+  if(expired||initializing||submitting)return;
+  try{
+    const r=await fetch(location.pathname+'state',{cache:'no-store'});if(!r.ok)throw Error('unavailable');
+    const state=(await r.text()).trim();
+    if(state==='803'){expired=true;go.hidden=true;msg.textContent='登录成功，可以关闭此页面。';}
+    else if(state==='800'){expired=true;go.disabled=true;msg.textContent='登录已过期，请回播放器重新扫码登录。';}
+  }catch(e){msg.textContent='验证入口已失效，请在播放器重新打开验证入口。';}
+}
+setInterval(checkState,2500);
+checkState();
+</script></body></html>

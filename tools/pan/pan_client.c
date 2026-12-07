@@ -1,0 +1,197 @@
+/* SPDX-License-Identifier: MIT
+ * Experimental PANU client; --scan never initiates pairing.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include "btstack_config.h"
+#include "bluetooth_sdp.h"
+#include "bluetooth_psm.h"
+#include "btstack_memory.h"
+#include "btstack_event.h"
+#include "btstack_util.h"
+#include "hci.h"
+#include "gap.h"
+#include "l2cap.h"
+#include "btstack_run_loop_posix.h"
+#include "btstack_tlv_posix.h"
+#include "btstack_network.h"
+#include "classic/btstack_link_key_db_tlv.h"
+#include "classic/bnep.h"
+#include "classic/sdp_client.h"
+#include "classic/sdp_util.h"
+
+extern const hci_transport_t *zx300_mtk_transport(void);
+static btstack_packet_callback_registration_t events;
+static btstack_timer_source_t timeout;
+static bd_addr_t target;
+static int connect_mode, network_up;
+static uint16_t bnep_cid, outgoing_size;
+static const uint8_t *outgoing;
+static uint8_t protocol[256];
+static uint16_t nap_psm, protocol_used;
+static btstack_tlv_posix_t keys;
+static void handler(uint8_t, uint16_t, uint8_t *, uint16_t);
+static void finish(btstack_timer_source_t *timer) { (void)timer; puts("test_finished"); exit(0); }
+static void network_cleanup(void) { if (network_up) btstack_network_down(); }
+static void outgoing_packet(const uint8_t *packet, uint16_t size) {
+    outgoing = packet; outgoing_size = size;
+    bnep_request_can_send_now_event(bnep_cid);
+}
+/* SDP query is restricted to NAP. Parse only its L2CAP protocol descriptor. */
+static void parse_protocol(uint16_t size) {
+    if (!size || de_get_len_safe(protocol, size) != size || de_get_element_type(protocol) != DE_DES) return;
+    uint32_t off = de_get_header_size(protocol);
+    while (off < size) {
+        uint8_t *entry = protocol + off;
+        uint32_t len = de_get_len_safe(entry, size - off);
+        if (!len) return;
+        if (de_get_element_type(entry) == DE_DES) {
+            uint32_t at = de_get_header_size(entry);
+            uint32_t first = at < len ? de_get_len_safe(entry + at, len - at) : 0;
+            if (first && de_get_element_type(entry + at) == DE_UUID &&
+                de_get_uuid32(entry + at) == BLUETOOTH_PROTOCOL_L2CAP) {
+                at += first;
+                if (at < len && de_get_len_safe(entry + at, len - at) == 3)
+                    de_element_get_uint16(entry + at, &nap_psm);
+            }
+        }
+        off += len;
+    }
+}
+static void sdp_result(uint8_t type, uint16_t channel, uint8_t *p, uint16_t size) {
+    (void)channel;
+    if (type != HCI_EVENT_PACKET) return;
+    switch (hci_event_packet_get_type(p)) {
+    case SDP_EVENT_QUERY_ATTRIBUTE_VALUE: {
+        /* Pinned BTstack emits 11-byte BYTE payloads under the VALUE event ID.
+         * Its first DES header bytes have length=0 until the length is parsed. */
+        if (size != 11 || sdp_event_query_attribute_byte_get_attribute_id(p) != BLUETOOTH_ATTRIBUTE_PROTOCOL_DESCRIPTOR_LIST) break;
+        uint16_t len = sdp_event_query_attribute_byte_get_attribute_length(p);
+        uint16_t at = sdp_event_query_attribute_byte_get_data_offset(p);
+        if (at == 0) protocol_used = 0;
+        if (len > sizeof(protocol) || at >= sizeof(protocol) || at != protocol_used) break;
+        protocol[protocol_used++] = sdp_event_query_attribute_byte_get_data(p);
+        if (len && protocol_used == len) {
+            printf("nap_protocol_bytes=%u\n", len);
+            parse_protocol(len);
+        }
+        break;
+    }
+    case SDP_EVENT_QUERY_COMPLETE: {
+        unsigned status = sdp_event_query_complete_get_status(p);
+        printf("nap_sdp_status=%u psm=%u\n", status, nap_psm);
+        if (status || nap_psm != BLUETOOTH_PSM_BNEP) exit(5);
+        printf("bnep_connect_status=%d\n", bnep_connect(handler, target, nap_psm,
+               BLUETOOTH_SERVICE_CLASS_PANU, BLUETOOTH_SERVICE_CLASS_NAP));
+        break;
+    }
+    default: break;
+    }
+}
+static void handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16_t size) {
+    (void)channel;
+    if (type == BNEP_DATA_PACKET) { btstack_network_process_packet(packet, size); return; }
+    if (type != HCI_EVENT_PACKET || size < 2) return;
+    switch (hci_event_packet_get_type(packet)) {
+    case BTSTACK_EVENT_STATE:
+        printf("hci_state=%u\n", btstack_event_state_get_state(packet));
+        if (btstack_event_state_get_state(packet) == HCI_STATE_WORKING) {
+            bd_addr_t local; gap_local_bd_addr(local);
+            printf("controller_ready=%s\n", bd_addr_to_str(local));
+            if (connect_mode) {
+                printf("nap_sdp_start=%u\n", sdp_client_query_uuid16(sdp_result, target, BLUETOOTH_SERVICE_CLASS_NAP));
+            } else printf("inquiry_start=%u\n", gap_inquiry_start(8));
+        }
+        break;
+    case GAP_EVENT_INQUIRY_RESULT: {
+        bd_addr_t addr; gap_event_inquiry_result_get_bd_addr(packet, addr);
+        printf("device=%s", bd_addr_to_str(addr));
+        if (gap_event_inquiry_result_get_name_available(packet)) {
+            unsigned len = gap_event_inquiry_result_get_name_len(packet);
+            printf(" name=%.*s", (int)len, gap_event_inquiry_result_get_name(packet));
+        }
+        puts("");
+        break;
+    }
+    case GAP_EVENT_INQUIRY_COMPLETE: puts("inquiry_complete"); break;
+    case HCI_EVENT_USER_CONFIRMATION_REQUEST: {
+        bd_addr_t addr; hci_event_user_confirmation_request_get_bd_addr(packet, addr);
+        if (connect_mode && !memcmp(addr, target, sizeof(addr))) {
+            printf("phone_pairing_required=%s\n", bd_addr_to_str(addr));
+            gap_ssp_confirmation_response(addr);
+        } else gap_ssp_confirmation_negative(addr);
+        break;
+    }
+    case HCI_EVENT_PIN_CODE_REQUEST: {
+        bd_addr_t addr; hci_event_pin_code_request_get_bd_addr(packet, addr);
+        gap_pin_code_negative(addr); break;
+    }
+    case BNEP_EVENT_CHANNEL_OPENED: {
+        unsigned status = bnep_event_channel_opened_get_status(packet);
+        printf("bnep_open_status=%u\n", status);
+        if (status) exit(6);
+        bnep_cid = bnep_event_channel_opened_get_bnep_cid(packet);
+        bd_addr_t local; gap_local_bd_addr(local);
+        if (btstack_network_up(local)) exit(7);
+        network_up = 1; atexit(network_cleanup);
+        printf("pan_interface=%s\n", btstack_network_get_name());
+        FILE *f = fopen("/tmp/zx300-pan-r22/interface", "w");
+        if (f) { fprintf(f, "%s\n", btstack_network_get_name()); fclose(f); }
+        break;
+    }
+    case BNEP_EVENT_CAN_SEND_NOW:
+        if (outgoing_size) {
+            int result = bnep_send(bnep_cid, (uint8_t *)outgoing, outgoing_size);
+            if (result) { fprintf(stderr,"bnep_send_error=%d\n",result); exit(8); }
+            outgoing_size = 0; btstack_network_packet_sent();
+        }
+        break;
+    case BNEP_EVENT_CHANNEL_CLOSED: puts("bnep_closed"); exit(9);
+    case HCI_EVENT_HARDWARE_ERROR: puts("controller_hardware_error"); exit(4);
+    default: break;
+    }
+}
+int main(int argc, char **argv) {
+    unsigned seconds = 180;
+    connect_mode = (argc == 3 || argc == 4) && !strcmp(argv[1], "--connect") && sscanf_bd_addr(argv[2], target);
+    if (connect_mode && argc == 4) {
+        char *end;
+        unsigned long value = strtoul(argv[3], &end, 10);
+        if (!*argv[3] || *end || (value && (value < 30 || value > 1800))) return 2;
+        seconds = (unsigned)value;
+    }
+    if (!connect_mode && (argc != 2 || strcmp(argv[1], "--scan"))) {
+        fprintf(stderr,"usage: %s --scan | --connect BD_ADDR [seconds:0=service,30..1800]\n", argv[0]); return 2;
+    }
+    umask(077);
+    setbuf(stdout, NULL);
+    btstack_memory_init();
+    btstack_run_loop_init(btstack_run_loop_posix_get_instance());
+    hci_init(zx300_mtk_transport(), NULL);
+    hci_set_inquiry_mode(INQUIRY_MODE_RSSI_AND_EIR);
+    if (connect_mode) {
+        const char *key_path=getenv("ZX300_PAN_KEYS");
+        if(!key_path)key_path="/tmp/zx300-pan-r22/keys.tlv";
+        const btstack_tlv_t *tlv = btstack_tlv_posix_init_instance(&keys, key_path);
+        hci_set_link_key_db(btstack_link_key_db_tlv_get_instance(tlv, &keys));
+        gap_set_local_name("ZX300 PAN test");
+        gap_ssp_set_io_capability(SSP_IO_CAPABILITY_NO_INPUT_NO_OUTPUT);
+        gap_ssp_set_auto_accept(0);
+    }
+    events.callback = handler; hci_add_event_handler(&events);
+    l2cap_init();
+    if (connect_mode) {
+        bnep_init(); bnep_set_required_security_level(LEVEL_2);
+        btstack_network_init(outgoing_packet);
+    }
+    if(!connect_mode || seconds) {
+        btstack_run_loop_set_timer_handler(&timeout, finish);
+        btstack_run_loop_set_timer(&timeout, connect_mode ? seconds * 1000 : 22000);
+        btstack_run_loop_add_timer(&timeout);
+    }
+    hci_power_control(HCI_POWER_ON);
+    btstack_run_loop_execute();
+    return 0;
+}
