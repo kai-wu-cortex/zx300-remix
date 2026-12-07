@@ -20,6 +20,8 @@ Sony Walkman ZX300 系列的社区适配工程：保留 Sony 原生界面，加�
 
 ## 给使用者
 
+希望让 Codex、Claude Code、Cursor 等 Agent 协助安装？请把根目录的 [Agent_Install_Gudie.md](Agent_Install_Gudie.md) 交给它。指南包含可复制的提示词、Windows/Mac/CLI 路线判断、下载校验、备份、安装验证和断线回退；需要本机 USB 访问能力，不能跳过人工备份与上游引导条件。
+
 最新源码增加 [iPhone 蓝牙个人热点适配](docs/IPHONE_PAN.md)，已在开发设备验证 DHCP、B 站与网易云 HTTPS 和账号读取。v0.3.1 安装包已纳入此更新；不同 iOS 版本及长期待机仍需验证。
 
 新增 [macOS 图形化安装器](docs/MACOS.md)：内置 Python/ADB，支持 Apple Silicon 与 Intel，提供设备检查、下载、备份、安装、重启验证和恢复界面。**目前要求已完成 Wampy 引导并开启 root ADB；Mac 版尚不能从仅有 Walkman One 的 USB 大容量存储状态完成首次引导。**
