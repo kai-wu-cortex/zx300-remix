@@ -22,6 +22,80 @@ static bool audio_idle(void){return true;}
 static char cloud_prefix[80]="/capability/";
 #include "service.h"
 #include "http.h"
+static void check_bluetooth_gate(void){
+ int bfd=open(BALANCED_MODE,O_WRONLY|O_CREAT|O_TRUNC,0600);assert(bfd>=0);close(bfd);
+ assert(native_balanced()&&!strcmp(native_output(),"balanced"));assert(strstr(native_volume_path(),"balanced-volume"));
+ bool active=native.active;native.active=false;
+ cJSON*j=cJSON_Parse("{\"command\":\"audio-output\",\"arg\":\"unknown\"}");assert(!native_action(j));cJSON_Delete(j);native.active=active;
+ int fd=open(AUDIO_HOLD,O_WRONLY|O_CREAT|O_TRUNC,0600);assert(fd>=0);close(fd);
+ assert(native_bluetooth()&&!native_balanced()&&!strcmp(native_output(),"sony-bluetooth"));native_play(0);assert(!native.waiting&&!native.stream.pid&&!native.player);assert(strstr(native.message,"缓存"));
+ cJSON*s=native_state();assert(!strcmp(nstr(s,"audioOutput"),"sony-bluetooth"));assert(cJSON_IsFalse(cJSON_GetObjectItem(s,"autoConnect")));cJSON_Delete(s);
+ native.heartbeat=now();unlink(AUDIO_HOLD);native.stream_failed=false;native.art_attempts=0;native.message[0]=0;
+ fd=open(PAN_AUDIO_MODE,O_WRONLY|O_CREAT|O_TRUNC,0600);assert(fd>=0);close(fd);
+ assert(native_pan_audio()&&native_wireless_audio()&&!native_bluetooth());
+ native_play(0);assert(!native.player&&!native.stream.pid);assert(strstr(native.message,"尚未就绪"));native.message[0]=0;
+ s=native_state();assert(!strcmp(nstr(s,"audioOutput"),"pan-bluetooth"));cJSON_Delete(s);
+ unlink(PAN_AUDIO_MODE);assert(!native_wireless_audio()&&native_balanced());
+ unlink(BALANCED_MODE);assert(!native_balanced()&&!strcmp(native_output(),"wired"));
+}
+static void check_output_resume(void){
+ cJSON *queue=native.queue;native.active=true;native.waiting=true;native.paused=false;native.elapsed=65432;native.index=0;
+ cJSON *request=cJSON_Parse("{\"command\":\"audio-output\",\"arg\":\"bluetooth\"}");
+ assert(native_action(request));cJSON_Delete(request);assert(native.waiting&&!native.output_resume&&!native.jobs[0].pid&&native.elapsed==65432);native.message[0]=0;
+ strcpy(native.stream_path,NCACHE "/stream-123-test.mp3");native.received=4096;native.total=8192;
+ native_suspend_output();assert(native.output_resume&&!native.waiting&&native.start_seek==65432&&native.elapsed==65432);
+ assert(native.queue==queue&&!strcmp(native.stream_path,NCACHE "/stream-123-test.mp3")&&native.received==4096);
+ native.jobs[0].pid=123;native_resume_output();assert(native.output_resume&&!native.waiting);native.jobs[0].pid=0;
+ native_toggle();assert(native.paused);native_resume_output();assert(native.waiting&&!native.output_resume&&native.paused);
+ int fds[2];assert(!pipe(fds));assert(native_prime_player(fds[1]));char commands[96]={0};assert(read(fds[0],commands,sizeof(commands)-1)>0);assert(!strcmp(commands,"seek 65432\npause 1\n"));close(fds[0]);close(fds[1]);
+ native_suspend_output();native.output_deadline=now()-1;native_resume_output();assert(!native.output_resume&&native.paused&&!native.waiting&&native.elapsed==65432);
+ native.waiting=true;native_suspend_output();native_close();assert(!native.output_resume&&!native.waiting&&!native.active);native.elapsed=0;native.message[0]=0;
+}
+static void check_audio_reconnect(void){
+ native.active=true;native.elapsed=43120;native.paused=false;native.transport_lost=true;
+ int fd=open(AUDIO_HOLD,O_WRONLY|O_CREAT|O_TRUNC,0600);assert(fd>=0);close(fd);
+ native_reconnect_audio();assert(native.output_resume&&native.start_seek==43120&&native.reconnect_attempt==1);
+ uint64_t deadline=native.reconnect_deadline;native_resume_output();assert(native.output_resume&&!native.waiting);
+ native.reconnect_after=0;native_resume_output();assert(!native.output_resume&&native.waiting&&native.elapsed==43120);
+ native.transport_lost=true;native_reconnect_audio();assert(native.reconnect_attempt==2&&native.reconnect_deadline==deadline);
+ native.paused=true;native.reconnect_after=0;native_resume_output();assert(native.waiting&&native.paused);
+ native.reconnect_deadline=now()-1;native.transport_lost=true;native_reconnect_audio();assert(!native.output_resume&&!native.waiting&&native.paused&&native.elapsed==43120);
+ snprintf(native.stream_path,sizeof(native.stream_path),NCACHE "/stream-123-9.mp3");
+ native_toggle();assert(native.output_resume&&!native.paused&&!native.reconnect_deadline&&!native.reconnect_after&&!native.reconnect_attempt);
+ native_close();assert(!native.reconnect_deadline&&!native.output_resume);unlink(AUDIO_HOLD);native.message[0]=0;
+}
+static void check_download_failure_keeps_track(void){
+ native.active=true;native.heartbeat=now();native.elapsed=54321;native.ended=true;native.stream_failed=true;native.index=0;
+ native.player=fork();assert(native.player>=0);if(!native.player)_exit(0);
+ for(int i=0;i<100&&native.player;i++){usleep(1000);native_tick();}
+ assert(!native.player&&!native.ended&&native.index==0&&native.start_seek==54321&&!native.waiting);
+ native_close();native.message[0]=0;
+}
+static void check_download_recovery_policy(void){
+ native.active=true;native.offline=false;native.offline_only=false;native.paused=false;
+ native.elapsed=37656;native.volume=6;native.index=0;native.stream_failed=true;
+ assert(!native_schedule_download_retry("error=audio_checksum_mismatch\ndownload_retryable=0"));
+ assert(!native.download_recovering&&!native.download_attempt);
+ assert(native_schedule_download_retry("transport=28\ndownload_retryable=1"));
+ assert(native.download_recovering&&native.download_attempt==1&&native.start_seek==37656&&native.elapsed==37656);
+ uint64_t deadline=native.download_deadline;
+ native_download_recovery_tick();assert(native.download_recovering&&!native.stream.pid&&!native.waiting);
+ native_toggle();assert(native.paused);native.download_retry_at=0;native_download_recovery_tick();assert(!native.stream.pid);
+ native_toggle();assert(!native.paused&&native.download_deadline>=deadline);
+ cJSON*j=cJSON_Parse("{\"command\":\"seek\",\"value\":42000}");assert(native_action(j));cJSON_Delete(j);assert(native.start_seek==42000);
+ assert(native_schedule_download_retry("download_retryable=1"));assert(native.download_attempt==2);
+ assert(native_schedule_download_retry("download_retryable=1"));assert(native.download_attempt==3);
+ assert(!native_schedule_download_retry("download_retryable=1"));assert(!native.download_recovering&&native.index==0&&native.volume==6&&native.elapsed==42000);
+ native.download_attempt=0;native.download_deadline=now()-1;assert(!native_schedule_download_retry("download_retryable=1"));
+ native_stop_audio();assert(!native.download_recovering&&!native.download_attempt&&!native.download_deadline);
+ native.offline_only=true;assert(!native_schedule_download_retry("download_retryable=1"));native.offline_only=false;
+ native.active=false;assert(!native_schedule_download_retry("download_retryable=1"));native.message[0]=0;
+}
+static void check_player_restore_deadline(void){
+ int fds[2];assert(!pipe(fds));pid_t pid=fork();assert(pid>=0);
+ if(!pid){close(fds[0]);signal(SIGTERM,SIG_IGN);assert(write(fds[1],"R",1)==1);usleep(500000);assert(write(fds[1],"D",1)==1);_exit(0);}
+ close(fds[1]);char c;assert(read(fds[0],&c,1)==1&&c=='R');native_cancel_timeout(&pid,400);assert(pid==0);assert(read(fds[0],&c,1)==1&&c=='D');close(fds[0]);
+}
 static void check_thumbnails(void){
  char path[512];mkdir(NCACHE,0700);snprintf(path,sizeof(path),NCACHE "/456.jpg");
  int fd=open(path,O_WRONLY|O_CREAT|O_EXCL,0600);assert(fd>=0);assert(write(fd,"fixture",7)==7);close(fd);
@@ -53,4 +127,4 @@ int main(void){signal(SIGPIPE,SIG_IGN);int s=socket(AF_INET,SOCK_STREAM|SOCK_NON
  native.queue=cJSON_Parse("[{\"id\":\"123\",\"name\":\"中文\",\"artist\":\"test\",\"duration\":1000}]");
  j=cJSON_Parse("{\"command\":\"enqueue\",\"song\":{\"id\":\"456\",\"name\":\"下一首\",\"artist\":\"test\",\"duration\":2000}}");assert(native_action(j));assert(cJSON_GetArraySize(native.queue)==2);cJSON_Delete(j);
  native.volume=31;native_key(115,0x10000);native_key(115,0x10000);assert(native.volume==32);native_key(115,0);native_key(35,1);native_key(114,1);assert(native.volume==32);native_key(114,0);native_key(35,0);
- check_thumbnails();native.heartbeat=now()-21000;native_tick();assert(!native.active);cJSON_Delete(native.queue);close(s);puts("native API: auth, framing, command validation, queue, isolated thumbnails and lease passed");return 0;}
+ check_bluetooth_gate();check_output_resume();native.active=true;check_audio_reconnect();native.active=true;check_download_failure_keeps_track();native.active=true;check_download_recovery_policy();native.active=true;check_player_restore_deadline();check_thumbnails();native.heartbeat=now()-21000;native_tick();assert(!native.active);cJSON_Delete(native.queue);close(s);puts("native API: auth, framing, command validation, queue, isolated thumbnails and lease passed");return 0;}

@@ -1,6 +1,6 @@
 # ZX300 Remix：Agent 安装指南
 
-适用版本：**v0.3.1-preview.1**。文件名按项目约定保留为 `Agent_Install_Gudie.md`。
+适用版本：**v0.4.0**。文件名按项目约定保留为 `Agent_Install_Gudie.md`。
 
 本指南供 Codex、Claude Code、Cursor Agent、OpenCode、GitHub Copilot Agent 等具有本地终端或桌面操作能力的 Agent 使用，不依赖某一种 harness 的专有 API。目标是让 Agent 完成环境检查、下载校验、安装、启动验证和必要的恢复，并在需要实体操作时准确交接给用户。
 
@@ -12,7 +12,7 @@
 
 ```text
 请按 kai-wu-cortex/zx300-remix 仓库根目录的 Agent_Install_Gudie.md，
-协助我在自己的 ZX300 上安装 v0.3.1-preview.1 的全部公开功能。
+协助我在自己的 ZX300 上安装 v0.4.0 的全部公开功能。
 
 先检查本机系统、设备当前固件、原厂备份、Wampy/ADB 和是否已有 Remix，
 选择文档支持的路线，下载校验并做预检。目标是首次安装，不是覆盖升级。
@@ -61,13 +61,13 @@
 
 ## 4. 获取并校验固定版本
 
-发布地址：[v0.3.1-preview.1](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.3.1-preview.1)。下载该页面的附件，不把 GitHub 自动生成的 `Source code.zip` 当安装包。
+发布地址：[v0.4.0](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.0)。下载该页面的附件，不把 GitHub 自动生成的 `Source code.zip` 当安装包。
 
 | 路线 | 下载文件 |
 | --- | --- |
-| A：Windows | `zx300-remix-windows-x64-0.3.1-preview.1.zip` |
-| B：Mac | `zx300-remix-macos-universal-0.3.1-preview.1.zip` |
-| C：CLI | `zx300-remix-tools-0.3.1-preview.1.zip` 和 `zx300-remix-core-0.3.1-preview.1.zip` |
+| A：Windows | `zx300-remix-windows-x64-0.4.0.zip` |
+| B：Mac | `zx300-remix-macos-universal-0.4.0.zip` |
+| C：CLI | `zx300-remix-tools-0.4.0.zip` 和 `zx300-remix-core-0.4.0.zip` |
 | 所有路线 | 同一 Release 的 `SHA256SUMS` 与 `VALIDATION.json` |
 
 A/B 已内置 Python 和 ADB，无需 pip、Homebrew 或 Android SDK；后续核心包及固定运行库仍需联网下载。核心包自动下载时有内置 SHA256 校验。tools ZIP 不内置运行时，不能宣传为完全免环境。
@@ -77,7 +77,7 @@ A/B 已内置 Python 和 ADB，无需 pip、Homebrew 或 Android SDK；后续核
 Windows PowerShell 示例，在下载目录执行：
 
 ```powershell
-$Package = 'zx300-remix-windows-x64-0.3.1-preview.1.zip'
+$Package = 'zx300-remix-windows-x64-0.4.0.zip'
 $MatchesForFile = @(Get-Content -LiteralPath '.\SHA256SUMS' | Where-Object { $_ -match ('^[0-9a-fA-F]{64}\s+' + [regex]::Escape($Package) + '$') })
 if ($MatchesForFile.Count -ne 1) { throw 'Missing or ambiguous checksum entry' }
 $Expected = ($MatchesForFile[0] -split '\s+')[0]
@@ -140,7 +140,7 @@ Mac 使用 `shasum -a 256 "文件名.zip"`，Linux 使用 `sha256sum "文件名.
 
 App 默认工作目录为 `~/Library/Application Support/ZX300 Remix/Installer`。记录用户实际选择的目录。内含 `mac-session.json`、`remix-backup`、`downloads`、`logs`，恢复时需选回同一个目录。
 
-Agent 没有桌面工具时，请用户操作上述按钮，或转 C 使用明确的 Python/ADB 环境；不要编造 App 的命令行安装开关。此预览 App 未做 Developer ID 签名与 Apple 公证，如被系统拦截，按系统针对该 App 的提示处理；不关闭 SIP 或全局 Gatekeeper。
+Agent 没有桌面工具时，请用户操作上述按钮，或转 C 使用明确的 Python/ADB 环境；不要编造 App 的命令行安装开关。此 App 未做 Developer ID 签名与 Apple 公证，如被系统拦截，按系统针对该 App 的提示处理；不关闭 SIP 或全局 Gatekeeper。
 
 ### C. 可由终端 Agent 执行的分阶段安装
 
@@ -151,7 +151,7 @@ Agent 没有桌面工具时，请用户操作上述按钮，或转 C 使用明�
 **准备包（仅电脑侧，可在设备未连接时做）：**
 
 ```sh
-python3 installer/first_install.py prepare --base walkman-one --core "下载目录/zx300-remix-core-0.3.1-preview.1.zip" --out "prepared"
+python3 installer/first_install.py prepare --base walkman-one --core "下载目录/zx300-remix-core-0.4.0.zip" --out "prepared"
 ```
 
 命令中的下载路径须替换为实际路径。若用户明确选择原厂 Sony 2.02 路线，且实际设备与引导包均匹配，使用 `--base stock`；不要为了绕过失败而切换。prepare 下载固定依赖，并生成 `prepared/zx300-remix-full.zip`、配套 Wampy 安装/卸载文件和校验表。core ZIP 不能直接替代 full ZIP 交给 install。
@@ -255,6 +255,6 @@ Windows 一键路线的备份目录应替换为 `zx300-setup/remix-backup`，并
 
 ## 11. 维护与版本说明
 
-本指南是仓库文档新增，不会改写已发布 v0.3.1 ZIP 的内容、SHA256 或固件。使用旧安装包的用户也可以从仓库单独读取本指南。
+本指南随 v0.4.0 的 Windows、macOS 和 CLI 工具包分发。旧版发布附件与校验值保持不变；不同版本的 core 不可混用。正式发布不代表偶发重启已解决，安装前阅读 [发布说明](docs/RELEASE_0.4.0.md)。
 
 后续版本必须同时核对 Release、`installer/setup_walkman_one.py` 的核心包固定值、`installer/first_install/bootstrap.lock.json`、命令参数和验证记录，再更新本指南。不要只替换文档版本号或使用 GitHub `latest` 自动选择未知兼容性的包。

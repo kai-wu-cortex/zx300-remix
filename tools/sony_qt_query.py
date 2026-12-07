@@ -9,6 +9,7 @@ import shlex
 import socket
 import subprocess
 import tempfile
+import time
 import uuid
 
 def adb(*args):
@@ -28,13 +29,19 @@ def query(expression):
     adb('shell', 'chmod 644 /tmp/js')
     port = adb('forward', 'tcp:0', 'localfilesystem:/tmp/wampy.sock')
     try:
-        with socket.create_connection(('127.0.0.1', int(port)), timeout=3) as s:
+        with socket.create_connection(('127.0.0.1', int(port)), timeout=5) as s:
             s.sendall(bytes.fromhex('08051000'))
             reply = s.recv(4096)
             if reply != bytes.fromhex('08051000'):
                 raise RuntimeError('Unexpected probe response: ' + reply.hex())
-        log = adb('shell', 'logcat -d -v brief | /system/xbin/busybox grep ' + shlex.quote(marker))
-        matches = [line.split(marker, 1)[1] for line in log.splitlines() if marker in line]
+        deadline = time.monotonic() + 2
+        matches = []
+        while time.monotonic() < deadline:
+            log = adb('shell', 'logcat -d -v brief | /system/xbin/busybox grep ' + shlex.quote(marker))
+            matches = [line.split(marker, 1)[1] for line in log.splitlines() if marker in line]
+            if matches:
+                break
+            time.sleep(0.05)
         if not matches:
             raise RuntimeError('No tagged Qt response; probe may be absent')
         return json.loads(matches[-1])

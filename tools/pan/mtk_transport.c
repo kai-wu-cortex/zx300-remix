@@ -48,6 +48,24 @@ static void read_ready(btstack_data_source_t *ds, btstack_data_source_callback_t
         len = header + (b[0] == HCI_ACL_DATA_PACKET ? (size_t)(b[3] | b[4] << 8) : b[header - 1]);
         if (len > 4096) transport_failure("H4_length");
         if (used < len) return;
+#ifdef ZX300_PAN_AUDIO
+        if (b[0] == HCI_ACL_DATA_PACKET && len >= 13 && (b[2] & 0x30) != 0x10 &&
+            b[7] == 1 && b[8] == 0) {
+            unsigned at=9;
+            while(at+4<=len){
+                unsigned count=b[at+2]|b[at+3]<<8;
+                if(at+4+count>len)break;
+                if(b[at]==6&&count==4)printf("l2cap_remote_disconnect handle=%u dcid=%u scid=%u\n",
+                    (b[1]|b[2]<<8)&0xfff,b[at+4]|b[at+5]<<8,b[at+6]|b[at+7]<<8);
+                at+=4+count;
+            }
+        }
+        /* Status/handle only; never log addresses, pairing material or PCM. */
+        if (b[0] == HCI_EVENT_PACKET && b[1] == 0x05 && len == 7)
+            printf("hci_disconnect_status=%u handle=%u reason=%u\n", b[3], b[4] | b[5] << 8, b[6]);
+        if (b[0] == HCI_EVENT_PACKET && b[1] == 0x03 && len == 14)
+            printf("hci_connection_status=%u handle=%u type=%u\n", b[3], b[4] | b[5] << 8, b[12]);
+#endif
         receive_packet(b[0], b + 1, (uint16_t)(len - 1));
         used -= len;
         memmove(b, b + len, used);

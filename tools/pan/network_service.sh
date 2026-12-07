@@ -5,6 +5,7 @@ BASE=/system/vendor/rockbox-zx300/network
 STATE=/data/rockbox-zx300/network
 ROOT=/tmp/zx300-pan-r22
 umask 077
+test ! -f "$STATE/sony-audio" || { echo sony_audio_active >&2; exit 5; }
 $B mkdir "$ROOT/lock" || exit 2
 session="$ROOT/session-$$-$($B date +%s)"
 $B mkdir "$session"
@@ -14,54 +15,20 @@ status() { printf '%s\n' "$1" > "$ROOT/status.new"; $B mv "$ROOT/status.new" "$R
 cleanup() { "$B" sh "$BASE/restore.sh" "$session"; }
 trap cleanup EXIT
 trap 'exit 143' HUP INT TERM
+test ! -f "$STATE/sony-audio" || exit 5
 status preparing
 test "$($B md5sum /system/bin/mtkbt | $B cut -d ' ' -f1)" = dace380f89f0457688be1cf2ac50fb57 || exit 2
 test "$($B md5sum /system/lib/libbtdrv.so | $B cut -d ' ' -f1)" = 8fdb86502ab8515eb02852d6cb4f1a87 || exit 2
-# getprop relies on an inherited Android property fd. UI workers deliberately
-# close inherited device fds, so use the actual process as the ownership check.
-if test -n "$($B pidof mtkbt)"; then $B touch "$session/native-running"; fi
-# AstraPod owns a separate UI and can suspend legacy HAL clients. The native
-# Sony frontend must keep ALL framework services responsive (volume/connection
-# RPCs are synchronous). Only mtkbt and its radio fd are taken over below.
-if test "${ZX300_PAN_NATIVE_UI:-0}" != 1; then
-for maps in /proc/[0-9]*/maps; do
-    $B grep -q libbluetooth.blueangel.so "$maps" 2>/dev/null || continue
-    p=${maps#/proc/};p=${p%/maps}
-    # The native cloud UI lives inside Sony's Qt process. Suspending it also
-    # suspends its system heartbeat. It is a Bluetooth client, not the owner of
-    # /dev/stpbt; stop mtkbt below, but leave the UI event loop alive.
-    comm=$($B cat "/proc/$p/comm" 2>/dev/null || true)
-    case "$comm" in HgrmMediaPlayer|HgrmMediaPlayerApp) continue;; esac
-    state=$($B awk '/^State:/ {print $2}' "/proc/$p/status")
-    case "$state" in T|t) continue;; esac
-    echo "$p $($B awk '{print $22}' /proc/$p/stat)" >> "$session/resume"
-done
-fi
+# Sony remains alive with RF disabled. Never kill/suspend its daemon or
+# framework clients: their IPC connections cannot survive daemon replacement.
+test -z "$($B fuser /dev/stpbt 2>/dev/null || true)" || { echo sony_audio_in_use >&2;exit 5; }
 echo "$$ $($B awk '{print $22}' /proc/$$/stat)" > "$session/manager"
-# Fresh independent process, not a subshell inheriting this shell's traps.
 $B setsid "$B" sh "$BASE/watchdog.sh" "$session" </dev/null >"$session/watchdog.log" 2>&1 &
-if test -f "$session/resume"; then while read p stamp; do $B kill -STOP "$p"; done < "$session/resume"; fi
-# Expected daemon ownership handoff must not invoke libBtMw's fatal-death
-# callback on Sony's next power-save RPC. Only this exact firmware is supported.
 if test "${ZX300_PAN_NATIVE_UI:-0}" = 1; then
-    test "$($B sha256sum /system/vendor/sony/lib/libBtMw.so | $B cut -d ' ' -f1)" = 4d07f1c1080135253be96868a25ae7e6ae7694d73999a0a424d45f8081e1ef2e || exit 2
-    test -x "$BASE/btmw-handoff" || exit 2
-    for maps in /proc/[0-9]*/maps; do
-        $B grep -q /system/vendor/sony/lib/libBtMw.so "$maps" 2>/dev/null || continue
-        p=${maps#/proc/};p=${p%/maps}
-        echo "$p $($B awk '{print $22}' /proc/$p/stat)" >> "$session/btmw-guard"
-        "$BASE/btmw-handoff" "$p" apply || exit 3
-    done
-    test -s "$session/btmw-guard" || exit 3
-    # Keep the active BNEP transport alive while Sony blanks the display.
     printf zx300_pan_native > /sys/power/wake_lock
     $B touch "$session/wake-owned"
 fi
 $B touch "$session/radio-owned"
-if test -f "$session/native-running"; then stop mtkbt; fi
-n=0
-while test -n "$($B pidof mtkbt)"; do n=$((n+1));test "$n" -le 20 || exit 3;$B usleep 100000;done
-test -z "$($B fuser /dev/stpbt 2>/dev/null)" || exit 3
 export ZX300_PAN_KEYS="$STATE/keys.tlv"
 if test "$1" = scan; then
     status scanning
@@ -73,6 +40,16 @@ if test "$1" = scan; then
 fi
 phone=$($B cat "$STATE/phone")
 printf '%s\n' "$phone" | $B grep -Eq '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$' || exit 2
+client="$BASE/client"
+unset ZX300_A2DP_PEER
+if test -f "$STATE/pan-audio"; then
+    client="$BASE/client-audio"
+    test -x "$client" || { echo pan_audio_unavailable >&2;exit 5; }
+    ZX300_A2DP_PEER=$($B cat "$STATE/headphone")
+    printf '%s\n' "$ZX300_A2DP_PEER" | $B grep -Eq '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$' || exit 2
+    test "$ZX300_A2DP_PEER" != "$phone" || exit 2
+    export ZX300_A2DP_PEER
+fi
 stop_attempt() {
     for kind in dhcp child; do
         if test -r "$session/$kind"; then
@@ -87,9 +64,9 @@ stop_attempt() {
     done
 }
 connect_attempt() {
-    $B rm -f "$ROOT/interface" "$ROOT/lease.txt"
+    $B rm -f "$ROOT/interface" "$ROOT/lease.txt" "$ROOT/audio-status" "$ROOT/audio.sock"
     status connecting
-    "$BASE/client" --connect "$phone" 0 > "$ROOT/client.log" 2>&1 &
+    "$client" --connect "$phone" 0 > "$ROOT/client.log" 2>&1 &
     child=$!;echo "$child $($B awk '{print $22}' /proc/$child/stat)" > "$session/child"
     n=0
     while test ! -s "$ROOT/interface"; do

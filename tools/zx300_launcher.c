@@ -104,6 +104,14 @@ static pid_t sony_pid(void)
 }
 static bool audio_idle(void)
 {
+    /* Native A2DP bypasses ALSA. A connected PCM socket means Sony is busy. */
+    FILE *bt=fopen("/proc/net/unix","r");if(!bt)return false;
+    char socket_line[512];bool bt_busy=false;
+    while(fgets(socket_line,sizeof(socket_line),bt)){
+        unsigned long ref,protocol,flags,type,state;char addr[40],inode[40],path[160];
+        if(sscanf(socket_line,"%39s %lx %lx %lx %lx %lx %39s %159s",addr,&ref,&protocol,&flags,&type,&state,inode,path)==8 &&
+           type==1&&state==3&&!strcmp(path,"@pst::services::bttransmitterservice"))bt_busy=true;
+    }fclose(bt);if(bt_busy)return false;
     bool found=false;
     for(int i=0;i<8;i++) {
         char path[96],line[48];snprintf(path,sizeof(path),"/proc/asound/card0/pcm%dp/sub0/status",i);
@@ -134,11 +142,10 @@ int main(void)
     struct sigaction sa={0};sa.sa_sigaction=stop;sa.sa_flags=SA_SIGINFO;sigemptyset(&sa.sa_mask);sigaction(SIGTERM,&sa,NULL);sigaction(SIGINT,&sa,NULL);
     signal(SIGPIPE, SIG_IGN); umask(077);
     mkdir(NROOT,0700); chmod(NROOT,0700);
-    char vol[20]; native_line("/data/rockbox-zx300/native-cloud-volume",vol,sizeof(vol));
-    if(*vol && atoi(vol)>=0 && atoi(vol)<=120) native.volume=atoi(vol);
+    native_load_volume();
     int listener=cloud_listener();
     pid_t injected=0,inject_child=0,inject_target=0;uint64_t inject_after=now();
-    int fd = -1; bool grabbed=false; pid_t child = 0; struct hotkey h = {0};
+    int fd = -1; bool grabbed=false,power_passthrough=false; pid_t child = 0; struct hotkey h = {0};
     puts("ZX300 launcher ready: tap volume + - + - within 4 seconds; repeat to return");
     while (!stopping) {
         if(inject_child) {
@@ -155,9 +162,10 @@ int main(void)
         }
         native_prefetch_tick();native_tick();
         if(listener>=0)cloud_accept(listener,child);
-        if(fd>=0 && grabbed!=native.active) {
-            if(ioctl(fd,EVIOCGRAB,native.active?1:0)==0) {
-                grabbed=native.active;
+        if(!native.active)power_passthrough=false;
+        if(fd>=0 && grabbed!=(native.active&&!power_passthrough)) {
+            if(ioctl(fd,EVIOCGRAB,native.active&&!power_passthrough?1:0)==0) {
+                grabbed=native.active&&!power_passthrough;
                 if(grabbed){unsigned char bits[(KEY_MAX+8)/8]={0};if(ioctl(fd,EVIOCGKEY(sizeof(bits)),bits)>=0){
                     native.hold=(bits[35/8]>>(35%8))&1;
                     for(unsigned key=0;key<=KEY_MAX;key++)native.key_down[key]=(bits[key/8]>>(key%8))&1;
@@ -184,9 +192,13 @@ int main(void)
         struct input_event e;
         while (read(fd, &e, sizeof(e)) == sizeof(e)) {
             if (e.type == EV_KEY) {
-                if(native.active && e.code==116 && e.value!=0 && e.value!=2) {
-                    native_close(); ioctl(fd,EVIOCGRAB,0); grabbed=false;
-                    /* Replay the initial power press after returning ownership. */
+                if(native.active && e.code==116) {
+                    if(power_passthrough){if(e.value==0)power_passthrough=false;continue;}
+                    if(e.value==0||e.value==2)continue;
+                    /* Sony owns screen blanking/long-press power handling. Keep
+                     * music alive, pass this complete key cycle to Sony, and
+                     * re-grab media keys only after the physical release. */
+                    power_passthrough=true;ioctl(fd,EVIOCGRAB,0);grabbed=false;
                     int output=-1;
                     char link[64],path[128];snprintf(link,sizeof(link),"/proc/self/fd/%d",fd);
                     ssize_t length=readlink(link,path,sizeof(path)-1);

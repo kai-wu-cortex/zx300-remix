@@ -24,7 +24,7 @@ with tarfile.open(a.out,'w:gz',compresslevel=6) as dst:
  for n in sorted(set(names)):
   if n and (R/n).is_file():dst.add(R/n,arcname='zx300-remix/'+n,recursive=False)
  deps=a.build_workspace/'build/pan-r22'
- for sub in ['src','platform/posix']:
+ for sub in ['src','platform/posix','3rd-party/bluedroid']:
   for f in sorted((deps/'btstack'/sub).rglob('*')):
    if f.is_file() and not f.is_symlink():dst.add(f,arcname='dependencies/btstack/'+f.relative_to(deps/'btstack').as_posix())
  for name in ['LICENSE','README.md']:
@@ -35,7 +35,7 @@ with tarfile.open(a.out,'w:gz',compresslevel=6) as dst:
  dst.add(a.build_workspace/'build/downloads/alsa-lib-1.0.19.tar.bz2',arcname='dependencies/alsa-lib-1.0.19.tar.bz2')
  for f in (a.native/'relink').iterdir():
   if f.is_file():dst.add(f,arcname='relink/'+f.name)
- readme=b'''ZX300 Remix 0.3.1-preview.1 corresponding source and relink kit
+ readme=b'''ZX300 Remix 0.4.0 corresponding source and relink kit
 
 astrapod-source and wiliwili-source are the application trees used by the ARM
 build, with recursive wiliwili submodules. zx300-remix contains current glue,

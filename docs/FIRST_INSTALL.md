@@ -1,6 +1,6 @@
 # 首次安装：原厂 ZX300 → ZX300 Remix
 
-版本：0.3.1-preview.1（实验性预发布）。这是两阶段首次安装方案：上游 Wampy 提供启动环境，本项目安装完整应用层。**不是 Sony 签名整机固件，也不是双击一次即可完成的官方升级包。**
+版本：0.4.0（社区正式 Release；验证限制见 [发布说明](RELEASE_0.4.0.md)）。这是两阶段首次安装方案：上游 Wampy 提供启动环境，本项目安装完整应用层。**不是 Sony 签名整机固件，也不是双击一次即可完成的官方升级包。**
 
 ## 支持边界
 
@@ -16,10 +16,10 @@
 
 电脑安装 Python 3.10+、ADB（Android platform-tools）。推荐首次引导使用 Windows；第二阶段 Python 安装器支持 Windows/macOS/Linux。播放器至少预留约 2 GB 内部空间，电脑至少 4 GB 空间，保持可靠供电。
 
-从同一 [Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.3.1-preview.1) 下载工具包、core 包及 SHA256SUMS，核对校验值后解压工具包：
+从同一 [Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.0) 下载工具包、core 包及 SHA256SUMS，核对校验值后解压工具包：
 
 ```sh
-python3 installer/first_install.py prepare --base stock --core zx300-remix-core-0.3.1-preview.1.zip --out prepared
+python3 installer/first_install.py prepare --base stock --core zx300-remix-core-0.4.0.zip --out prepared
 ```
 
 已经使用 Walkman One 的设备改用 `--base walkman-one`。不要把 stock 和 Walkman One 的引导/卸载包混用。

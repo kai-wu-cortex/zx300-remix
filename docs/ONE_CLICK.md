@@ -1,6 +1,6 @@
 # Walkman One 后的统一安装入口（Windows 实验版）
 
-版本：0.3.1-preview.1。Windows 安装包已内置独立的 Python 3.14.10 和 ADB 37.0.3，不需要安装 Python、Android SDK、pip 或配置 PATH。把 Wampy 安装、ADB 初始化、Remix 部署、重启和启动检查串在一次电脑安装流程内。**尚未在干净 Walkman One 实机上完成全链路刷写测试；不能把自动化测试结果等同于已验证可用的一键固件。**
+版本：0.4.0。Windows 安装包已内置独立的 Python 3.14.10 和 ADB 37.0.3，不需要安装 Python、Android SDK、pip 或配置 PATH。把 Wampy 安装、ADB 初始化、Remix 部署、重启和启动检查串在一次电脑安装流程内。**尚未在干净 Walkman One 实机上完成全链路刷写测试；不能把自动化测试结果等同于已验证可用的一键固件。**
 
 ## 使用条件
 
@@ -13,7 +13,7 @@
 
 ## 运行
 
-下载 [内置环境的 Windows 安装包](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.3.1-preview.1) 中的 **zx300-remix-windows-x64-0.3.1-preview.1.zip**，核对 SHA256SUMS 后完整解压到本地可写目录，双击根目录的 **Install-Walkman-One.cmd**。不要选择 GitHub 自动生成的 Source code ZIP，不要只复制 CMD 或在压缩包内直接双击运行。
+下载 [内置环境的 Windows 安装包](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.0) 中的 **zx300-remix-windows-x64-0.4.0.zip**，核对 SHA256SUMS 后完整解压到本地可写目录，双击根目录的 **Install-Walkman-One.cmd**。不要选择 GitHub 自动生成的 Source code ZIP，不要只复制 CMD 或在压缩包内直接双击运行。
 
 允许 Windows 管理员授权，提供已完成的原厂备份文件夹；安装计划列出识别到的设备和操作，确认时输入 `INSTALL`。随后无需单独运行 Wampy EXE，也不需要正常流程下进入 Wampy 菜单开启 ADB。末尾会自动重启一次以激活 Remix。
 
@@ -37,7 +37,7 @@ runtime\python\python.exe -I installer\bundled_entry.py --stock-backup D:\MyZX30
 runtime\python\python.exe -I installer\bundled_entry.py --stock-backup D:\MyZX300Backup --apply
 ```
 
-`--drive E:` 可指定内部存储；仍要通过 SCSI 型号和序列号检查。`--core PATH` 可复用已下载的 v0.3.1 core，SHA256 必须匹配。其余依赖首次联网下载，之后复用缓存。直接运行以上高级命令时请使用管理员终端；普通用户使用双击入口即可。
+`--drive E:` 可指定内部存储；仍要通过 SCSI 型号和序列号检查。`--core PATH` 可复用已下载的 v0.4.0 core，SHA256 必须匹配。其余依赖首次联网下载，之后复用缓存。直接运行以上高级命令时请使用管理员终端；普通用户使用双击入口即可。
 
 **USB 驱动与 ADB 程序不同**：本包内置 ADB 程序和配套 DLL，没有加入未经签名的驱动，也不会修改 Windows 驱动签名策略。干净 Windows 的 ZX300 ADB 驱动识别仍待实机验证；若固件启动正常但 Windows 未识别 ADB，安装会超时停止并保留事务，不能称为所有电脑上零干预可用。不要反复刷固件解决驱动问题。
 

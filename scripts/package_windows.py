@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'installer'))
 from first_install.archive import download, file_sha
 
-VERSION = '0.3.1-preview.1'
+VERSION = '0.4.0'
 
 
 def extract_runtime(archive, destination, selected=None):
@@ -45,7 +45,7 @@ def build(out, cache):
     with tempfile.TemporaryDirectory(prefix='zx300-bundle-') as tmp:
         stage = Path(tmp)
         for name in filter(None, tracked):
-            if name in ('Install-Walkman-One.cmd', 'README.md', 'LICENSE') or name.startswith(('installer/', 'docs/', 'LICENSES/')):
+            if name in ('Install-Walkman-One.cmd', 'README.md', 'Agent_Install_Gudie.md', 'LICENSE') or name.startswith(('installer/', 'docs/', 'LICENSES/')):
                 source = ROOT / name
                 if source.is_symlink():
                     raise ValueError('Source symlink refused')

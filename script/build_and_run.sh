@@ -8,7 +8,7 @@ if pgrep -f '[m]acos_backend.py' >/dev/null; then
 fi
 pkill -x ZX300Installer >/dev/null 2>&1 || true
 python3 scripts/package_macos.py --no-archive
-APP="$ROOT_DIR/dist/0.3.1-preview.1/ZX300 Remix Installer.app"
+APP="$ROOT_DIR/dist/0.4.0/ZX300 Remix Installer.app"
 case "${1:-run}" in
   run) open -n "$APP" ;;
   --preview) open -n "$APP" --args --preview ;;

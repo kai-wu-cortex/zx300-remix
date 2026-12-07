@@ -47,8 +47,14 @@ patched=1
 # Independent watchdog also restores the code if this shell is killed.
 ( $B sleep 6; "$BASE/sony-qt-probe-patch" "$pid" restore >/dev/null 2>&1 || true ) &
 watchdog=$!
-"$BASE/sony-probe-send"
+"$BASE/sony-probe-send" || true
+# A delayed IPC acknowledgement can time out despite successful Qt evaluation.
+# Wait for this exact dispatch, while the independent restore watchdog is armed.
+n=0
+until logcat -d -v brief | $B grep -q "ZX300_CLOUD_READY_$tag"; do
+    n=$((n+1)); test "$n" -le 30 || exit 3
+    $B usleep 50000
+done
 "$BASE/sony-qt-probe-patch" "$pid" restore
 patched=0
 kill "$watchdog" 2>/dev/null || true
-logcat -d -v brief | $B tail -n 100 | $B grep -q "ZX300_CLOUD_READY_$tag"

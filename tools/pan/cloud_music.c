@@ -48,6 +48,7 @@ static void stop_request(int sig){(void)sig;cancelled=1;}
 static int transfer(void *p,curl_off_t dt,curl_off_t dn,curl_off_t ut,curl_off_t un)
 {(void)p;(void)dt;(void)dn;(void)ut;(void)un;return cancelled?1:0;}
 static int ui_mode, stream_mode;
+static bool last_download_retryable;
 static char stream_path[256], stream_state[272];
 static size_t stream_total, stream_ready_at;
 static int stream_announced;
@@ -77,11 +78,30 @@ static int publish_stream(size_t available, int status) {
     }
     return 1;
 }
-struct sink { char *data; size_t size, max; FILE *file; mbedtls_md5_context *md5; };
+struct sink { char *data; size_t size, max; FILE *file; mbedtls_md5_context *md5;
+    size_t resume_at; long http_status; bool range_ok, retryable; };
 static const char *err = "request_failed";
+/* Validate the response before appending any CDN bytes to a live stream.
+ * A server ignoring Range must never concatenate a second MP3 header. */
+static size_t audio_header(char *data,size_t n,size_t m,void *ctx) {
+    struct sink *s=ctx;if(n&&m>SIZE_MAX/n)return 0;size_t bytes=n*m;
+    if(bytes>=256)return bytes;
+    char line[256];memcpy(line,data,bytes);line[bytes]=0;
+    long status=0;
+    if(sscanf(line,"HTTP/%*s %ld",&status)==1){s->http_status=status;s->range_ok=false;}
+    else if(!strncasecmp(line,"Content-Range:",14)) {
+        unsigned long long start,end,total;char extra;
+        s->range_ok=sscanf(line+14," bytes %llu-%llu/%llu %c",&start,&end,&total,&extra)==3 &&
+            start==s->resume_at && total==s->max && end==total-1 && start<=end;
+    }
+    return bytes;
+}
 static size_t receive(void *data, size_t n, size_t m, void *ctx) {
     struct sink *s = ctx;
     if(cancelled)return 0;
+    if(s->file&&s->md5 && (s->resume_at ? s->http_status!=206||!s->range_ok : s->http_status!=200)) {
+        err="audio_range_rejected";return 0;
+    }
     if (n && m > SIZE_MAX/n) return 0;
     size_t bytes=n*m;
     if (bytes > s->max-s->size) { err="response_too_large"; return 0; }
@@ -106,6 +126,7 @@ static int account_ready(void) {
 }
 static int fetch(const char *url, struct sink *s, long seconds) {
     CURL *c=curl_easy_init(); if (!c) return 0;
+    s->retryable=false;s->resume_at=s->file&&s->md5?s->size:0;s->http_status=0;s->range_ok=false;
     curl_easy_setopt(c,CURLOPT_URL,url);
 #ifndef CLOUD_HOST_TEST
     curl_easy_setopt(c,CURLOPT_INTERFACE,"bnep0");
@@ -143,10 +164,21 @@ static int fetch(const char *url, struct sink *s, long seconds) {
     curl_easy_setopt(c,CURLOPT_REFERER,"https://music.163.com/");
     curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,receive);
     curl_easy_setopt(c,CURLOPT_WRITEDATA,s);
+    if(s->file&&s->md5) {
+        curl_easy_setopt(c,CURLOPT_HEADERFUNCTION,audio_header);
+        curl_easy_setopt(c,CURLOPT_HEADERDATA,s);
+        if(s->resume_at)curl_easy_setopt(c,CURLOPT_RESUME_FROM_LARGE,(curl_off_t)s->resume_at);
+    }
     CURLcode r=curl_easy_perform(c);
     long status=0; curl_easy_getinfo(c,CURLINFO_RESPONSE_CODE,&status);
+    bool status_ok=status==(s->resume_at?206:200);
+    s->retryable=!cancelled && (r==CURLE_OPERATION_TIMEDOUT||r==CURLE_COULDNT_CONNECT||
+        r==CURLE_COULDNT_RESOLVE_HOST||r==CURLE_INTERFACE_FAILED||r==CURLE_GOT_NOTHING||r==CURLE_SSL_CONNECT_ERROR||
+        r==CURLE_RECV_ERROR||r==CURLE_SEND_ERROR||r==CURLE_PARTIAL_FILE||
+        ((r==CURLE_OK||r==CURLE_WRITE_ERROR)&&(status==429||status==502||status==503||status==504)));
+    last_download_retryable=s->retryable || (s->file&&s->md5&&(status==401||status==403));
     if (r!=CURLE_OK) fprintf(stderr,"transport=%d %s\n",r,curl_easy_strerror(r));
-    else if (status!=200) { err="http_status"; fprintf(stderr,"http_status=%ld\n",status); }
+    else if (!status_ok) { err="http_status"; fprintf(stderr,"http_status=%ld\n",status); }
     curl_easy_cleanup(c);
     if(auth) {
         if(r==CURLE_OK&&status==200) {
@@ -160,7 +192,20 @@ static int fetch(const char *url, struct sink *s, long seconds) {
         } else unlink(ACCOUNT "/cookies.next");
     }
     if(account_lock>=0)close(account_lock);
-    return r==CURLE_OK && status==200;
+    return r==CURLE_OK && status_ok;
+}
+static int fetch_audio(const char *url,struct sink *s) {
+    struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);time_t deadline=t.tv_sec+240;
+    for(unsigned attempt=0;attempt<5&&!cancelled;attempt++) {
+        clock_gettime(CLOCK_MONOTONIC,&t);long left=deadline-t.tv_sec;if(left<=0)break;
+        if(fetch(url,s,left>60?60:left))return 1;
+        if(!s->retryable||s->size>=s->max||attempt==4)return 0;
+        fprintf(stderr,"audio_download_retry attempt=%u received=%zu total=%zu\n",attempt+1,s->size,s->max);
+        /* Keep the published prefix playable during reconnect; same inode and
+         * MD5 context, no rewind, duplicate bytes or unbounded retry loop. */
+        for(unsigned i=0;i<(10u<<attempt)&&!cancelled;i++)usleep(100000);
+    }
+    err=cancelled?"request_cancelled":"audio_download_timeout";return 0;
 }
 static cJSON *json_get(const char *url) {
     struct sink s={.max=META_MAX};
@@ -313,8 +358,8 @@ static int cache_song(const char *id) {
     if(stream_mode && (ftruncate(fd,stream_total)||!publish_stream(0,0))) {close(fd);goto done;}
     f=fdopen(fd,"wb"); if (!f) { close(fd); goto done; }
     mbedtls_md5_starts(&md5);
-    struct sink body={.max=AUDIO_MAX,.file=f,.md5=&md5};
-    if (!fetch(secure,&body,240)) goto done;
+    struct sink body={.max=(size_t)size->valuedouble,.file=f,.md5=&md5};
+    if (!fetch_audio(secure,&body)) goto done;
     if (body.size!=(size_t)size->valuedouble) { err="incomplete_audio"; goto done; }
     unsigned char digest[16]; char hex[33];
     mbedtls_md5_finish(&md5,digest);
@@ -393,6 +438,6 @@ int main(int argc,char **argv) {
         }
     }
 done:
-    if(!ok)fprintf(stderr,"error=%s\n",err);
+    if(!ok){fprintf(stderr,"error=%s\n",err);if(stream_mode)fprintf(stderr,"download_retryable=%d\n",!cancelled&&last_download_retryable?1:0);}
     curl_global_cleanup();return ok?0:1;
 }

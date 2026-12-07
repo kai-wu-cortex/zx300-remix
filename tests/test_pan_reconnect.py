@@ -49,4 +49,47 @@ connect_attempt(){ attempts=$((attempts+1)); if test "$attempts" -eq 5; then tou
    (run/'lock').rmdir()
    call('suspend');self.assertTrue((state/'autoconnect').exists())
    call('disconnect');self.assertFalse((state/'autoconnect').exists())
+ def test_balanced_switch_resumes_existing_pan(self):
+  with tempfile.TemporaryDirectory() as td:
+   p=Path(td);base=p/'base';state=p/'state';run=p/'run';base.mkdir();state.mkdir();run.mkdir()
+   bb=p/'busybox';bb.write_text('#!/bin/sh\nexec "$@"\n');bb.chmod(0o700)
+   (state/'pan-audio').touch();(state/'autoconnect').touch()
+   child=base/'networkctl.sh';child.write_text('#!/bin/sh\necho "$1" >> "'+str(p/'calls')+'"\n')
+   ctl=(ROOT/'tools/pan/networkctl.sh').read_text().replace('/system/xbin/busybox',str(bb)).replace('/system/vendor/rockbox-zx300/network',str(base)).replace('/data/rockbox-zx300/network',str(state)).replace('/tmp/zx300-pan-r22',str(run)).replace('/contents/.astrapod-zx300/cloud',str(p/'cloud'))
+   f=p/'ctl';f.write_text(ctl)
+   subprocess.run(['sh',str(f),'audio','balanced'],check=True,capture_output=True)
+   self.assertEqual((p/'calls').read_text().splitlines(),['suspend','resume'])
+   self.assertTrue((state/'balanced-audio').exists());self.assertTrue((state/'autoconnect').exists());self.assertFalse((state/'pan-audio').exists())
+ def test_audio_mode_blocks_background_radio_takeover(self):
+  with tempfile.TemporaryDirectory() as td:
+   p=Path(td);base=p/'base';state=p/'state';run=p/'run';base.mkdir();state.mkdir();run.mkdir()
+   bb=p/'busybox';bb.write_text('#!/bin/sh\nif test "$1" = pidof; then echo 123; else exec "$@"; fi\n');bb.chmod(0o700)
+   ctl=(ROOT/'tools/pan/networkctl.sh').read_text().replace('/system/xbin/busybox',str(bb)).replace('/system/vendor/rockbox-zx300/network',str(base)).replace('/data/rockbox-zx300/network',str(state)).replace('/tmp/zx300-pan-r22',str(run)).replace('/contents/.astrapod-zx300/cloud',str(p/'cloud'))
+   f=base/'networkctl.sh';f.write_text(ctl)
+   def call(*args):return subprocess.run(['sh',str(f),*args],capture_output=True,text=True)
+   (state/'autoconnect').touch()
+   self.assertEqual(call('audio','bluetooth').returncode,0)
+   self.assertTrue((state/'sony-audio').exists());self.assertFalse((state/'autoconnect').exists())
+   # Missing experimental backend must not tear down the working Sony mode.
+   self.assertEqual(call('audio','pan-bluetooth').returncode,5)
+   self.assertTrue((state/'sony-audio').exists());self.assertFalse((state/'pan-audio').exists())
+   self.assertEqual(call('select-headphone','bad;address').returncode,2)
+   self.assertFalse((state/'headphone').exists())
+   (state/'phone').write_text('00:11:22:33:44:55')
+   self.assertEqual(call('select-headphone','00:11:22:33:44:55').returncode,2)
+   self.assertEqual(call('select-headphone','00:11:22:33:44:66').returncode,0)
+   self.assertEqual((state/'headphone').read_text().strip(),'00:11:22:33:44:66')
+   for verb in ['resume','connect','scan']:
+    result=call(verb);self.assertEqual(result.returncode,5);self.assertIn('sony_audio_active',result.stderr)
+   self.assertEqual(call('audio','wired').returncode,0);self.assertFalse((state/'sony-audio').exists())
+   self.assertFalse((state/'autoconnect').exists())
+   # Wired port selection persists without disabling phone autoconnect.
+   (state/'autoconnect').touch()
+   self.assertEqual(call('audio','balanced').returncode,0)
+   self.assertTrue((state/'balanced-audio').exists());self.assertTrue((state/'autoconnect').exists())
+   self.assertFalse((state/'sony-audio').exists());self.assertFalse((state/'pan-audio').exists())
+   self.assertEqual(call('audio','invalid').returncode,2);self.assertTrue((state/'balanced-audio').exists())
+   self.assertEqual(call('audio','wired').returncode,0);self.assertFalse((state/'balanced-audio').exists())
+   # A stale owner cannot be reported as a successful handoff.
+   (run/'lock').mkdir();self.assertEqual(call('audio','bluetooth').returncode,3)
 if __name__=='__main__':unittest.main()

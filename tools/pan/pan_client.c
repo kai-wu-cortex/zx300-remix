@@ -35,6 +35,9 @@ static uint8_t protocol[256];
 static uint16_t nap_psm, protocol_used;
 static btstack_tlv_posix_t keys;
 static uint8_t panu_record[256];
+#ifdef ZX300_PAN_AUDIO
+#include "a2dp_source.inc"
+#endif
 static void handler(uint8_t, uint16_t, uint8_t *, uint16_t);
 static void sdp_result(uint8_t, uint16_t, uint8_t *, uint16_t);
 static void start_discovery(void) {
@@ -147,8 +150,12 @@ static void handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16_t si
     case GAP_EVENT_INQUIRY_COMPLETE: puts("inquiry_complete"); break;
     case HCI_EVENT_USER_CONFIRMATION_REQUEST: {
         bd_addr_t addr; hci_event_user_confirmation_request_get_bd_addr(packet, addr);
-        if (connect_mode && !memcmp(addr, target, sizeof(addr))) {
-            printf("phone_pairing_required=%s\n", bd_addr_to_str(addr));
+        if (connect_mode && (!memcmp(addr, target, sizeof(addr))
+#ifdef ZX300_PAN_AUDIO
+                || audio_peer_matches(addr)
+#endif
+                )) {
+            puts("selected_peer_pairing_confirmation=accepted");
             gap_ssp_confirmation_response(addr);
         } else gap_ssp_confirmation_negative(addr);
         break;
@@ -165,6 +172,11 @@ static void handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16_t si
         if (size < 9 || !connect_mode) break;
         bd_addr_t addr;
         gap_event_dedicated_bonding_completed_get_address(packet, addr);
+#ifdef ZX300_PAN_AUDIO
+        if(audio_peer_matches(addr)){
+            audio_bonded(gap_event_dedicated_bonding_completed_get_status(packet));break;
+        }
+#endif
         if (memcmp(addr, target, sizeof(addr))) break;
         unsigned status = gap_event_dedicated_bonding_completed_get_status(packet);
         printf("bonding_status=%u\n", status);
@@ -175,6 +187,14 @@ static void handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16_t si
     case HCI_EVENT_AUTHENTICATION_COMPLETE:
         if (size >= 5) printf("authentication_status=%u\n", hci_event_authentication_complete_get_status(packet));
         break;
+#ifdef ZX300_PAN_AUDIO
+    case HCI_EVENT_CONNECTION_COMPLETE: {
+        bd_addr_t addr;hci_event_connection_complete_get_bd_addr(packet,addr);
+        printf("acl_peer=%s handle=%u status=%u\n", !memcmp(addr,target,6)?"phone":audio_peer_matches(addr)?"headphone":"other",
+            hci_event_connection_complete_get_connection_handle(packet),hci_event_connection_complete_get_status(packet));
+        break;
+    }
+#endif
     case BNEP_EVENT_CHANNEL_OPENED: {
         unsigned status = bnep_event_channel_opened_get_status(packet);
         printf("bnep_open_status=%u\n", status);
@@ -186,6 +206,10 @@ static void handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16_t si
         printf("pan_interface=%s\n", btstack_network_get_name());
         FILE *f = fopen("/tmp/zx300-pan-r22/interface", "w");
         if (f) { fprintf(f, "%s\n", btstack_network_get_name()); fclose(f); }
+#ifdef ZX300_PAN_AUDIO
+        /* The global SDP client has finished the phone query by this point. */
+        audio_begin();
+#endif
         break;
     }
     case BNEP_EVENT_CAN_SEND_NOW:
@@ -239,6 +263,10 @@ int main(int argc, char **argv) {
         pan_create_panu_sdp_record(panu_record, sdp_create_service_record_handle(),
             packet_types, NULL, NULL, BNEP_SECURITY_SERVICE_LEVEL_ENFORCED);
         if (de_get_len(panu_record) > sizeof(panu_record) || sdp_register_service(panu_record)) return 3;
+#ifdef ZX300_PAN_AUDIO
+        if (audio_init()) return 3;
+        if (audio.enabled) gap_set_class_of_device(0x220300); /* Networking + audio */
+#endif
         btstack_network_init(outgoing_packet);
     }
     if(!connect_mode || seconds) {

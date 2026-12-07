@@ -8,8 +8,75 @@ umask 077
 $B mkdir -p "$STATE" "$ROOT" /contents/.astrapod-zx300/cloud
 $B chmod 700 "$STATE" "$ROOT"
 $B ln -sf "$BASE/ca.pem" "$ROOT/ca.pem"
+clear_request() {
+    if test "$($B cat "$ROOT/sony-off-request" 2>/dev/null || true)" = "$$"; then
+        $B rm -f "$ROOT/sony-off-request"
+    fi
+}
+trap clear_request EXIT
+trap 'exit 143' HUP INT TERM
+radio_prepare() {
+    owners=$($B fuser /dev/stpbt 2>/dev/null || true)
+    test -n "$owners" || return 0
+    for owner in $owners; do
+        test "$($B cat /proc/$owner/comm 2>/dev/null)" = mtkbt || { echo radio_busy >&2; return 3; }
+    done
+    # Our authored Sony UI turns RF off through the original switch. Keep
+    # mtkbt and its clients alive; killing it leaves stale framework sockets.
+    printf '%s\n' "$$" > "$ROOT/sony-off-request"
+    n=0
+    while test -n "$($B fuser /dev/stpbt 2>/dev/null || true)"; do
+        n=$((n+1))
+        if test "$n" -gt 100; then clear_request;echo sony_audio_in_use >&2;return 5;fi
+        $B usleep 100000
+    done
+    clear_request
+}
+# The same radio cannot be owned by PAN and Sony A2DP. Explicit audio mode
+# survives app changes/reboots; an app's resume must never steal it back.
 case "${1:-}" in
+ scan|connect|resume)
+    if test -f "$STATE/sony-audio"; then echo sony_audio_active >&2; exit 5; fi;;
+esac
+case "${1:-}" in
+ audio)
+    case "${2:-}" in
+      bluetooth)
+        $B touch "$STATE/sony-audio"
+        "$B" sh "$BASE/networkctl.sh" disconnect || exit 3
+        test ! -d "$ROOT/lock" || exit 3
+        $B rm -f "$STATE/pan-audio"
+        # The original daemon must still be alive. Never report a missing
+        # Sony service as a successful handoff or start a second owner.
+        n=0
+        while test -z "$($B pidof mtkbt)"; do
+            n=$((n+1)); test "$n" -le 30 || { echo sony_audio_unavailable >&2; exit 3; }; $B usleep 100000
+        done
+        echo sony-bluetooth;;
+      pan-bluetooth)
+        test -x "$BASE/client-audio" || { echo pan_audio_unavailable >&2;exit 5; }
+        test -s "$STATE/headphone" || { echo select_headphone_first >&2;exit 5; }
+        $B grep -Eq '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$' "$STATE/headphone" || exit 2
+        "$B" sh "$BASE/networkctl.sh" suspend || exit 3
+        $B rm -f "$STATE/sony-audio"; $B touch "$STATE/pan-audio"
+        "$B" sh "$BASE/networkctl.sh" connect;;
+      wired|balanced)
+        resume_wired=0
+        if test -f "$STATE/pan-audio"; then "$B" sh "$BASE/networkctl.sh" suspend || exit 3;resume_wired=1;fi
+        $B rm -f "$STATE/sony-audio" "$STATE/pan-audio"
+        # Persist only our player preference; Sony owns its own jack routing.
+        if test "$2" = balanced; then $B touch "$STATE/balanced-audio"; else $B rm -f "$STATE/balanced-audio"; fi
+        if test "$resume_wired" = 1; then "$B" sh "$BASE/networkctl.sh" resume || exit 3; fi
+        echo "$2";;
+      *) exit 2;;
+    esac;;
  init) exec "$BASE/state" init;;
+ select-headphone)
+    printf '%s\n' "${2:-}" | $B grep -Eq '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$' || exit 2
+    phone=$($B cat "$STATE/phone" 2>/dev/null || true)
+    test "$phone" != "$2" || exit 2
+    if test -f "$STATE/pan-audio";then "$B" sh "$BASE/networkctl.sh" suspend || exit 3;fi
+    printf '%s\n' "$2" > "$STATE/headphone.new"; $B mv "$STATE/headphone.new" "$STATE/headphone";;
  select)
     printf '%s\n' "${2:-}" | $B grep -Eq '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$' || exit 2
     # Switching phones must release the existing owner before connect can start.
@@ -32,6 +99,7 @@ case "${1:-}" in
     scan_restore() {
         result=$?
         trap - EXIT HUP INT TERM
+        clear_request
         if test "$scan_resume" = 1; then
             "$B" sh "$BASE/networkctl.sh" resume >/dev/null 2>&1 || true
         fi
@@ -39,12 +107,14 @@ case "${1:-}" in
     }
     trap scan_restore EXIT
     trap 'exit 143' HUP INT TERM
+    radio_prepare || exit 5
     "$B" sh "$BASE/service.sh" scan;;
  connect|resume)
     if test "$1" = resume && test ! -f "$STATE/autoconnect"; then exit 0; fi
     $B touch "$STATE/autoconnect"
     test -s "$STATE/phone" || { echo no_phone >&2; exit 2; }
     if test -d "$ROOT/lock"; then exit 0; fi
+    radio_prepare || exit 5
     "$BASE/state" init || exit 3
     trap '' HUP
     "$B" setsid "$B" sh "$BASE/service.sh" connect >"$ROOT/service.log" 2>&1 </dev/null &
@@ -62,7 +132,8 @@ case "${1:-}" in
         while test -d "$ROOT/lock"; do
             n=$((n+1)); test "$n" -le 8 || exit 3; $B sleep 1
         done
-    fi;;
+    fi
+    test ! -d "$ROOT/lock" || exit 3;;
  status)
     test ! -r "$ROOT/status" || $B cat "$ROOT/status"
     test ! -r "$STATE/phone" || $B cat "$STATE/phone";;

@@ -11,8 +11,29 @@
 #define NCACHE "/contents/.astrapod-zx300/cloud"
 #endif
 #include "cache.h"
+#ifndef AUDIO_HOLD
+#define AUDIO_HOLD "/data/rockbox-zx300/network/sony-audio"
+#endif
+#ifndef PAN_LOCK
+#define PAN_LOCK "/tmp/zx300-pan-r22/lock"
+#endif
+static bool native_bluetooth(void){return access(AUDIO_HOLD,F_OK)==0;}
+#ifndef PAN_AUDIO_MODE
+#define PAN_AUDIO_MODE "/data/rockbox-zx300/network/pan-audio"
+#endif
+static bool native_pan_audio(void){return !native_bluetooth()&&access(PAN_AUDIO_MODE,F_OK)==0;}
+static bool native_wireless_audio(void){return native_bluetooth()||native_pan_audio();}
+#ifndef BALANCED_MODE
+#define BALANCED_MODE "/data/rockbox-zx300/network/balanced-audio"
+#endif
+static bool native_balanced(void){return !native_wireless_audio()&&access(BALANCED_MODE,F_OK)==0;}
+static const char*native_output(void){return native_bluetooth()?"sony-bluetooth":native_pan_audio()?"pan-bluetooth":native_balanced()?"balanced":"wired";}
+static const char*native_volume_path(void){return native_wireless_audio()?"/data/rockbox-zx300/native-cloud-bt-volume":native_balanced()?"/data/rockbox-zx300/native-cloud-balanced-volume":"/data/rockbox-zx300/native-cloud-volume";}
+static bool native_pan_owned(void){return access(PAN_LOCK,F_OK)==0;}
 struct native_job {pid_t pid;char kind[24],arg[300],out[160],err[160];};
 static struct {
+ bool output_resume,transport_lost;uint64_t output_deadline,reconnect_deadline,reconnect_after;unsigned start_seek,reconnect_attempt,reconnect_position;
+ bool download_recovering;uint64_t download_retry_at,download_deadline;unsigned download_attempt;
  bool active,paused,hold,waiting,ended,liked,stream_failed,offline,offline_only,clearing;bool key_down[KEY_MAX+1];uint64_t heartbeat;
  struct native_job jobs[5],stream,prefetch;
  char thumb_id[24];unsigned thumb_revision;uint64_t thumb_started;
@@ -27,11 +48,12 @@ static void native_read(const char *path,char *out,size_t size){out[0]=0;FILE*f=
 static bool native_id(const char*s){size_t n=strlen(s);return n>0&&n<=18&&strspn(s,"0123456789")==n;}
 static const char*nstr(const cJSON*j,const char*k){cJSON*v=cJSON_GetObjectItemCaseSensitive(j,k);return cJSON_IsString(v)?v->valuestring:"";}
 static int nint(cJSON*j,const char*k){cJSON*v=cJSON_GetObjectItemCaseSensitive(j,k);return cJSON_IsNumber(v)?v->valueint:0;}
-static void native_cancel(pid_t *pid){
+static void native_cancel_timeout(pid_t *pid,int attempts){
  if(*pid<=1)return;kill(*pid,SIGTERM);
- for(int i=0;i<60;i++){int status;pid_t r=waitpid(*pid,&status,WNOHANG);if(r==*pid||r<0){*pid=0;return;}usleep(5000);}
+ for(int i=0;i<attempts;i++){int status;pid_t r=waitpid(*pid,&status,WNOHANG);if(r==*pid||r<0){*pid=0;return;}usleep(5000);}
  kill(*pid,SIGKILL);int status;while(waitpid(*pid,&status,0)<0&&errno==EINTR){}*pid=0;
 }
+static void native_cancel(pid_t *pid){native_cancel_timeout(pid,60);}
 static pid_t native_spawn(const char *script,const char *verb,const char *arg,const char*out,const char*err){
  pid_t p=fork();if(p)return p;
  setenv("ZX300_PAN_NATIVE_UI","1",1);
@@ -86,12 +108,98 @@ static bool native_start_stream(struct native_job*j,char*path,size_t size,const 
  if(j->pid<=0){j->pid=0;*path=0;return false;}
  snprintf(path,size,NCACHE "/stream-%s-%ld.mp3",id,(long)j->pid);return true;
 }
-static void native_stop_audio(void){
- native_save_audio(native.stream_path,native_song(),0);
- native_player_command("stop\n");native_cancel(&native.player);native_cancel(&native.stream.pid);
+static bool native_bt_wake;
+static uint64_t native_bt_renew;
+static void native_wake(bool hold){
+ if(hold&&native_bt_wake&&now()<native_bt_renew)return;
+ if(!hold&&!native_bt_wake)return;
+ int fd=open(hold?"/sys/power/wake_lock":"/sys/power/wake_unlock",O_WRONLY|O_CLOEXEC);
+ if(fd<0)return;
+ const char*key=hold?"zx300_cloud_bt 30000000000":"zx300_cloud_bt";
+ bool ok=write(fd,key,strlen(key))==(ssize_t)strlen(key);close(fd);
+ if(ok){native_bt_wake=hold;native_bt_renew=now()+10000;}
+}
+/* A route handoff replaces only the decoder. Keep song, download and position. */
+static void native_stop_decoder(void){
+ native_wake(false);native_player_command("stop\n");native_cancel_timeout(&native.player,400);
  if(native.player_in>=0)close(native.player_in);if(native.player_out>=0)close(native.player_out);
- native.player_in=native.player_out=-1;native.player_used=0;native.waiting=false;native.paused=false;native.received=native.total=0;native.stream_failed=false;
+ native.player_in=native.player_out=-1;native.player_used=0;
+}
+static void native_stop_audio(void){
+ native.download_recovering=false;native.download_retry_at=native.download_deadline=0;native.download_attempt=0;
+ native.output_resume=false;native.start_seek=0;native.transport_lost=false;native.reconnect_deadline=native.reconnect_after=0;native.reconnect_attempt=0;
+ native_save_audio(native.stream_path,native_song(),0);
+ native_stop_decoder();native_cancel(&native.stream.pid);
+ native.waiting=false;native.paused=false;native.received=native.total=0;native.stream_failed=false;
  if(native.offline)native.stream_path[0]=0;else native_remove_stream(native.stream_path);native.offline=false;
+}
+static void native_suspend_output(void){
+ native.download_recovering=false;native.download_retry_at=native.download_deadline=0;native.download_attempt=0;
+ native.output_resume=native.active&&native_song()&&(native.player>0||native.waiting||native.output_resume);
+ native.transport_lost=false;native.reconnect_deadline=native.reconnect_after=0;native.reconnect_attempt=0;
+ native.start_seek=native.elapsed;native.output_deadline=now()+60000;
+ native_stop_decoder();native.waiting=false;native.ended=false;
+}
+static bool native_output_ready(void){
+ if(native_bluetooth())return !native_pan_owned();
+ if(native_pan_audio()){
+  char state[80];native_line("/tmp/zx300-pan-r22/audio-status",state,sizeof(state));state[strcspn(state," ")]=0;
+  return native_pan_owned()&&(!strcmp(state,"ready")||!strcmp(state,"streaming"));
+ }
+ return true;
+}
+static void native_resume_output(void){
+ if(!native.output_resume||native.jobs[0].pid||native.download_recovering)return;
+ if(now()>=native.output_deadline){native.output_resume=false;native.paused=true;snprintf(native.message,sizeof(native.message),"输出设备尚未就绪，歌曲进度已保留，请重新连接设备");return;}
+ if(now()<native.reconnect_after||!native_output_ready())return;
+ if(native.stream_failed&&!native.offline){
+  if(native_bluetooth()){native.output_resume=false;native.paused=true;snprintf(native.message,sizeof(native.message),"当前歌曲缓存未完成，无法通过原厂蓝牙续播");return;}
+  char net[64];native_line("/tmp/zx300-pan-r22/status",net,sizeof(net));if(strcmp(net,"connected"))return;
+  native_cancel(&native.stream.pid);native_remove_stream(native.stream_path);
+  if(!native_start_stream(&native.stream,native.stream_path,sizeof(native.stream_path),nstr(native_song(),"id"),"stream"))return;
+  native.stream_failed=false;
+ }
+ native.output_resume=false;native.waiting=true;native.message[0]=0;
+}
+static void native_reconnect_audio(void){
+ if(!native.active||!native_wireless_audio()||!native.transport_lost)return;
+ uint64_t t=now();if(!native.reconnect_deadline){native.reconnect_deadline=t+60000;native.reconnect_attempt=0;}
+ native.transport_lost=false;native.ended=false;native.waiting=false;native.start_seek=native.elapsed;
+ if(t>=native.reconnect_deadline){native.output_resume=false;native.paused=true;snprintf(native.message,sizeof(native.message),"蓝牙重连超时，进度已保留，请重新连接耳机");return;}
+ unsigned delay=1000u<<(native.reconnect_attempt<3?native.reconnect_attempt:3);native.reconnect_attempt++;
+ native.reconnect_after=t+delay;native.output_deadline=native.reconnect_deadline;native.output_resume=true;native.reconnect_position=native.elapsed;
+ fprintf(stderr,"audio_reconnect attempt=%u delay_ms=%u position_ms=%u\n",native.reconnect_attempt,delay,native.elapsed);
+ snprintf(native.message,sizeof(native.message),"蓝牙连接中断，正在重连并保留播放进度…");
+}
+/* Worker retries keep partial bytes; this second layer refreshes an expired
+ * URL / failed metadata job and restarts only the decoder at the saved time. */
+static bool native_schedule_download_retry(const char*error){
+ if(!native.active||native.offline||native.offline_only||native_bluetooth()||
+    !strstr(error,"download_retryable=1"))return false;
+ uint64_t t=now();if(!native.download_deadline)native.download_deadline=t+180000;
+ if(native.download_attempt>=3||t>=native.download_deadline){native.download_recovering=false;snprintf(native.message,sizeof(native.message),"网络恢复超时，歌曲进度已保留，请检查热点后继续");return false;}
+ unsigned delays[]={2000,5000,10000};unsigned delay=delays[native.download_attempt++];
+ native.download_retry_at=t+delay;native.download_recovering=true;native.start_seek=native.elapsed;native.ended=false;
+ fprintf(stderr,"download_recover attempt=%u delay_ms=%u position_ms=%u\n",native.download_attempt,delay,native.elapsed);
+ snprintf(native.message,sizeof(native.message),"下载暂时中断，正在自动重试…");return true;
+}
+static void native_download_recovery_tick(void){
+ if(!native.download_recovering||native.player||native.stream.pid||native.paused)return;
+ if(now()>=native.download_deadline){native.download_recovering=false;snprintf(native.message,sizeof(native.message),"网络恢复超时，歌曲进度已保留，请检查热点后继续");return;}
+ if(now()<native.download_retry_at||(native.jobs[0].pid&&!strcmp(native.jobs[0].kind,"audio-output"))||!native_output_ready())return;
+ char net[64];native_line("/tmp/zx300-pan-r22/status",net,sizeof(net));if(strcmp(net,"connected"))return;
+ native_remove_stream(native.stream_path);native.received=native.total=0;
+ if(!native_start_stream(&native.stream,native.stream_path,sizeof(native.stream_path),nstr(native_song(),"id"),"stream")){
+  native.download_recovering=false;native_schedule_download_retry("download_retryable=1");return;
+ }
+ native.download_recovering=false;native.output_resume=false;native.transport_lost=false;
+ native.reconnect_deadline=native.reconnect_after=0;native.reconnect_attempt=0;
+ native.stream_failed=false;native.waiting=true;native.ended=false;
+ snprintf(native.message,sizeof(native.message),"正在恢复下载，将从原进度继续播放…");
+}
+static bool native_prime_player(int fd){
+ char command[96];int n=snprintf(command,sizeof(command),"seek %u\npause %d\n",native.start_seek,native.paused?1:0);
+ return write(fd,command,n)==n;
 }
 static cJSON*native_song(void){return cJSON_GetArrayItem(native.queue,native.index);}
 static bool native_art_start(void){
@@ -118,6 +226,11 @@ static bool native_thumbnail(const char*id){
  if(ok)native.thumb_started=now();return ok;
 }
 static void native_play(int index){
+ if(native.output_resume||(native.jobs[0].pid&&!strcmp(native.jobs[0].kind,"audio-output"))||(native_bluetooth()&&native_pan_owned())){snprintf(native.message,sizeof(native.message),"正在交还蓝牙控制器，请稍后播放");return;}
+ if(native_pan_audio()){
+  char state[80];native_line("/tmp/zx300-pan-r22/audio-status",state,sizeof(state));state[strcspn(state," ")]=0;
+  if(!native_pan_owned()||(strcmp(state,"ready")&&strcmp(state,"streaming"))){snprintf(native.message,sizeof(native.message),"蓝牙耳机尚未就绪，请在音频输出中连接实验耳机");return;}
+ }
  int n=cJSON_GetArraySize(native.queue);if(index<0||index>=n)return;
  const char*id=nstr(cJSON_GetArrayItem(native.queue,index),"id");
  int prefetched=native_stream_progress(native.prefetch_path,&native.prefetch_received,&native.prefetch_total);
@@ -128,7 +241,7 @@ static void native_play(int index){
  native.message[0]=0;
  char cached[512];native.offline=cache_ready(id,cached,sizeof(cached));
  if(native.offline){native_drop_prefetch();snprintf(native.stream_path,sizeof(native.stream_path),"%s",cached);native.waiting=true;native_stream_progress(cached,&native.received,&native.total);}
- else if(native.offline_only){native_drop_prefetch();native.waiting=false;}
+ else if(native.offline_only||native_bluetooth()){native_drop_prefetch();native.waiting=false;}
  else if(reuse){
   native.stream=native.prefetch;snprintf(native.stream_path,sizeof(native.stream_path),"%s",native.prefetch_path);
   native.received=native.prefetch_received;native.total=native.prefetch_total;native.waiting=true;
@@ -140,21 +253,28 @@ static void native_play(int index){
  native_cancel(&native.jobs[1].pid);native_cancel(&native.jobs[2].pid);
  native.art_attempts=0;native.art_ready=false;native.art_retry_at=0;
  native_cancel(&native.jobs[3].pid);
- if(native.offline||native.offline_only){char file[512];snprintf(file,sizeof(file),NCACHE "/%s.jpg",id);native.art_ready=access(file,R_OK)==0;native.art_attempts=3;native.art_revision++;snprintf(file,sizeof(file),NCACHE "/%s.lrc",id);native_read(file,native.lrc,sizeof(native.lrc));native.lyric_revision++;}
+ if(native.offline||native.offline_only||native_bluetooth()){char file[512];snprintf(file,sizeof(file),NCACHE "/%s.jpg",id);native.art_ready=access(file,R_OK)==0;native.art_attempts=3;native.art_revision++;snprintf(file,sizeof(file),NCACHE "/%s.lrc",id);native_read(file,native.lrc,sizeof(native.lrc));native.lyric_revision++;}
  else {native_art_start();native_job_start(2,"lyrics","ui-lyrics",id,false);native_job_start(3,"liked","ui-liked",id,false);}
- if(!native.waiting){native.stream_failed=true;snprintf(native.message,sizeof(native.message),native.offline_only?"该歌曲缓存不完整，请联网重新播放后再试":"无法连接音源，请重试");}
+ if(!native.waiting){native.stream_failed=true;snprintf(native.message,sizeof(native.message),native_bluetooth()?"蓝牙耳机模式仅播放已缓存音乐；请先切回有线模式缓存歌曲":native.offline_only?"该歌曲缓存不完整，请联网重新播放后再试":"无法连接音源，请重试");}
 }
 static void native_close(void){
  native_stop_audio();native_drop_prefetch();for(int i=0;i<5;i++)native_cancel(&native.jobs[i].pid);
  native.active=false;native.clearing=false;native.hold=false;native.qr_size=0;memset(native.key_down,0,sizeof(native.key_down));
 }
 static void native_toggle(void){
- if(!native.player){if(native.waiting){native.paused=!native.paused;return;}if(native.queue)native_play(native.index);return;}
+ if(native.download_recovering){native.paused=!native.paused;if(!native.paused)native.download_deadline=now()+180000;return;}
+ if(native.output_resume){native.paused=!native.paused;return;}
+ if(!native.player){if(native.start_seek&&!native.waiting&&*native.stream_path){native.paused=false;native.download_attempt=0;native.download_deadline=0;native.output_resume=true;native.reconnect_deadline=native.reconnect_after=0;native.reconnect_attempt=0;native.output_deadline=now()+60000;return;}if(native.waiting){native.paused=!native.paused;return;}if(native.queue)native_play(native.index);return;}
  native.paused=!native.paused;native_player_command(native.paused?"pause 1\n":"pause 0\n");
 }
 static void native_volume(int v){
  if(v<0)v=0;if(v>120)v=120;native.volume=v;native.volume_revision++;char cmd[40];snprintf(cmd,sizeof(cmd),"volume %d\n",v);native_player_command(cmd);
- FILE*f=fopen("/data/rockbox-zx300/native-cloud-volume.new","w");if(f){fprintf(f,"%d\n",v);if(!fclose(f))rename("/data/rockbox-zx300/native-cloud-volume.new","/data/rockbox-zx300/native-cloud-volume");}
+ const char*path=native_volume_path();
+ char temp[128];snprintf(temp,sizeof(temp),"%s.new",path);FILE*f=fopen(temp,"w");if(f){fprintf(f,"%d\n",v);if(!fclose(f))rename(temp,path);}
+}
+static void native_load_volume(void){
+ char text[24];native_line(native_volume_path(),text,sizeof(text));
+ char *end;long v=strtol(text,&end,10);native.volume=*text&&!*end&&v>=0&&v<=120?v:((native_wireless_audio()||native_balanced())?24:31);native.volume_revision++;
 }
 static void native_key(unsigned code,int value){
  if(!native.active||code>KEY_MAX)return;
@@ -172,6 +292,14 @@ static void native_qr(const char*text){
  native.qr_bits[n*n]=0;native.qr_size=n;
 }
 static const char*native_error(const char*s){
+ if(strstr(s,"audio_range_rejected"))return "音源不支持续传，请重新播放当前歌曲";
+ if(strstr(s,"audio_checksum_mismatch"))return "歌曲下载校验失败，请重新下载";
+ if(strstr(s,"insufficient_cache_space"))return "存储空间不足，请清理播放缓存";
+ if(strstr(s,"select_headphone_first"))return "请先扫描并选择实验耳机";
+ if(strstr(s,"pan_audio_unavailable"))return "尚未安装热点与耳机实验后端";
+ if(strstr(s,"sony_audio_in_use"))return "请先在 Sony 设置关闭蓝牙音频，再连接手机热点";
+ if(strstr(s,"sony_audio_active"))return "当前为蓝牙耳机模式，请在音频输出中切回有线模式后联网";
+ if(strstr(s,"sony_audio_unavailable"))return "Sony 蓝牙服务尚未恢复，请返回 Sony 设置检查蓝牙";
  if(strstr(s,"login_required"))return "请先登录网易云音乐";
  if(strstr(s,"not_available"))return "该歌曲暂无可用音源或需要相应播放权限";
  if(strstr(s,"no_lyrics"))return "这首歌暂无歌词";
@@ -180,6 +308,7 @@ static const char*native_error(const char*s){
  return "请求未完成，请检查网络后重试";
 }
 static void native_tick(void){
+ native_wake(native_wireless_audio()&&native.player>0&&!native.paused);
  native_save_tick();
  if(native.active&&now()-native.heartbeat>20000)native_close();
  if(native.jobs[4].pid&&now()-native.thumb_started>30000)native_cancel(&native.jobs[4].pid);
@@ -192,12 +321,15 @@ static void native_tick(void){
   if(i==2){native_read(j->out,native.lrc,sizeof(native.lrc));if(!ok)native.lrc[0]=0;native.lyric_revision++;continue;}
   native.revision++;snprintf(native.kind,sizeof(native.kind),"%s",j->kind);
   if(ok){native_read(j->out,native.result,sizeof(native.result));native.message[0]=0;if(!strcmp(j->kind,"clear-cache"))native.clearing=false;
+   if(!strcmp(j->kind,"audio-output"))native_load_volume();
    if(!strcmp(j->kind,"login")||!strcmp(j->kind,"verify")){
     char *url=strchr(native.result,'\t');if(url){url++;url[strcspn(url,"\r\n")]=0;native_qr(url);}
    }
    if(!strcmp(j->arg,nstr(native_song(),"id"))){if(!strcmp(j->kind,"like"))native.liked=true;if(!strcmp(j->kind,"unlike"))native.liked=false;}
-  }else{if(!strcmp(j->kind,"clear-cache"))native.clearing=false;char err[2048];native_read(j->err,err,sizeof(err));native.result[0]=0;snprintf(native.message,sizeof(native.message),"%s",native_error(err));}
+  }else{if(!strcmp(j->kind,"audio-output")){native.output_resume=false;native.paused=true;}if(!strcmp(j->kind,"clear-cache"))native.clearing=false;char err[2048];native_read(j->err,err,sizeof(err));native.result[0]=0;snprintf(native.message,sizeof(native.message),"%s",native_error(err));}
  }
+ if(native.stream.pid){int status;pid_t p=waitpid(native.stream.pid,&status,WNOHANG);if(p){native.stream.pid=0;if(p<0||!WIFEXITED(status)||WEXITSTATUS(status)){char err[2048];native_read(native.stream.err,err,sizeof(err));snprintf(native.message,sizeof(native.message),"%s",native_error(err));native.stream_failed=true;native.waiting=false;native.start_seek=native.elapsed;native.ended=false;native_player_command("stop\n");native_schedule_download_retry(err);}else{native.download_attempt=0;native.download_deadline=0;}}}
+ native_resume_output();
  if(native.art_retry_at && now()>=native.art_retry_at)native_art_start();
  native_stream_progress(native.stream_path,&native.received,&native.total);
  if(native.waiting){
@@ -207,28 +339,34 @@ static void native_tick(void){
    char announced[512];snprintf(announced,sizeof(announced),NCACHE "/%s",out+12);
    if(!native.offline&&strcmp(announced,native.stream_path))return;
    struct stat st;if(stat(native.stream_path,&st)==0){
+    native_wake(native_wireless_audio()&&!native.paused);
     int in[2]={-1,-1},output[2]={-1,-1};
     if(pipe2(in,O_CLOEXEC)==0&&pipe2(output,O_CLOEXEC)==0){
-     if(native.paused){ssize_t sent=write(in[1],"pause 1\n",8);(void)sent;}
-     native.player=fork();if(!native.player){dup2(in[0],0);dup2(output[1],1);close(in[0]);close(in[1]);close(output[0]);close(output[1]);char v[12];snprintf(v,sizeof(v),"%d",native.volume);execl(BASE "/network/cloud-player","cloud-player",native.stream_path,v,NULL);_exit(127);}
+     if(!native_prime_player(in[1])){close(in[0]);close(in[1]);close(output[0]);close(output[1]);native.waiting=false;snprintf(native.message,sizeof(native.message),"无法恢复播放进度");return;}
+     native.player=fork();if(!native.player){dup2(in[0],0);dup2(output[1],1);close(in[0]);close(in[1]);close(output[0]);close(output[1]);char v[12];snprintf(v,sizeof(v),"%d",native.volume);execl(BASE "/network/cloud-player","cloud-player",native.stream_path,v,native_bluetooth()?"sony-bluetooth":native_pan_audio()?"pan-bluetooth":native_balanced()?"balanced":NULL,NULL);_exit(127);}
      close(in[0]);close(output[1]);native.player_in=in[1];native.player_out=output[0];fcntl(output[0],F_SETFL,O_NONBLOCK);fcntl(in[1],F_SETFL,O_NONBLOCK);
-     if(native.player<0){native.player=0;snprintf(native.message,sizeof(native.message),"无法启动播放");}else native.message[0]=0;
+     if(native.player<0){native.player=0;snprintf(native.message,sizeof(native.message),"无法启动播放");}else {native.message[0]=0;native.start_seek=0;}
     }else{if(in[0]>=0){close(in[0]);close(in[1]);}snprintf(native.message,sizeof(native.message),"无法创建音频通道");}
     native.waiting=false;
    }
   }
  }
- if(native.stream.pid){int status;pid_t p=waitpid(native.stream.pid,&status,WNOHANG);if(p){native.stream.pid=0;if(p<0||!WIFEXITED(status)||WEXITSTATUS(status)){char err[2048];native_read(native.stream.err,err,sizeof(err));snprintf(native.message,sizeof(native.message),"%s",native_error(err));native.stream_failed=true;native.waiting=false;native_player_command("stop\n");}}}
+
  if(native.player_out>=0){char c;while(read(native.player_out,&c,1)==1){if(c=='\n'){
   native.player_line[native.player_used]=0;native.player_used=0;cJSON*j=cJSON_Parse(native.player_line);
-  if(j){cJSON*v=cJSON_GetObjectItem(j,"elapsed");if(cJSON_IsNumber(v))native.elapsed=v->valueint;
-   if(cJSON_IsTrue(cJSON_GetObjectItem(j,"ended"))){native.ended=true;if(cJSON_IsTrue(cJSON_GetObjectItem(j,"error")))snprintf(native.message,sizeof(native.message),"音频输出失败，请返回后重试");}cJSON_Delete(j);
+  if(j){cJSON*v=cJSON_GetObjectItem(j,"elapsed");if(cJSON_IsNumber(v)){native.elapsed=v->valueint;if(native.reconnect_deadline&&native.elapsed>native.reconnect_position+3000){native.reconnect_deadline=native.reconnect_after=0;native.reconnect_attempt=0;}}
+   if(cJSON_IsTrue(cJSON_GetObjectItem(j,"transportError")))native.transport_lost=true;
+   if(cJSON_IsTrue(cJSON_GetObjectItem(j,"cacheError")))native.stream_failed=true;
+   if(cJSON_IsTrue(cJSON_GetObjectItem(j,"ended"))){native.ended=true;if(cJSON_IsTrue(cJSON_GetObjectItem(j,"error")))snprintf(native.message,sizeof(native.message),native.download_recovering?"下载暂时中断，正在自动重试…":native.stream_failed?"歌曲下载中断，进度已保留，请联网后继续":"音频输出失败，请返回后重试");}cJSON_Delete(j);
   }
  }else if(native.player_used<sizeof(native.player_line)-1)native.player_line[native.player_used++]=c;}}
  if(native.player){int status;pid_t p=waitpid(native.player,&status,WNOHANG);if(p){native.player=0;if(native.player_in>=0)close(native.player_in);if(native.player_out>=0)close(native.player_out);native.player_in=native.player_out=-1;
-  if(p>0&&WIFEXITED(status)&&!WEXITSTATUS(status)&&native.ended&&native.index+1<cJSON_GetArraySize(native.queue))native_play(native.index+1);
+  if(native.stream_failed){native.transport_lost=false;native.start_seek=native.elapsed;native.ended=false;}
+  else if(native.transport_lost)native_reconnect_audio();
+  else if(p>0&&WIFEXITED(status)&&!WEXITSTATUS(status)&&native.ended&&native.index+1<cJSON_GetArraySize(native.queue))native_play(native.index+1);
   else if(!native.ended)snprintf(native.message,sizeof(native.message),"播放进程已停止，请重试");
  }}
+ native_download_recovery_tick();
 }
 static bool native_prefetch_due(unsigned elapsed,int duration){
  if(duration<=0||elapsed>=(unsigned)duration)return false;
@@ -246,7 +384,7 @@ static void native_prefetch_tick(void){
    native.prefetch_failed=p<0||!WIFEXITED(status)||WEXITSTATUS(status)!=0||native.prefetch_status!=1;
   }}return;
  }
- if(native.offline_only||(*native.prefetch_cached_id&&!strcmp(id,native.prefetch_cached_id)))return;
+ if(native.offline_only||native_bluetooth()||(*native.prefetch_cached_id&&!strcmp(id,native.prefetch_cached_id)))return;
  if(!native.active||!native.player||native.paused||!native_id(id)||!native_prefetch_due(native.elapsed,nint(native_song(),"duration")))return;
  if(native_stream_progress(native.stream_path,&native.received,&native.total)!=1)return;
  char cached_next[512];if(cache_ready(id,cached_next,sizeof(cached_next))){snprintf(native.prefetch_cached_id,sizeof(native.prefetch_cached_id),"%s",id);return;}
@@ -256,9 +394,16 @@ static void native_prefetch_tick(void){
 
 static cJSON*native_state(void){
  cJSON*j=cJSON_CreateObject();char net[64],phone[64];native_line("/tmp/zx300-pan-r22/status",net,sizeof(net));native_line("/data/rockbox-zx300/network/phone",phone,sizeof(phone));
- cJSON_AddBoolToObject(j,"active",native.active);cJSON_AddBoolToObject(j,"hold",native.hold);cJSON_AddBoolToObject(j,"busy",native.jobs[0].pid!=0);
+ struct stat off;bool request_off=stat("/tmp/zx300-pan-r22/sony-off-request",&off)==0&&time(NULL)>=off.st_mtime&&time(NULL)-off.st_mtime<15;
+ cJSON_AddBoolToObject(j,"sonyPowerOffRequested",request_off);
+ cJSON_AddStringToObject(j,"audioOutput",native_output());cJSON_AddBoolToObject(j,"panOwned",native_pan_owned());
+ cJSON_AddBoolToObject(j,"panAudioAvailable",access(BASE "/network/client-audio",X_OK)==0);
+ char audio_status[80];native_line("/tmp/zx300-pan-r22/audio-status",audio_status,sizeof(audio_status));audio_status[strcspn(audio_status," ")]=0;
+ cJSON_AddStringToObject(j,"panAudioStatus",native_pan_audio()&&native_pan_owned()?audio_status:"");
+ cJSON_AddBoolToObject(j,"active",native.active);cJSON_AddBoolToObject(j,"hold",native.hold);cJSON_AddBoolToObject(j,"busy",native.jobs[0].pid!=0||native.output_resume);cJSON_AddBoolToObject(j,"outputSwitching",native.output_resume);cJSON_AddBoolToObject(j,"audioReconnecting",native.output_resume&&native.reconnect_deadline!=0);
+ cJSON_AddBoolToObject(j,"downloadRecovering",native.download_recovering);cJSON_AddNumberToObject(j,"downloadAttempt",native.download_attempt);
  cJSON_AddBoolToObject(j,"thumbnailBusy",native.jobs[4].pid!=0);cJSON_AddStringToObject(j,"thumbnailId",native.thumb_id);cJSON_AddNumberToObject(j,"thumbnailRevision",native.thumb_revision);
- cJSON_AddBoolToObject(j,"autoConnect",access("/data/rockbox-zx300/network/autoconnect",F_OK)==0);cJSON_AddStringToObject(j,"network",net);cJSON_AddStringToObject(j,"phone",phone);cJSON_AddStringToObject(j,"message",native.message);
+ cJSON_AddBoolToObject(j,"autoConnect",!native_bluetooth()&&access("/data/rockbox-zx300/network/autoconnect",F_OK)==0);cJSON_AddStringToObject(j,"network",net);cJSON_AddStringToObject(j,"phone",phone);cJSON_AddStringToObject(j,"message",native.message);
  cJSON_AddNumberToObject(j,"revision",native.revision);cJSON_AddStringToObject(j,"kind",native.kind);cJSON_AddStringToObject(j,"result",native.result);
  cJSON_AddNumberToObject(j,"qrSize",native.qr_size);cJSON_AddStringToObject(j,"qrBits",native.qr_size?native.qr_bits:"");
  cJSON_AddNumberToObject(j,"volumeRevision",native.volume_revision);
@@ -267,12 +412,12 @@ static cJSON*native_state(void){
  cJSON *p=cJSON_AddObjectToObject(j,"player");cJSON *song=native_song();if(song)cJSON_AddItemToObject(p,"song",cJSON_Duplicate(song,true));
  cJSON_AddBoolToObject(p,"offline",native.offline);cJSON_AddBoolToObject(p,"offlineOnly",native.offline_only);
  cJSON_AddNumberToObject(p,"elapsed",native.elapsed);cJSON_AddNumberToObject(p,"volume",native.volume);cJSON_AddBoolToObject(p,"paused",native.paused);
- cJSON_AddBoolToObject(p,"running",native.player!=0);cJSON_AddBoolToObject(p,"waiting",native.waiting);cJSON_AddBoolToObject(p,"liked",native.liked);
+ cJSON_AddBoolToObject(p,"running",native.player!=0);cJSON_AddBoolToObject(p,"waiting",native.waiting||native.output_resume||native.download_recovering);cJSON_AddBoolToObject(p,"liked",native.liked);
  cJSON_AddNumberToObject(p,"received",native.received);cJSON_AddNumberToObject(p,"total",native.total);cJSON_AddNumberToObject(p,"index",native.index);
- cJSON *cache=cJSON_AddObjectToObject(j,"cache");bool next=*native.prefetch_id!=0;
+ cJSON *cache=cJSON_AddObjectToObject(j,"cache");bool next=*native.prefetch_id!=0&&!native.download_recovering&&!native.stream_failed;
  unsigned received=next?native.prefetch_received:native.received,total=next?native.prefetch_total:native.total;
  const char*phase=next?(native.prefetch_failed?"failed":native.prefetch_status==1?"complete":total?"downloading":"connecting"):
-     (native.stream_failed?"failed":native.waiting&&!total?"connecting":total&&received==total?"complete":total?"downloading":"idle");
+     (native.download_recovering?"retrying":native.stream_failed?"failed":native.waiting&&!total?"connecting":total&&received==total?"complete":total?"downloading":"idle");
  cJSON_AddStringToObject(cache,"target",next?"next":"current");cJSON_AddStringToObject(cache,"phase",phase);
  cJSON_AddStringToObject(cache,"songId",next?native.prefetch_id:nstr(song,"id"));
  cJSON_AddNumberToObject(cache,"received",received);cJSON_AddNumberToObject(cache,"total",total);
@@ -293,12 +438,28 @@ static bool native_cache_job(bool clear,unsigned offset){
 static bool native_action(cJSON*j){
  const char*cmd=nstr(j,"command"),*arg=nstr(j,"arg");if(strlen(arg)>256)return false;
  if(!strcmp(cmd,"close")){native_close();return true;}
+ /* A Sony-settings guard can release PAN without opening the music app. */
+ if(!strcmp(cmd,"audio-output")){
+  if(strcmp(arg,"bluetooth")&&strcmp(arg,"wired")&&strcmp(arg,"balanced")&&strcmp(arg,"pan-bluetooth"))return false;
+  if(native.jobs[0].pid||native.clearing||(native.output_resume&&!native.reconnect_deadline))return false;
+  if(!strcmp(native_output(),!strcmp(arg,"bluetooth")?"sony-bluetooth":arg))return true;
+  /* The original Sony stack cannot keep PAN online. Do not destroy a working
+   * stream that has not downloaded enough to survive that radio handoff. */
+  if(!strcmp(arg,"bluetooth")&&native.active&&(native.player||native.waiting)&&!native.offline){
+   unsigned received=0,total=0;
+   if(native_stream_progress(native.stream_path,&received,&total)!=1||received!=total){snprintf(native.message,sizeof(native.message),"请等当前歌曲缓存完成，或选择热点 + 蓝牙耳机继续在线播放");return true;}
+  }
+  native_suspend_output();
+  for(int i=1;i<5;i++)native_cancel(&native.jobs[i].pid);
+  bool started=native_job_start(0,"audio-output","audio",arg,true);if(!started){native.output_resume=false;native.paused=true;}return started;
+ }
  if(!native.active)return false;
+ if(native.output_resume&&strcmp(cmd,"toggle")&&strcmp(cmd,"volume")&&strcmp(cmd,"seek"))return false;
  if(!strcmp(cmd,"cached")){char*end;unsigned long offset=strtoul(*arg?arg:"0",&end,10);if(*end||offset>1000000)return false;return native_cache_job(false,offset);}
  if(!strcmp(cmd,"clear-cache")){if(!cJSON_IsTrue(cJSON_GetObjectItem(j,"confirm")))return false;return native_cache_job(true,0);}
  if(native.clearing)return false;
  if(!strcmp(cmd,"thumbnail"))return native_thumbnail(arg);
- if(!strcmp(cmd,"cancel")){native_cancel(&native.jobs[0].pid);return true;}
+ if(!strcmp(cmd,"cancel")){if(!strcmp(native.jobs[0].kind,"audio-output"))return false;native_cancel(&native.jobs[0].pid);return true;}
  if(!strcmp(cmd,"art")){
   if(strcmp(arg,nstr(native_song(),"id"))||!native_id(arg))return false;
   bool bad=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j,"bad"));
@@ -310,7 +471,7 @@ static bool native_action(cJSON*j){
  if(!strcmp(cmd,"previous")){native_play(native.index>0?native.index-1:0);return true;}
  if(!strcmp(cmd,"next")){native_play(native.index+1);return true;}
  if(!strcmp(cmd,"volume")){int v=nint(j,"value");if(v<0||v>120)return false;native_volume(v);return true;}
- if(!strcmp(cmd,"seek")){int v=nint(j,"value");if(v<0||v>86400000)return false;char buf[40];snprintf(buf,sizeof(buf),"seek %d\n",v);native_player_command(buf);return true;}
+ if(!strcmp(cmd,"seek")){int v=nint(j,"value");if(v<0||v>86400000)return false;native.elapsed=v;if(native.output_resume||native.download_recovering||(!native.player&&native.waiting))native.start_seek=v;else{char buf[40];snprintf(buf,sizeof(buf),"seek %d\n",v);native_player_command(buf);}return true;}
  if(!strcmp(cmd,"enqueue")){
   cJSON*song=cJSON_GetObjectItem(j,"song");if(!native_id(nstr(song,"id"))||strlen(nstr(song,"name"))>512||strlen(nstr(song,"artist"))>512||!native.queue)return false;
   if(cJSON_GetArraySize(native.queue)>=20)cJSON_DeleteItemFromArray(native.queue,19);
@@ -324,7 +485,7 @@ static bool native_action(cJSON*j){
  struct {const char*cmd,*verb;bool network;} verbs[]={
  {"search","ui-search",false},{"account","ui-account",false},{"favorites","ui-favorites",false},{"playlists","ui-playlists",false},{"playlist","ui-playlist",false},
  {"login","ui-login",false},{"login-poll","ui-login-poll",false},{"verify","ui-verify",false},{"logout","ui-logout",false},{"like","ui-like",false},{"unlike","ui-unlike",false},
- {"scan","scan",true},{"select-phone","select",true},{"connect","connect",true},{"disconnect","disconnect",true}};
+ {"scan","scan",true},{"scan-headphones","scan",true},{"select-headphone","select-headphone",true},{"select-phone","select",true},{"connect","connect",true},{"disconnect","disconnect",true}};
  for(unsigned i=0;i<sizeof(verbs)/sizeof(verbs[0]);i++)if(!strcmp(cmd,verbs[i].cmd))return native_job_start(0,cmd,verbs[i].verb,arg,verbs[i].network);
  return false;
 }

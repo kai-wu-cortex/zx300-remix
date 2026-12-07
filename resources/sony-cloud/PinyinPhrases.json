@@ -1,0 +1,518 @@
+{
+  "nihao": [
+    "你好"
+  ],
+  "ninhao": [
+    "您好"
+  ],
+  "shijie": [
+    "世界"
+  ],
+  "nihaoshijie": [
+    "你好世界"
+  ],
+  "zhongguo": [
+    "中国"
+  ],
+  "zhongwen": [
+    "中文"
+  ],
+  "pinyin": [
+    "拼音"
+  ],
+  "lianpin": [
+    "连拼"
+  ],
+  "yinyue": [
+    "音乐"
+  ],
+  "yinyueren": [
+    "音乐人"
+  ],
+  "geshou": [
+    "歌手"
+  ],
+  "gequ": [
+    "歌曲"
+  ],
+  "zhuanji": [
+    "专辑"
+  ],
+  "geci": [
+    "歌词"
+  ],
+  "bofang": [
+    "播放"
+  ],
+  "bofangliebiao": [
+    "播放列表"
+  ],
+  "shoucang": [
+    "收藏"
+  ],
+  "xihuan": [
+    "喜欢"
+  ],
+  "woxihuan": [
+    "我喜欢"
+  ],
+  "sousuo": [
+    "搜索"
+  ],
+  "wangyiyun": [
+    "网易云"
+  ],
+  "wangyiyunyinyue": [
+    "网易云音乐"
+  ],
+  "zhoujielun": [
+    "周杰伦"
+  ],
+  "chenyixun": [
+    "陈奕迅"
+  ],
+  "wangfei": [
+    "王菲"
+  ],
+  "linjunjie": [
+    "林俊杰"
+  ],
+  "sunyanzi": [
+    "孙燕姿"
+  ],
+  "zhangxueyou": [
+    "张学友"
+  ],
+  "liudehua": [
+    "刘德华"
+  ],
+  "zhangguorong": [
+    "张国荣"
+  ],
+  "meiyanfang": [
+    "梅艳芳"
+  ],
+  "denglijun": [
+    "邓丽君"
+  ],
+  "caiyilin": [
+    "蔡依林"
+  ],
+  "wanglihong": [
+    "王力宏"
+  ],
+  "taozhe": [
+    "陶喆"
+  ],
+  "liangjingru": [
+    "梁静茹"
+  ],
+  "mowenwei": [
+    "莫文蔚"
+  ],
+  "zhanghuimei": [
+    "张惠妹"
+  ],
+  "wuyuetian": [
+    "五月天"
+  ],
+  "wubai": [
+    "伍佰"
+  ],
+  "renxianqi": [
+    "任贤齐"
+  ],
+  "chenxiaochun": [
+    "陈小春"
+  ],
+  "zhengzhihua": [
+    "郑智化"
+  ],
+  "xuezhiqian": [
+    "薛之谦"
+  ],
+  "xusong": [
+    "许嵩"
+  ],
+  "wangsulong": [
+    "汪苏泷"
+  ],
+  "lijian": [
+    "李健"
+  ],
+  "lizongsheng": [
+    "李宗盛"
+  ],
+  "luodayou": [
+    "罗大佑"
+  ],
+  "zhengjun": [
+    "郑钧"
+  ],
+  "cuijian": [
+    "崔健"
+  ],
+  "xuwei": [
+    "许巍"
+  ],
+  "pushu": [
+    "朴树"
+  ],
+  "zhaolei": [
+    "赵雷"
+  ],
+  "maobuyi": [
+    "毛不易"
+  ],
+  "zhoushen": [
+    "周深"
+  ],
+  "dengziqi": [
+    "邓紫棋"
+  ],
+  "zhangjie": [
+    "张杰"
+  ],
+  "huachenyu": [
+    "华晨宇"
+  ],
+  "zhangliangying": [
+    "张靓颖"
+  ],
+  "chenli": [
+    "陈粒"
+  ],
+  "songdongye": [
+    "宋冬野"
+  ],
+  "zhangzhenyue": [
+    "张震岳"
+  ],
+  "wangxinling": [
+    "王心凌"
+  ],
+  "fanweiqi": [
+    "范玮琪"
+  ],
+  "fanxiaoxuan": [
+    "范晓萱"
+  ],
+  "zhangshaohan": [
+    "张韶涵"
+  ],
+  "wangfeng": [
+    "汪峰"
+  ],
+  "hanhong": [
+    "韩红"
+  ],
+  "hanlei": [
+    "韩磊"
+  ],
+  "naying": [
+    "那英"
+  ],
+  "liuhuan": [
+    "刘欢"
+  ],
+  "chengdu": [
+    "成都"
+  ],
+  "qinghuaci": [
+    "青花瓷"
+  ],
+  "qingtian": [
+    "晴天"
+  ],
+  "daoxiang": [
+    "稻香"
+  ],
+  "yequ": [
+    "夜曲"
+  ],
+  "yede": [
+    "夜的"
+  ],
+  "qilixiang": [
+    "七里香"
+  ],
+  "gaobai": [
+    "告白"
+  ],
+  "gaobaiqiqiu": [
+    "告白气球"
+  ],
+  "jiandanai": [
+    "简单爱"
+  ],
+  "qianlizhiwai": [
+    "千里之外"
+  ],
+  "dongfengpo": [
+    "东风破"
+  ],
+  "longjuanfeng": [
+    "龙卷风"
+  ],
+  "shuangjiegun": [
+    "双截棍"
+  ],
+  "tingmamadehua": [
+    "听妈妈的话"
+  ],
+  "wuding": [
+    "屋顶"
+  ],
+  "guiji": [
+    "轨迹"
+  ],
+  "anjing": [
+    "安静"
+  ],
+  "feng": [
+    "枫"
+  ],
+  "shinian": [
+    "十年"
+  ],
+  "fukua": [
+    "浮夸"
+  ],
+  "hongmeigui": [
+    "红玫瑰"
+  ],
+  "baimeigui": [
+    "白玫瑰"
+  ],
+  "aiqingzhuanyi": [
+    "爱情转移"
+  ],
+  "guyongzhe": [
+    "孤勇者"
+  ],
+  "hongdou": [
+    "红豆"
+  ],
+  "chuanqi": [
+    "传奇"
+  ],
+  "congcongnanian": [
+    "匆匆那年"
+  ],
+  "woyuanyi": [
+    "我愿意"
+  ],
+  "yujian": [
+    "遇见"
+  ],
+  "yutian": [
+    "雨天"
+  ],
+  "jiangnan": [
+    "江南"
+  ],
+  "xiulianaiqing": [
+    "修炼爱情"
+  ],
+  "keximeiruguo": [
+    "可惜没如果"
+  ],
+  "xiaoqingge": [
+    "小情歌"
+  ],
+  "xiaoxingyun": [
+    "小幸运"
+  ],
+  "pingfanzhilu": [
+    "平凡之路"
+  ],
+  "lanlianhua": [
+    "蓝莲花"
+  ],
+  "zengjingdeni": [
+    "曾经的你"
+  ],
+  "yekongzhongzuiliangdexing": [
+    "夜空中最亮的星"
+  ],
+  "haikuotiankong": [
+    "海阔天空"
+  ],
+  "guanghuisuiyue": [
+    "光辉岁月"
+  ],
+  "pengyou": [
+    "朋友"
+  ],
+  "haojiubujian": [
+    "好久不见"
+  ],
+  "zhendeaini": [
+    "真的爱你"
+  ],
+  "xiaochou": [
+    "消愁"
+  ],
+  "renjian": [
+    "人间"
+  ],
+  "yongbao": [
+    "拥抱"
+  ],
+  "juejiang": [
+    "倔强"
+  ],
+  "zhizu": [
+    "知足"
+  ],
+  "wenrou": [
+    "温柔"
+  ],
+  "houlai": [
+    "后来"
+  ],
+  "mianqiang": [
+    "勉强"
+  ],
+  "beijing": [
+    "北京"
+  ],
+  "shanghai": [
+    "上海"
+  ],
+  "xian": [
+    "西安"
+  ],
+  "nanjing": [
+    "南京"
+  ],
+  "chongqing": [
+    "重庆"
+  ],
+  "changan": [
+    "长安"
+  ],
+  "chuntian": [
+    "春天"
+  ],
+  "xiatian": [
+    "夏天"
+  ],
+  "qiutian": [
+    "秋天"
+  ],
+  "dongtian": [
+    "冬天"
+  ],
+  "wanshang": [
+    "晚上"
+  ],
+  "zaoshang": [
+    "早上"
+  ],
+  "wanan": [
+    "晚安"
+  ],
+  "xiexie": [
+    "谢谢"
+  ],
+  "zaijian": [
+    "再见"
+  ],
+  "woaini": [
+    "我爱你"
+  ],
+  "aiqing": [
+    "爱情"
+  ],
+  "gushi": [
+    "故事"
+  ],
+  "pengyoumen": [
+    "朋友们"
+  ],
+  "shengri": [
+    "生日"
+  ],
+  "kuaile": [
+    "快乐"
+  ],
+  "shengrikuaile": [
+    "生日快乐"
+  ],
+  "shenghuo": [
+    "生活"
+  ],
+  "mengxiang": [
+    "梦想"
+  ],
+  "weilai": [
+    "未来"
+  ],
+  "shijian": [
+    "时间"
+  ],
+  "suiyue": [
+    "岁月"
+  ],
+  "qingchun": [
+    "青春"
+  ],
+  "jintian": [
+    "今天"
+  ],
+  "mingtian": [
+    "明天"
+  ],
+  "zuotian": [
+    "昨天"
+  ],
+  "qita": [
+    "其他"
+  ],
+  "quanbu": [
+    "全部"
+  ],
+  "jingdian": [
+    "经典"
+  ],
+  "liuxing": [
+    "流行"
+  ],
+  "yueyu": [
+    "粤语"
+  ],
+  "yueyuge": [
+    "粤语歌"
+  ],
+  "zhongguofeng": [
+    "中国风"
+  ],
+  "chunyinyue": [
+    "纯音乐"
+  ],
+  "guqin": [
+    "古琴"
+  ],
+  "gangqin": [
+    "钢琴"
+  ],
+  "jita": [
+    "吉他"
+  ],
+  "yaogun": [
+    "摇滚"
+  ],
+  "minyao": [
+    "民谣"
+  ],
+  "jueshi": [
+    "爵士"
+  ],
+  "dianzi": [
+    "电子"
+  ],
+  "qingyinyue": [
+    "轻音乐"
+  ]
+}

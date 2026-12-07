@@ -7,6 +7,20 @@ out=${ZX300_PAN_OUT:-"$root/build/pan-r22"}
 cc=${ZX300_CC:-/opt/zx300-toolchain/bin/zx300-gcc}
 test "$(git -C "$bt" rev-parse HEAD)" = 80847419689c627717684551d3dde0e8c47299cf
 mkdir -p "$out"
+set --
+binary=zx300-pan-client
+if [ "${ZX300_PAN_AUDIO:-0}" = 1 ]; then
+    binary=zx300-pan-audio
+    set -- -DZX300_PAN_AUDIO -ffunction-sections -fdata-sections -Wl,--gc-sections \
+        -I"$bt/3rd-party/bluedroid/encoder/include" \
+        -I"$bt/3rd-party/bluedroid/decoder/include" \
+        "$bt/src/classic/a2dp.c" "$bt/src/classic/a2dp_source.c" \
+        "$bt/src/classic/avdtp.c" "$bt/src/classic/avdtp_source.c" \
+        "$bt/src/classic/avdtp_util.c" \
+        "$bt/src/classic/avdtp_initiator.c" "$bt/src/classic/avdtp_acceptor.c" \
+        "$bt/src/classic/btstack_sbc_bluedroid.c" \
+        "$bt/3rd-party/bluedroid/encoder/srce/"*.c
+fi
 # Preserve upstream notices; change only the device-node path for Sony Linux.
 sed 's@"/dev/net/tun"@"/dev/tun"@' "$bt/platform/posix/btstack_network_posix.c" > "$out/btstack_network_zx300.c"
 "$cc" -std=c11 -D_GNU_SOURCE -O2 -Wall -Wextra -Werror \
@@ -24,4 +38,4 @@ sed 's@"/dev/net/tun"@"/dev/tun"@' "$bt/platform/posix/btstack_network_posix.c" 
     "$bt/src/classic/sdp_server.c" "$bt/src/classic/pan.c" \
     "$bt/src/classic/btstack_link_key_db_tlv.c" "$bt/platform/posix/btstack_tlv_posix.c" \
     "$out/btstack_network_zx300.c" \
-    -pthread -ldl -o "$out/zx300-pan-client"
+    "$@" -pthread -ldl -o "$out/$binary"

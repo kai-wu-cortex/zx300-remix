@@ -50,6 +50,7 @@ Rectangle {
    savedVisible=rootItem.visible;rootItem.visible=false;phase="starting";started=Date.now();handoff.start();});
  }
  function networkCommand(op){
+  if(op!=="check"&&nativeApp&&nativeApp.sonyAudioReserved){networkWaiting=false;networkText="蓝牙耳机模式已保留控制器。请在网易云设置 → 音频输出切回有线模式后联网，或离线进入。";return;}
   if(networkBusy)return;
   if(pending){queuedNetworkOp=op;return;}
   networkBusy=true;networkText=op==="check"?"正在检查网络…":op==="scan"?"正在扫描手机，约需 30 秒；完成后恢复原连接…":"正在连接蓝牙网络…";
