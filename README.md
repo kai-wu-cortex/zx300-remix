@@ -20,13 +20,13 @@ Sony Walkman ZX300 系列的社区适配工程：保留 Sony 原生界面，加�
 
 ## 给使用者
 
-首次安装请完整阅读 [首次安装、备份和回退](docs/FIRST_INSTALL.md)，从 [v0.2.0-preview.1 Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.2.0-preview.1) 下载工具包、core 包和校验表：
+对外主流程：**备份 → Walkman One（ZX300 版）→ 配套 Wampy v1.14.1 → 开启 ADB 并重启 → Remix 脚本**。先读 [Walkman One 安装指引](docs/WALKMAN_ONE.md)，备份及回退细节见 [完整安装说明](docs/FIRST_INSTALL.md)。从 [v0.2.0-preview.1 Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.2.0-preview.1) 下载工具包、core 包和校验表：
 
 ```sh
-python3 installer/first_install.py prepare --base stock --core zx300-remix-core-0.2.0-preview.1.zip --out prepared
+python3 installer/first_install.py prepare --base walkman-one --core zx300-remix-core-0.2.0-preview.1.zip --out prepared
 ```
 
-已装 Walkman One 的设备使用 `--base walkman-one`。prepare 会下载匹配的引导/卸载工具及固定版本运行库，生成完整离线包。先按说明备份原厂分区、安装 Wampy v1.14.1 并开启 ADB，然后检查及安装：
+`--base walkman-one` 表示设备已经装好 Walkman One；prepare 不会安装 Walkman One，只准备配套 Wampy 引导/卸载工具和 Remix 完整离线包。先备份原厂分区，安装 Walkman One，再安装其配套 Wampy v1.14.1、开启 ADB 并重启，然后检查及安装。保留原厂固件的替代路径使用 `--base stock`，见完整说明。
 
 ```sh
 python3 installer/first_install.py --serial YOUR_ADB_SERIAL doctor

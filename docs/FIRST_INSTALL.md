@@ -4,6 +4,8 @@
 
 ## 支持边界
 
+对外统一指引采用 **备份 → Walkman One（ZX300 版）→ Wampy v1.14.1（Walkman One 配套版）→ 开启 ADB → Remix**，见 [Walkman One 安装指引](WALKMAN_ONE.md)。仅安装 Walkman One 还不满足当前脚本依赖。下文保留原厂固件作为替代路径，包类型必须与实际基础固件匹配。
+
 - 接受 ZX300A `0x23000004`、ZX300 `0x23000006` / `0x23000007` 的物理型号 ID。
 - 原厂基线按 Sony 2.02 + Wampy **v1.14.1** 准备。Walkman One 用户选择对应引导包；不需要为了 Remix 特意先装 Walkman One。
 - 型号通过后仍检查 Qt 平台插件、Sony 音频/蓝牙库、蓝牙服务文件、Wampy 执行文件的固定哈希。修改版、较新的 Wampy 或不匹配的 Walkman One 会停止，不提供跳过检查开关。
