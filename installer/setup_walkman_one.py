@@ -146,7 +146,7 @@ def wait_activation(d,timeout):
 
 def run(a):
  require(sys.platform=='win32','Windows is required for the automatic USB bootstrap; see docs/ONE_CLICK.md.')
- require(shutil.which(a.adb),'Install Android platform-tools and put adb on PATH first.')
+ require(shutil.which(a.adb),'ADB is missing. Use the complete Windows bundled ZIP, or pass --adb with an executable path.')
  out=a.work_dir.expanduser().resolve();out.mkdir(parents=True,exist_ok=True)
  journal=out/'setup-state.json'
  state=load(journal) if journal.exists() else None
