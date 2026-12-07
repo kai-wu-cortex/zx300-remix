@@ -1,0 +1,14 @@
+{
+  "python-arm64": {
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.14.10%2B20261201-aarch64-apple-darwin-install_only_stripped.tar.gz",
+    "sha256": "3106ec6408d5b9ebbb759ca09a1206e5191223d571af57de5fb34fe8c30fa703"
+  },
+  "python-x86_64": {
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.14.10%2B20261201-x86_64-apple-darwin-install_only_stripped.tar.gz",
+    "sha256": "644e71fbc22f61118444e0efaa3a20ef1d427c4ebe345916acded7f02f44d8ad"
+  },
+  "adb": {
+    "url": "https://dl.google.com/android/repository/platform-tools_r37.0.3-darwin.zip",
+    "sha256": "df21339b9371fef9b19264404338dc686f59a88a1dce634b963da344909001d6"
+  }
+}

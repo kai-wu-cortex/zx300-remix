@@ -1,0 +1,35 @@
+name: macOS installer
+on:
+  push:
+    paths: ['installer/**', 'scripts/package_macos.py', 'script/build_and_run.sh', 'docs/MACOS.md', 'LICENSES/**', '.github/workflows/macos.yml']
+  pull_request:
+    paths: ['installer/**', 'scripts/package_macos.py', 'docs/MACOS.md', '.github/workflows/macos.yml']
+permissions:
+  contents: read
+jobs:
+  native-bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m unittest discover -s installer/tests -v
+      - run: python3 scripts/package_macos.py
+      - name: Validate relocated bundle without external Python or ADB
+        run: |
+          mkdir -p "$RUNNER_TEMP/ZX300 中文 空格"
+          ditto "dist/0.3.0-macos-preview.1/ZX300 Remix Installer.app" "$RUNNER_TEMP/ZX300 中文 空格/ZX300 Remix Installer.app"
+          codesign --verify --deep --strict "$RUNNER_TEMP/ZX300 中文 空格/ZX300 Remix Installer.app"
+          env PATH=/usr/bin:/bin PYTHONHOME=/not-present PYTHONPATH=/not-present "$RUNNER_TEMP/ZX300 中文 空格/ZX300 Remix Installer.app/Contents/MacOS/ZX300Installer" --self-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-installer-${{ matrix.os }}
+          path: |
+            dist/0.3.0-macos-preview.1/*.zip
+            dist/0.3.0-macos-preview.1/SHA256SUMS
+          if-no-files-found: error

@@ -1,0 +1,10 @@
+version = 1
+name = "ZX300 Remix macOS Installer"
+
+[setup]
+script = ""
+
+[[actions]]
+name = "Run"
+icon = "run"
+command = "./script/build_and_run.sh"

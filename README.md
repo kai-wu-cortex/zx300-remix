@@ -20,6 +20,8 @@ Sony Walkman ZX300 系列的社区适配工程：保留 Sony 原生界面，加�
 
 ## 给使用者
 
+新增 [macOS 图形化安装器](docs/MACOS.md)：内置 Python/ADB，支持 Apple Silicon 与 Intel，提供设备检查、下载、备份、安装、重启验证和恢复界面。**目前要求已完成 Wampy 引导并开启 root ADB；Mac 版尚不能从仅有 Walkman One 的 USB 大容量存储状态完成首次引导。**
+
 新增 [Windows 一键安装包（内置 Python/ADB，实验版）](docs/ONE_CLICK.md)：刷好 Walkman One 后，下载 [v0.2.2 Windows x64 ZIP](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.2.2-windows-preview.1)，完整解压并双击 `Install-Walkman-One.cmd`。无需安装 Python、ADB 或配置 PATH；程序串联 Wampy、USB ADB、Remix 和启动检查。仍需联网、原厂备份和管理员授权。干净设备的全链路刷写及 Windows USB 驱动识别尚未完成实测；下方保留分步骤流程。
 
 对外主流程：**备份 → Walkman One（ZX300 版）→ 配套 Wampy v1.14.1 → 开启 ADB 并重启 → Remix 脚本**。先读 [Walkman One 安装指引](docs/WALKMAN_ONE.md)，备份及回退细节见 [完整安装说明](docs/FIRST_INSTALL.md)。从 [v0.2.0-preview.1 Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.2.0-preview.1) 下载工具包、core 包和校验表：

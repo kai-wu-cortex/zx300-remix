@@ -1,6 +1,6 @@
 # Walkman One → ZX300 Remix
 
-如需将下面几个安装步骤合并到一次运行，参见 [Windows 统一安装入口（实验版）](ONE_CLICK.md)。它自动安装配套 Wampy 并初始化 USB ADB；原厂备份和电脑 Python/ADB 仍是前提，完整刷写链路尚待干净实机验证。
+如需将下面几个安装步骤合并到一次运行，参见 [Windows 统一安装入口（实验版）](ONE_CLICK.md)。它内置 Python/ADB，自动安装配套 Wampy 并初始化 USB ADB；仍需原厂备份，完整刷写链路尚待干净实机验证。已有 Wampy/ADB 的设备可使用 [macOS 图形化安装器](MACOS.md)完成后续安装与回退。
 
 统一顺序：**原厂备份 → Walkman One 的 ZX300 版 → 配套 Wampy v1.14.1 → 开启 ADB 并重启 → Remix 安装脚本**。
 
