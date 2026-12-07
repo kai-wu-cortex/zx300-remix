@@ -6,6 +6,7 @@
  * Run only after verifying the library SHA-256 recorded in probe-patch.json.
  */
 #define _GNU_SOURCE
+#include "../zx300_model.h"
 #include <errno.h>
 #include <signal.h>
 #include <stdint.h>
@@ -32,8 +33,7 @@ int main(int argc, char **argv)
     (void)base;
     /* Only the exact library and callback below are eligible. The shell owner
      * verifies the complete library SHA-256 and records PID start times. */
-    f=fopen("/proc/cmdline","r");if(!f)return 2;
-    int correct=fgets(line,sizeof(line),f)&&strstr(line,"icx_pm_helper.icx_modelid=0x23000004 ");fclose(f);if(!correct)return 2;
+    if(!zx300_device_model())return 2;
     snprintf(path, sizeof(path), "/proc/%d/stat", pid);
     f = fopen(path, "r"); if (!f) return 2;
     char *read_ok = fgets(line, sizeof(line), f); fclose(f);

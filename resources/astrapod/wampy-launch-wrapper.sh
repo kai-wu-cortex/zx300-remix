@@ -1,6 +1,6 @@
 #!/bin/sh
 # Preserve Wampy; keep manual launch/return and optionally start AstraPod.
-if test -f /data/rockbox-zx300/enabled; then
+if test -f /data/rockbox-zx300/enabled && test ! -e /contents/ZX300_REMIX_DISABLE; then
     /system/vendor/rockbox-zx300/launcher
     if test -f /data/rockbox-zx300/autostart &&
        test -f /system/vendor/rockbox-zx300/autostart.sh; then

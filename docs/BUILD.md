@@ -35,12 +35,12 @@ wiliwili 在建立 sysroot 后使用 tools/wiliwili-zx300/configure.sh，再 `cm
 
 最新显示包装程序必须指向 `libzx300_display_r7.so`，不能用旧的 r3/r5 库名搭配新 controller。build-display.sh 已明确这个编译宏。
 
-## 厂商依赖和首次安装缺口
+## 厂商依赖与首次安装
 
 Sony 的 libMali_linux.so、音频服务、平台插件和设备接口从用户自己的兼容设备获取/调用，不由本仓库分发。原生服务地址和结构版本有严格限制，修改型号检查不能获得其他固件兼容性。
 
-完整首次安装还需要对 Wampy 启动包装、Sony HgrmMediaPlayerApp.appcfg、Qt 平台插件版本、显示库、PAN 服务、完整 AstraPod 资源及 wiliwili 独立 runtime 做统一预检和干净设备闭环。当前只提供维护现有安装的 UI updater。公开工具绝不会自动清空 data、写入 bootloader 或安装别人设备的账户数据库。
+v0.2 首次安装实现见 [FIRST_INSTALL.md](FIRST_INSTALL.md)。源码构建核心包使用 `scripts/build_first_install_native.sh` 与 `scripts/package_first_install.py`；安装器从 `runtime.lock.json` 固定的 Ubuntu 包组装库，与现有开发机运行库逐字节一致。锁定 Wampy v1.14.1，不能直接改成 latest。
 
-## 对外发布二进制前
+Release 附有应用对应源码快照、BTstack/cJSON/curl/mbedTLS、ALSA 源码以及 native ALSA 静态链接的可重链接对象。`scripts/package_corresponding_source.py` 只打包必要源码/构建输入，不包括提取的 Apple 字体、Sony 驱动或账号数据。Ubuntu 库由 prepare 直接从 Canonical 获取，core 不再分发这些库。
 
-必须确认每个静态/动态依赖的许可，并满足 GPL/LGPL 相应源码及重链接义务；不是在压缩包里放一个 LICENSE 文件就足够。BTstack 限非商业用途。不要把开发机整个 sysroot、原厂 firmware、原版 Apple 图标或缓存音乐直接打包。当前 Releases 只含源码和原创 UI 更新文本，避免冒充已完成这一工作。
+仍需 Linux ARM 交叉工具链；这些构建脚本不是免配置的整机固件生成器。源码包内 README 说明重建和 LGPL 重链接路径。BTstack 限非商业用途。干净原厂设备的首次安装还没有硬件闭环验证，不能从脚本测试推断所有机型可用。

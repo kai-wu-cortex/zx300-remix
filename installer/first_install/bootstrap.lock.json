@@ -1,0 +1,36 @@
+{
+  "stock": {
+    "install": {
+      "name": "nw-zx300.tar.gz",
+      "url": "https://github.com/unknown321/wampy/releases/download/v1.14.1/nw-zx300.tar.gz",
+      "sha256": "0d4781a89cbb9a7b0b7eb209bb2d4200d3e3bd3b83915d8608d16654ed15fe31"
+    },
+    "uninstall": {
+      "name": "nw-zx300.uninstaller.tar.gz",
+      "url": "https://github.com/unknown321/wampy/releases/download/v1.14.1/nw-zx300.uninstaller.tar.gz",
+      "sha256": "0a267ebbe5132a72750ee70a5e73d948878f33dcb9e2daea68fe2007f9cec1ba"
+    },
+    "windows": {
+      "name": "wampy.2026-01-09.af5b6ae.exe",
+      "url": "https://github.com/unknown321/wampy/releases/download/v1.14.1/wampy.2026-01-09.af5b6ae.exe",
+      "sha256": "2c7cdcf795e519fce4aa2d34b632ea408d51252394bd3b5a958800a63a348488"
+    }
+  },
+  "walkman-one": {
+    "install": {
+      "name": "walkmanOne.tar.gz",
+      "url": "https://github.com/unknown321/wampy/releases/download/v1.14.1/walkmanOne.tar.gz",
+      "sha256": "ba335ce6d21f38b876ec6d979507920ae01b3d79d8bf929e3bf5b62a2c30bd20"
+    },
+    "uninstall": {
+      "name": "walkmanOne.uninstaller.tar.gz",
+      "url": "https://github.com/unknown321/wampy/releases/download/v1.14.1/walkmanOne.uninstaller.tar.gz",
+      "sha256": "07808f5fd7d730a7b0f25019b0d4868a929f6ea22b8a5f2e4566bfb72adfad41"
+    },
+    "windows": {
+      "name": "wampy.2026-01-09.af5b6ae.exe",
+      "url": "https://github.com/unknown321/wampy/releases/download/v1.14.1/wampy.2026-01-09.af5b6ae.exe",
+      "sha256": "2c7cdcf795e519fce4aa2d34b632ea408d51252394bd3b5a958800a63a348488"
+    }
+  }
+}

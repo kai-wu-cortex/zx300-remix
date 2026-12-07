@@ -2,7 +2,9 @@
 
 Sony Walkman ZX300 系列的社区适配工程：保留 Sony 原生界面，加入网易云音乐、安卓蓝牙网络共享、wiliwili，以及可切换的 AstraPod / Rockbox 播放体验。
 
-**当前发布是开发预览：源码 + 已移植 ZX300A 的 UI 增量安装工具，不是原厂裸机的一键刷机固件。** 不解锁设备，不写 boot/system 分区镜像，不包含 Sony 或 Apple 固件。仅验证过型号 ID `0x23000004` 的 ZX300A；不能据此认为全部 ZX300/ZX300A 固件兼容。
+**v0.2.0-preview.1 已提供完整首次安装工具和核心包**：原厂机先使用固定版本 Wampy 引导，再安装全部应用组件；也提供 Walkman One 引导选项。包含机型/接口检查、电脑与机上备份、回退和紧急禁用。
+
+这是实验性预发布，**尚未完成干净原厂设备的端到端安装实测**。接受三个 ZX300 系列型号 ID 还不等于所有固件兼容；接口哈希不匹配会停止。不提供 Sony 签名整机镜像。
 
 ## 已整理的功能
 
@@ -18,29 +20,28 @@ Sony Walkman ZX300 系列的社区适配工程：保留 Sony 原生界面，加�
 
 ## 给使用者
 
-全新原厂设备暂时不能直接安装这个预览包。已有本项目 r15 运行环境、root ADB 和匹配 Sony 平台插件的设备，可以使用 **UI 更新包**；安装器会严格检查运行组件 SHA256，不匹配就停止。
-
-从 GitHub Releases 下载 `zx300-remix-tools-0.1.0-preview.1.zip` 与 `zx300-remix-ui-0.1.0-preview.1.zip`，对照 `SHA256SUMS` 校验。解压工具包，电脑安装 Python 3.10+、Android platform-tools，开启播放器 ADB 并关闭 USB 大容量存储：
+首次安装请完整阅读 [首次安装、备份和回退](docs/FIRST_INSTALL.md)，从 [v0.2.0-preview.1 Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.2.0-preview.1) 下载工具包、core 包和校验表：
 
 ```sh
-python3 installer/remix.py --serial YOUR_ADB_SERIAL doctor
-python3 installer/remix.py --serial YOUR_ADB_SERIAL install /path/to/zx300-remix-ui-0.1.0-preview.1.zip
+python3 installer/first_install.py prepare --base stock --core zx300-remix-core-0.2.0-preview.1.zip --out prepared
 ```
 
-第二条默认只检查，不写入。退出 wiliwili/AstraPod 并停止音频后，正式安装：
+已装 Walkman One 的设备使用 `--base walkman-one`。prepare 会下载匹配的引导/卸载工具及固定版本运行库，生成完整离线包。先按说明备份原厂分区、安装 Wampy v1.14.1 并开启 ADB，然后检查及安装：
 
 ```sh
-python3 installer/remix.py --serial YOUR_ADB_SERIAL install /path/to/zx300-remix-ui-0.1.0-preview.1.zip --apply
+python3 installer/first_install.py --serial YOUR_ADB_SERIAL doctor
+python3 installer/first_install.py --serial YOUR_ADB_SERIAL install prepared/zx300-remix-full.zip --backup-dir backups/my-zx300
+# 上一条只检查；停止播放后正式安装：
+python3 installer/first_install.py --serial YOUR_ADB_SERIAL install prepared/zx300-remix-full.zip --backup-dir backups/my-zx300 --apply
 ```
 
-安装器逐文件校验、先完整备份、原子替换，恢复 `/system` 只读并重启本项目 launcher。备份在播放器 `/data/zx300-remix-backups/`，成功后显示 ID：
+回退使用同一台设备的电脑备份：
 
 ```sh
-python3 installer/remix.py --serial YOUR_ADB_SERIAL rollback BACKUP_ID
-python3 installer/remix.py --serial YOUR_ADB_SERIAL rollback BACKUP_ID --apply
+python3 installer/first_install.py --serial YOUR_ADB_SERIAL rollback --backup-dir backups/my-zx300 --apply
 ```
 
-回退也会备份当前版本。不会删除音乐、缓存、账号和配对记录，也不会自动重启播放器。详细边界和断电恢复见 [安装说明](docs/INSTALL.md)。
+回退到安装 Remix 前的 Wampy/Sony 环境，保留用户账号和媒体缓存。返回完全原厂还要使用匹配的上游卸载/恢复流程。已安装开发版的机器不能用首次安装器覆盖；旧 v0.1 UI 更新工具仍见 [增量安装说明](docs/INSTALL.md)。
 
 ## 给开发者
 
@@ -49,7 +50,7 @@ python3 installer/remix.py --serial YOUR_ADB_SERIAL rollback BACKUP_ID --apply
 - `resources/`：原创 Sony 注入界面与网易云 QML、字体和拼音数据。
 - `tools/`：C/C++ 桥接、PAN、音频、显示接管、测帧与构建工具。
 - `tests/`：手势、缓存、音频、账号协议与 QML 回归。
-- `installer/`：独立、限定路径的增量安装/回退入口。
+- `installer/`：完整首次安装/回退，以及旧版增量更新入口。
 
 ```sh
 python3 scripts/fetch_sources.py astrapod

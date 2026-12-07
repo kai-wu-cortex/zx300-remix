@@ -14,6 +14,7 @@ int main(int argc,char **argv) {
     char mode[32]={0};
     FILE *f=fopen("/system/vendor/sony/bin/ZX300NativeUI.mode","r");
     if(f){if(!fgets(mode,sizeof(mode),f))mode[0]=0;fclose(f);}
+    if(access("/contents/ZX300_REMIX_DISABLE",F_OK)==0)mode[0]=0;
     if(!strncmp(mode,"basic\n",6)||!strcmp(mode,"basic"))setenv("QSG_RENDER_LOOP","basic",1);
     if(!strncmp(mode,"basic-paced",11)){
         setenv("QSG_RENDER_LOOP","basic",1);

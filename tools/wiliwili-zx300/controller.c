@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT. Fixed-action, loopback-only Sony UI supervisor. */
 #define _GNU_SOURCE
+#include "../zx300_model.h"
 #include <alsa/asoundlib.h>
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -112,7 +113,7 @@ static void http(int listener){
  int h=snprintf(header,sizeof(header),"HTTP/1.1 %d Result\r\nContent-Type: application/json\r\nContent-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",code,len);reply_all(fd,header,h);reply_all(fd,response,len);free(net_body);close(fd);
 }
 int main(void){
- char model[2048]={0};FILE*f=fopen("/proc/cmdline","r");if(!f)return 2;if(!fgets(model,sizeof(model),f)){fclose(f);return 2;}fclose(f);if(geteuid()||!strstr(model,"icx_pm_helper.icx_modelid=0x23000004 "))return 2;
+ FILE *f; if(geteuid()||!zx300_device_model())return 2;
  umask(077);mkdir(ROOT,0700);mkdir(CONFIG,0700);int lock=open(ROOT "/lock",O_RDWR|O_CREAT|O_CLOEXEC,0600);if(lock<0||flock(lock,LOCK_EX|LOCK_NB))return 0;
  int ack[2];if(pipe2(ack,O_CLOEXEC))return 2;pid_t daemon_pid=fork();if(daemon_pid<0)return 2;
  if(daemon_pid){close(ack[1]);struct pollfd p={ack[0],POLLIN,0};char ok=0;int valid=poll(&p,1,2000)>0&&read(ack[0],&ok,1)==1&&ok==1;close(ack[0]);return valid?0:2;}

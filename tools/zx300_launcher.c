@@ -20,6 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "zx300_hotkey.h"
+#include "zx300_model.h"
 #define BASE "/system/vendor/rockbox-zx300"
 static volatile sig_atomic_t stopping, stop_sender;
 static void stop(int sig,siginfo_t *info,void *context) { (void)context;stop_sender=info?info->si_pid:0;stopping=sig; }
@@ -30,11 +31,7 @@ static uint64_t now(void)
 }
 static bool model_ok(void)
 {
-    char line[2048]; FILE *f = fopen("/proc/cmdline", "r");
-    if (!f) return false;
-    bool ok = fgets(line, sizeof(line), f) &&
-        strstr(line, "icx_pm_helper.icx_modelid=0x23000004 ");
-    fclose(f); return ok;
+    return zx300_device_model() != 0;
 }
 static int keyboard(void)
 {

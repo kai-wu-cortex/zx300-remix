@@ -1,0 +1,99 @@
+# 首次安装：原厂 ZX300 → ZX300 Remix
+
+版本：0.2.0-preview.1（实验性预发布）。这是两阶段首次安装方案：上游 Wampy 提供启动环境，本项目安装完整应用层。**不是 Sony 签名整机固件，也不是双击一次即可完成的官方升级包。**
+
+## 支持边界
+
+- 接受 ZX300A `0x23000004`、ZX300 `0x23000006` / `0x23000007` 的物理型号 ID。
+- 原厂基线按 Sony 2.02 + Wampy **v1.14.1** 准备。Walkman One 用户选择对应引导包；不需要为了 Remix 特意先装 Walkman One。
+- 型号通过后仍检查 Qt 平台插件、Sony 音频/蓝牙库、蓝牙服务文件、Wampy 执行文件的固定哈希。修改版、较新的 Wampy 或不匹配的 Walkman One 会停止，不提供跳过检查开关。
+- 已有开发版 Remix 的设备不能覆盖运行本首次安装器。
+- 已验证：完整离线包组装、运行库逐文件一致性、ARM 组件编译、安装/失败恢复/回退的隔离文件系统测试、当前开发机只读检查。**尚未在清空后的原厂 ZX300 上做完整首次安装闭环；两种标准 ZX300 型号和不同 Walkman One 配置也未逐一实测。** 先由具备恢复条件的测试者验证，不能宣传为所有原厂机已验证可用。
+
+## 1. 准备完整离线包
+
+电脑安装 Python 3.10+、ADB（Android platform-tools）。推荐首次引导使用 Windows；第二阶段 Python 安装器支持 Windows/macOS/Linux。播放器至少预留约 2 GB 内部空间，电脑至少 4 GB 空间，保持可靠供电。
+
+从同一 [Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.2.0-preview.1) 下载工具包、core 包及 SHA256SUMS，核对校验值后解压工具包：
+
+```sh
+python3 installer/first_install.py prepare --base stock --core zx300-remix-core-0.2.0-preview.1.zip --out prepared
+```
+
+已经使用 Walkman One 的设备改用 `--base walkman-one`。不要把 stock 和 Walkman One 的引导/卸载包混用。
+
+prepare 下载固定哈希的 Wampy 安装器及配套卸载包，并从 Canonical 的固定 Ubuntu 包中取出所需 ARM 库；不运行 deb 安装脚本，不修改电脑系统。得到 `prepared/zx300-remix-full.zip` 后，后续安装无需联网下载组件。保留整个 prepared 文件夹及校验表。首次准备需要一些时间；已校验的下载可以复用。
+
+公开 core 包包含完整原生服务、Sony 网易云界面、PAN、AstraPod、字库、wiliwili 程序和资源。Ubuntu 运行库在使用者电脑上组装，Sony 驱动仍使用自己设备上的版本。没有预填任何用户账号或手机地址。
+
+## 2. 原厂状态先备份
+
+**在刷 Wampy/Walkman One 前完成这一步。第二阶段的 Remix 备份不能替代原厂分区备份。**
+
+按 [Wampy 官方备份说明](https://github.com/unknown321/wampy/blob/master/BACKUP.md)，使用 [WBRt](https://github.com/unknown321/wbrt)（Windows）或其指向的 MediaTek 备份工具，保存自己设备的完整备份并执行工具提供的验证。把备份复制到电脑和另一存储位置；同时备份内部存储中的音乐文件。
+
+本项目不自动操作 MediaTek USB 驱动、下载模式或 WBRt 交互，也不会从另一台机器复制 NVP、序列号、校准数据。未完成可恢复的原厂备份时不要继续首次引导。这里是人工步骤，并非本安装器已经备份了原厂全部分区。
+
+## 3. 安装固定版本 Wampy
+
+阅读 [上游安装说明](https://github.com/unknown321/wampy/blob/master/INSTALL.md)，使用 prepared 中的 v1.14.1 文件：
+
+- Windows：运行 Wampy EXE，选择 ZX300 及实际基础固件类型，按上游流程完成。
+- Linux/SCSI 路径：使用匹配的 `nw-zx300.tar.gz` 或 `walkmanOne.tar.gz` 中的 UPG，严格按上游对应机型的流程操作。
+- macOS 用户可在 Windows 完成此阶段，再回 macOS 运行第二阶段。
+
+本项目没有重打包 Sony 固件；上述引导由上游安装器执行，会修改引导环境，其风险和恢复流程以该上游说明为准。
+
+安装后，在 Wampy 的 `Settings → Misc → Debug → Start ADB daemon (next boot)` 打开 ADB，正常重启，USB 连接且关闭大容量存储。运行 `adb devices`，显式填写播放器序列号，避免操作同时连接的手机。
+
+Walkman One 兼容和返回原厂说明见 [官方 ZX300 页面](https://www.mrwalkman.com/p/walkman-one-zx300series.html)。不要拿其他机型或其他 CFW 的 StockRevert 混刷。
+
+## 4. 检查并安装完整 Remix
+
+```sh
+python3 installer/first_install.py --serial YOUR_ADB_SERIAL doctor
+python3 installer/first_install.py --serial YOUR_ADB_SERIAL install prepared/zx300-remix-full.zip --backup-dir backups/my-zx300
+```
+
+第二条默认只读检查。关闭播放并退出接管屏幕的应用后，执行：
+
+```sh
+python3 installer/first_install.py --serial YOUR_ADB_SERIAL install prepared/zx300-remix-full.zip --backup-dir backups/my-zx300 --apply
+```
+
+备份目录必须全新。安装器会：
+
+1. 校验型号、厂商接口哈希、Wampy、只读挂载、音频空闲和空间；拒绝已有移植环境。
+2. 将原 Wampy 启动文件和 Sony 启动配置保存到电脑，并与播放器校验一致。
+3. 在播放器 `ZX300-Remix-Backups/<事务编号>` 再保存原文件，记录安装收据。
+4. 校验上传包后写入本项目限定路径；所有组件验证后才切换启动入口；恢复 system 只读。
+5. 保留备份，提示正常重启。不会自动重启、格式化、写入 boot/NVP 分区或自动播放音乐。
+
+重启默认进入 Sony；等约 40 秒让服务启动后，从 Sony 首页打开网易云、wiliwili。AstraPod 的入口为四秒内短按音量 `＋、－、＋、－`，重复操作退出；这不是同时长按组合键。首次蓝牙连接必须自己选择手机并确认配对；安卓开启蓝牙网络共享。网易云/B站账号需要自己登录。
+
+```sh
+python3 installer/first_install.py --serial YOUR_ADB_SERIAL verify
+```
+
+verify 检查安装标记、后台服务及 Sony 显示库，不代表耳机实听、视频帧率、账号登录全部通过。首次验收还要人工确认 Sony 两页首页、网易云登录/搜索/歌词/切歌与耳机音量、PAN 重连、wiliwili 触控/缓存/全屏、锁屏唤醒、退出返回 Sony。60 FPS 仍是目标，不是保证。
+
+## 5. 禁用和回退
+
+紧急禁用：在内部存储根目录创建空文件 `ZX300_REMIX_DISABLE`，正常重启；本项目 launcher 和 Sony 显示预加载将跳过，保留原 Wampy/Sony 启动链。移除标记后可再启用。该标记只有存储正常挂载、启动链尚可运行时有效，不替代原厂备份。
+
+回退 Remix（先退出应用、停止音频）：
+
+```sh
+python3 installer/first_install.py --serial YOUR_ADB_SERIAL rollback --backup-dir backups/my-zx300
+python3 installer/first_install.py --serial YOUR_ADB_SERIAL rollback --backup-dir backups/my-zx300 --apply
+```
+
+备份绑定设备及事务 ID，校验电脑与设备备份后才允许恢复。回退恢复 **安装 Remix 前的 Wampy/Sony 配置**，删除本项目程序目录，保留账号、蓝牙配对、歌曲/视频缓存及备份。正常重启后生效。回退记录保留，重新首次安装会拒绝覆盖这些记录；后续重装应先核对状态，不要手工删掉不明数据。
+
+要进一步回到原厂：先完成上述回退，再按上游流程使用 prepared 中匹配的 Wampy uninstaller；若此前安装 Walkman One，再按其官方顺序使用匹配的 StockRevert。不要把“回退 Remix”当成已恢复所有原厂分区。
+
+安装中断：普通命令失败会恢复入口并保留事务。断电/USB 拔出无法保证所有文件原子提交；内核文件锁会自动释放，原文件、prepared 记录及电脑备份保留。恢复 ADB 后优先回退，不要重复 install。设备无法启动/无法进入 ADB 时，按已准备的 WBRt/上游恢复流程恢复自己的备份。
+
+## 内容差异
+
+公开版不包含提取的 Apple 固件、原版字体/图标、Sony 镜像、个人媒体、Cookie 或配对密钥。nano/Classic 使用程序绘制的后备图形和 Noto 字体替代；部分字形尺寸和私人开发版不同。全部应用入口与服务一并安装，未验证的音频路由/接口组合仍按实验状态对待。

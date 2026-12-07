@@ -21,6 +21,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "zx300_model.h"
 #define ROOT "/tmp/zx300-ui"
 #define LED "/sys/class/leds/lcd-backlight/brightness"
 struct process { int pid; unsigned long long start; char state; bool resume, ui; };
@@ -188,14 +189,9 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IOLBF, 0);
     signal(SIGHUP, SIG_IGN);
     signal(SIGTERM, stop_requested); signal(SIGINT, stop_requested);
-    char cmdline[2048] = {0};
-    FILE *f = fopen("/proc/cmdline", "r");
-    if (!f) return 2;
-    char *read_ok = fgets(cmdline, sizeof(cmdline), f); fclose(f);
-    if (!read_ok) return 2;
-    if (!strstr(cmdline, "icx_pm_helper.icx_modelid=0x23000004 ")) {
-        fprintf(stderr, "supervisor is restricted to the verified ZX300A\n"); return 2;
-    }
+    FILE *f;
+    unsigned model=zx300_device_model();
+    if (!model) { fprintf(stderr,"unsupported ZX300 model\n"); return 2; }
     if (inventory() || brightness() < 0) return 2;
     int light = brightness();
     if (interactive && light == 0) light = 153;
@@ -227,7 +223,8 @@ int main(int argc, char **argv)
     if (!child) {
         dup2(output, STDOUT_FILENO); dup2(output, STDERR_FILENO); close(output);
         setenv("ZX300_FREEZE_LOG", ROOT "/frozen", 1);
-        setenv("ICX_MODEL_ID", "0x23000004", 1);
+        char model_id[16]; snprintf(model_id,sizeof(model_id),"0x%08x",model);
+        setenv("ICX_MODEL_ID", model_id, 1);
         if (self_test) execl("/bin/sh", "sh", "-c", "exit 7", NULL);
         else execl(ROOT "/rockbox.sony", "rockbox.sony", NULL);
         _exit(127);
