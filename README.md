@@ -1,6 +1,6 @@
 # zx300-remix
 
-Sony Walkman ZX300 系列的社区适配工程：保留 Sony 原生界面，加入网易云音乐、安卓蓝牙网络共享、wiliwili，以及可切换的 AstraPod / Rockbox 播放体验。
+Sony Walkman ZX300 系列的社区适配工程：保留 Sony 原生界面，加入网易云音乐、手机蓝牙网络共享、wiliwili，以及可切换的 AstraPod / Rockbox 播放体验。
 
 **v0.2.0-preview.1 已提供完整首次安装工具和核心包**：原厂机先使用固定版本 Wampy 引导，再安装全部应用组件；也提供 Walkman One 引导选项。包含机型/接口检查、电脑与机上备份、回退和紧急禁用。
 
@@ -12,13 +12,15 @@ Sony Walkman ZX300 系列的社区适配工程：保留 Sony 原生界面，加�
 | --- | --- |
 | Sony 原生界面 | 首页网易云 / wiliwili 入口；横向分页、列表惯性、CoverFlow 与绘制节奏优化 |
 | 网易云音乐 | 搜索、二维码登录与会话保存、收藏、歌词、串流播放、上一首/下一首、硬件音量、离线缓存与清理 |
-| 蓝牙 PAN | 安卓手机网络共享、选择手机、配对、重连与保活；扫描与已保存设备分开处理 |
+| 蓝牙 PAN | 安卓网络共享与 iPhone 个人热点、选择手机、配对、重连与保活；网易云与 wiliwili 共用连接 |
 | wiliwili | ZX300 触控与惯性、顶部 Tab、硬件键、缓存离线播放、全屏横屏、约 1/3 屏幕的视频预览和大号全屏按钮 |
 | AstraPod | Rockbox hosted port，ZX300 音频/触屏/GPU 适配、Classic / Apple Music / nano 风格、歌词和封面交互 |
 
 60 FPS 是优化目标，并非全界面保证。蓝牙吞吐、视频软解码和图片加载仍会影响帧时间。PCM 所有收发组合、不同耳机/蓝牙设备以及长时间待机并未全部验证。手机扫描可能发现不了当前不可发现的设备；已保存设备可直接重连。
 
 ## 给使用者
+
+最新源码增加 [iPhone 蓝牙个人热点适配](docs/IPHONE_PAN.md)，已在开发设备验证 DHCP、B 站与网易云 HTTPS 和账号读取。此更新尚未纳入下述安装器锁定的旧 core 包；不同 iOS 版本及长期待机仍需验证。
 
 新增 [macOS 图形化安装器](docs/MACOS.md)：内置 Python/ADB，支持 Apple Silicon 与 Intel，提供设备检查、下载、备份、安装、重启验证和恢复界面。**目前要求已完成 Wampy 引导并开启 root ADB；Mac 版尚不能从仅有 Walkman One 的 USB 大容量存储状态完成首次引导。**
 

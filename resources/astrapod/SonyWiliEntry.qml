@@ -80,7 +80,7 @@ Rectangle {
    }else if(s.operation==="check"&&!networkWaiting)networkText="尚未联网，请先连接手机的蓝牙网络共享";
   }
   if(networkWaiting){
-   if(Date.now()-connectStarted>90000){networkWaiting=false;networkText="连接超时，请检查手机网络共享后重试";return;}
+   if(Date.now()-connectStarted>150000){networkWaiting=false;networkText="连接超时，请检查手机网络共享后重试";return;}
    if(s.state==="connected"&&Date.now()>nextCheck){nextCheck=Date.now()+5000;networkCommand("check");}
    else if(s.state!=="connected")networkText="正在连接手机，请确认蓝牙配对并开启网络共享…";
   }
@@ -117,7 +117,7 @@ Rectangle {
    Text {x:24;y:24;width:280;text:"连接网络 · wiliwili";color:"white";font.pixelSize:25}
    Rectangle {x:parent.width-114;y:14;width:90;height:52;radius:8;color:"#333333";Text{anchors.centerIn:parent;text:"日志";color:"white";font.pixelSize:20}MouseArea{anchors.fill:parent;enabled:!entry.pending;onClicked:entry.openDiagnostics()}}
    Text {x:24;y:78;width:parent.width-48;height:90;text:entry.networkText;color:"#dddddd";font.pixelSize:23;wrapMode:Text.Wrap}
-   Text {x:24;y:170;width:parent.width-48;height:60;text:"请在安卓手机开启蓝牙网络共享。连接成功后自动进入，也可离线播放已保存视频。";color:"#aaaaaa";font.pixelSize:20;wrapMode:Text.Wrap}
+   Text {x:24;y:164;width:parent.width-48;height:72;text:"iPhone 开启个人热点；安卓开启蓝牙共享。保持手机蓝牙设置页亮屏并确认配对。";color:"#aaaaaa";font.pixelSize:20;wrapMode:Text.Wrap}
    ListView {x:24;y:242;width:parent.width-48;height:104;clip:true;model:entry.phones
     delegate:Rectangle {width:parent.width;height:72;color:pick.pressed?"#414141":"#252525";border.color:"#444444"
      Text {anchors.fill:parent;anchors.margins:14;text:modelData.name;elide:Text.ElideRight;color:"white";font.pixelSize:23;verticalAlignment:Text.AlignVCenter}

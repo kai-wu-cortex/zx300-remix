@@ -40,6 +40,7 @@ Rectangle {
  property bool numbers: false
  property bool loginPolling: false
  property bool accountAfterConnect: false
+ property bool networkReturnPending: false
  property alias searchQuery: searchText.text
  property int loginState: 0
  property int motion: 0
@@ -117,9 +118,13 @@ Rectangle {
   r.onreadystatechange=function(){if(r.readyState===XMLHttpRequest.DONE && !done){done=true;var next=[];for(var n=0;n<inflight.length;n++)if(inflight[n]!==entry)next.push(inflight[n]);inflight=next;if(callback)callback(r.status,r.responseText);}};
   r.open(method,api+route); if(body!==null)r.setRequestHeader("Content-Type","application/json");r.send(body===null?"":JSON.stringify(body));
  }
- function openApp(){if(opening)return;volumeSeen=-1;volumeVisible=false;artRequested="";opening=true;request("POST","open",{},function(code){opening=false;if(code===202){visible=true;page="home";pageTitle="网易云音乐";history=[];notice="";seen=-1;request("GET","status",null,function(code,text){if(code===200){var s=JSON.parse(text);consume(s);if(s.network==="connected")action("account");else if(s.autoConnect){accountAfterConnect=true;action("connect");}else notice="请在设置中连接蓝牙网络";}});}else{notice="请先暂停 Sony 播放，再打开网易云音乐";}});}
+ function openApp(){if(opening)return;volumeSeen=-1;volumeVisible=false;artRequested="";opening=true;request("POST","open",{},function(code){opening=false;if(code===202){visible=true;page="home";pageTitle="网易云音乐";history=[];notice="";seen=-1;networkReturnPending=false;accountAfterConnect=true;request("GET","status",null,function(code,text){if(code===200){var s=JSON.parse(text);consume(s);if(s.network!=="connected"){if(s.autoConnect)action("connect");else notice="请在设置中连接蓝牙网络";}}});}else{notice="请先暂停 Sony 播放，再打开网易云音乐";}});}
  function closeApp(){clearCacheConfirm=false;coverMode=false;loginPolling=false;keyboard=false;request("POST","action",{command:"close"},function(){visible=false;});}
- function action(cmd,arg,extra){var body=extra||{};body.command=cmd;body.arg=arg||"";pending=true;request("POST","action",body,function(code){pending=false;if(code!==202)notice="操作未完成，请稍后重试";else poll();});}
+ function action(cmd,arg,extra){if(cmd==="connect"){accountAfterConnect=true;networkReturnPending=page==="network";}if(cmd==="disconnect"){accountAfterConnect=false;networkReturnPending=false;}var body=extra||{};body.command=cmd;body.arg=arg||"";pending=true;request("POST","action",body,function(code){pending=false;if(code!==202){notice="操作未完成，请稍后重试";if(cmd==="connect")networkReturnPending=false;}else poll();});}
+ function syncSharedNetwork(s){
+  if(s.active&&s.network==="connected"&&sessionData.network!=="connected"&&page!=="login")accountAfterConnect=true;
+  if(s.network==="connected"&&networkReturnPending){networkReturnPending=false;if(page==="network")back();}
+ }
  function go(p,title){coverMode=false;history=history.concat([{page:page,title:pageTitle,rows:rows,listing:listing,offset:offset,total:total,playlistId:playlistId}]);page=p;pageTitle=title;keyboard=false;notice="";motion=1;transition.restart();}
  function back(){if(playerMenu){playerMenu=false;return;}if(clearCacheConfirm){clearCacheConfirm=false;return;}if(coverMode){coverMode=false;return;}keyboard=false;modal=false;loginPolling=false;if(history.length){var h=history.slice(),last=h.pop();history=h;page=last.page;pageTitle=last.title;rows=last.rows;listing=last.listing;offset=last.offset;total=last.total;playlistId=last.playlistId;}else{page="home";pageTitle="网易云音乐";}motion=-1;transition.restart();}
  function chooseTab(t){playerMenu=false;clearCacheConfirm=false;coverMode=false;tab=t;history=[];keyboard=false;loginPolling=false;notice="";rows=[];page=["home","search","library","settings"][t];pageTitle=["网易云音乐","搜索","我的音乐","设置"][t];motion=1;transition.restart();if(t===2&&sessionData.network==="connected")action("account");}
@@ -138,7 +143,7 @@ Rectangle {
   if(typeof s.thumbnailRevision==="number"&&s.thumbnailRevision!==thumbnailSeen){thumbnailSeen=s.thumbnailRevision;if(s.thumbnailId){var versions={};for(var key in thumbnailVersions)versions[key]=thumbnailVersions[key];if(Object.keys(versions).length>400)versions={};versions[s.thumbnailId]=s.thumbnailRevision;thumbnailVersions=versions;}}
   var vr=typeof s.volumeRevision==="number"?s.volumeRevision:0;
   if(volumeSeen>=0&&vr!==volumeSeen&&s.active)showVolume(s.player.volume);
-  volumeSeen=vr;sessionData=s;if(cacheFetchPending&&!s.busy&&!pending&&(page==="cache-settings"||(page==="list"&&listing==="cached")))fetchCache();if(s.active)ensureArt();if(accountAfterConnect&&s.network==="connected"&&!s.busy&&!pending){accountAfterConnect=false;action("account");}if(!s.active){visible=false;return;}if(s.message && s.message!=="正在连接音源…" && s.message!=="正在缓冲")notice=s.message;
+  volumeSeen=vr;syncSharedNetwork(s);sessionData=s;if(cacheFetchPending&&!s.busy&&!pending&&(page==="cache-settings"||(page==="list"&&listing==="cached")))fetchCache();if(s.active)ensureArt();if(s.active&&accountAfterConnect&&s.network==="connected"&&!s.busy&&!pending&&page!=="login"){accountAfterConnect=false;action("account");}if(!s.active){visible=false;return;}if(s.message && s.message!=="正在连接音源…" && s.message!=="正在缓冲")notice=s.message;
   if(s.lyricRevision!==lyricSeen){lyricSeen=s.lyricRevision;parseLyrics(s.lyrics||"");}
   var at=-1;for(var l=0;l<lyrics.length;l++){if(lyrics[l].at<=player.elapsed)at=l;else break;}if(at!==activeLine){activeLine=at;if(page==="lyrics"&&at>=0&&!lyricList.moving)lyricList.positionViewAtIndex(at,ListView.Center);}
   if(s.revision===seen)return;seen=s.revision;var k=s.kind,r=s.result||"";if(!s.message)notice="";
@@ -332,7 +337,7 @@ Rectangle {
   }
   Column {visible:page==="connection"||page==="account";width:432;spacing:18
    Text {font.family:app.uiFont;width:432;text:page==="account"?(account||"未登录"):(sessionData.network==="connected"?"蓝牙网络已连接":"蓝牙网络未连接");color:primary;font.pixelSize:30;font.bold:true;wrapMode:Text.Wrap}
-   Text {font.family:app.uiFont;width:432;text:page==="account"?"账号授权保存在播放器中。退出账号会移除本机授权。":"请在安卓手机开启蓝牙网络共享。首次连接时，在手机上确认配对。";color:secondary;font.pixelSize:22;lineHeight:1.4;wrapMode:Text.Wrap}
+   Text {font.family:app.uiFont;width:432;text:page==="account"?"账号授权保存在播放器中。退出账号会移除本机授权。":"iPhone：个人热点 → 允许其他人加入。\n安卓：开启蓝牙网络共享。\n保持手机蓝牙设置页亮屏，首次连接请确认 ZX300 Remix 配对。";color:secondary;font.pixelSize:22;lineHeight:1.4;wrapMode:Text.Wrap}
    Repeater {model:page==="account"?["退出账号"]:["连接已保存的手机","选择附近手机","断开连接"]
     Rectangle {width:432;height:72;radius:14;color:connectionHit.pressed?"#353531":"#1d1d1d";Text {font.family:app.uiFont;anchors.centerIn:parent;text:modelData;color:primary;font.pixelSize:24}
      MouseArea {id:connectionHit;anchors.fill:parent;onClicked:{if(page==="account"){action("logout");back();}else if(index===0)action("connect");else if(index===1){if(sessionData.network==="connected"){notice="请先断开当前连接，再扫描其他手机";}else{go("network","选择手机");rows=[];action("scan");}}else action("disconnect");}}

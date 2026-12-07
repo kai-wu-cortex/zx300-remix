@@ -3,6 +3,22 @@ from pathlib import Path
 import subprocess,tempfile,unittest
 ROOT=Path(__file__).resolve().parents[1]
 class Reconnect(unittest.TestCase):
+ def test_pairing_failure_does_not_retry(self):
+  s=(ROOT/'tools/pan/network_service.sh').read_text()
+  loop=s[s.rindex('retry_delay=2\nwhile'):]
+  with tempfile.TemporaryDirectory() as td:
+   script='''set -eu
+session="$1"
+B=bb
+bb(){ echo unexpected_retry >&2; exit 99; }
+status(){ echo "$1"; }
+stop_attempt(){ echo cleaned; }
+connect_attempt(){ echo attempt; return 7; }
+'''+loop
+   r=subprocess.run(['sh','-c',script,'test',td],capture_output=True,text=True)
+   self.assertEqual(r.returncode,7)
+   self.assertEqual(r.stdout.splitlines(),['attempt','cleaned'])
+   self.assertIn('pairing_failed_confirm_on_phone',r.stderr)
  def test_retry_and_stop(self):
   s=(ROOT/'tools/pan/network_service.sh').read_text()
   loop=s[s.rindex('retry_delay=2\nwhile'):]

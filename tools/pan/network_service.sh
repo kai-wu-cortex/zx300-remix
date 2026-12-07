@@ -94,8 +94,13 @@ connect_attempt() {
     n=0
     while test ! -s "$ROOT/interface"; do
         test ! -f "$session/stop" || return 0
-        $B kill -0 "$child" 2>/dev/null || return 4
-        n=$((n+1));test "$n" -le 55 || return 4
+        if ! $B kill -0 "$child" 2>/dev/null; then
+            # Do not keep prompting a phone after pairing failed/rejected.
+            result=0;wait "$child" || result=$?
+            test "$result" != 10 || return 7
+            return 4
+        fi
+        n=$((n+1));test "$n" -le 95 || return 4
         $B sleep 1
     done
     iface=$($B cat "$ROOT/interface")
@@ -140,8 +145,12 @@ connect_attempt() {
 }
 retry_delay=2
 while test ! -f "$session/stop"; do
-    connect_attempt || true
+    result=0;connect_attempt || result=$?
     stop_attempt
+    if test "$result" = 7; then
+        echo pairing_failed_confirm_on_phone >&2
+        exit 7
+    fi
     test ! -f "$session/stop" || break
     status reconnecting
     n=0

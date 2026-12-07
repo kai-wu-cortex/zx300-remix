@@ -21,6 +21,8 @@
 #include "classic/bnep.h"
 #include "classic/sdp_client.h"
 #include "classic/sdp_util.h"
+#include "classic/sdp_server.h"
+#include "classic/pan.h"
 
 extern const hci_transport_t *zx300_mtk_transport(void);
 static btstack_packet_callback_registration_t events;
@@ -32,7 +34,29 @@ static const uint8_t *outgoing;
 static uint8_t protocol[256];
 static uint16_t nap_psm, protocol_used;
 static btstack_tlv_posix_t keys;
+static uint8_t panu_record[256];
 static void handler(uint8_t, uint16_t, uint8_t *, uint16_t);
+static void sdp_result(uint8_t, uint16_t, uint8_t *, uint16_t);
+static void start_discovery(void) {
+    nap_psm = protocol_used = 0;
+    int result = sdp_client_query_uuid16(sdp_result, target, BLUETOOTH_SERVICE_CLASS_NAP);
+    printf("nap_sdp_start=%d\n", result);
+    if (result) exit(5);
+}
+static void begin_connection(void) {
+    /* Bond before querying NAP: a phone may expose its hotspot service only
+     * after authorisation. Existing bonds reconnect without another prompt. */
+    link_key_t key;
+    link_key_type_t key_type;
+    bool bonded = gap_get_link_key_for_bd_addr(target, key, &key_type);
+    volatile uint8_t *wipe = key;
+    for (unsigned i = 0; i < sizeof(key); ++i) wipe[i] = 0;
+    if (bonded) { start_discovery(); return; }
+    puts("phone_pairing_required=confirm_on_phone");
+    int result = gap_dedicated_bonding(target, 0);
+    printf("bonding_start=%d\n", result);
+    if (result) exit(10);
+}
 static void finish(btstack_timer_source_t *timer) { (void)timer; puts("test_finished"); exit(0); }
 static void network_cleanup(void) { if (network_up) btstack_network_down(); }
 static void outgoing_packet(const uint8_t *packet, uint16_t size) {
@@ -82,9 +106,14 @@ static void sdp_result(uint8_t type, uint16_t channel, uint8_t *p, uint16_t size
     case SDP_EVENT_QUERY_COMPLETE: {
         unsigned status = sdp_event_query_complete_get_status(p);
         printf("nap_sdp_status=%u psm=%u\n", status, nap_psm);
-        if (status || nap_psm != BLUETOOTH_PSM_BNEP) exit(5);
-        printf("bnep_connect_status=%d\n", bnep_connect(handler, target, nap_psm,
-               BLUETOOTH_SERVICE_CLASS_PANU, BLUETOOTH_SERVICE_CLASS_NAP));
+        if (status || nap_psm != BLUETOOTH_PSM_BNEP) {
+            puts(status ? "pan_error=service_discovery_failed" : "pan_error=hotspot_service_unavailable");
+            exit(5);
+        }
+        int result = bnep_connect(handler, target, nap_psm,
+               BLUETOOTH_SERVICE_CLASS_PANU, BLUETOOTH_SERVICE_CLASS_NAP);
+        printf("bnep_connect_status=%d\n", result);
+        if (result) exit(6);
         break;
     }
     default: break;
@@ -101,7 +130,7 @@ static void handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16_t si
             bd_addr_t local; gap_local_bd_addr(local);
             printf("controller_ready=%s\n", bd_addr_to_str(local));
             if (connect_mode) {
-                printf("nap_sdp_start=%u\n", sdp_client_query_uuid16(sdp_result, target, BLUETOOTH_SERVICE_CLASS_NAP));
+                begin_connection();
             } else printf("inquiry_start=%u\n", gap_inquiry_start(8));
         }
         break;
@@ -128,6 +157,24 @@ static void handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16_t si
         bd_addr_t addr; hci_event_pin_code_request_get_bd_addr(packet, addr);
         gap_pin_code_negative(addr); break;
     }
+    case HCI_EVENT_SIMPLE_PAIRING_COMPLETE:
+        /* Status only: never log link keys or authentication material. */
+        if (size >= 9) printf("pairing_status=%u\n", hci_event_simple_pairing_complete_get_status(packet));
+        break;
+    case GAP_EVENT_DEDICATED_BONDING_COMPLETED: {
+        if (size < 9 || !connect_mode) break;
+        bd_addr_t addr;
+        gap_event_dedicated_bonding_completed_get_address(packet, addr);
+        if (memcmp(addr, target, sizeof(addr))) break;
+        unsigned status = gap_event_dedicated_bonding_completed_get_status(packet);
+        printf("bonding_status=%u\n", status);
+        if (status) exit(10);
+        start_discovery();
+        break;
+    }
+    case HCI_EVENT_AUTHENTICATION_COMPLETE:
+        if (size >= 5) printf("authentication_status=%u\n", hci_event_authentication_complete_get_status(packet));
+        break;
     case BNEP_EVENT_CHANNEL_OPENED: {
         unsigned status = bnep_event_channel_opened_get_status(packet);
         printf("bnep_open_status=%u\n", status);
@@ -176,7 +223,10 @@ int main(int argc, char **argv) {
         if(!key_path)key_path="/tmp/zx300-pan-r22/keys.tlv";
         const btstack_tlv_t *tlv = btstack_tlv_posix_init_instance(&keys, key_path);
         hci_set_link_key_db(btstack_link_key_db_tlv_get_instance(tlv, &keys));
-        gap_set_local_name("ZX300 PAN test");
+        gap_set_local_name("ZX300 Remix");
+        /* Identify the actual PAN role, including to peers querying our SDP
+         * during bonding. Do not impersonate an Apple device or audio profile. */
+        gap_set_class_of_device(0x020300); /* Networking, LAN/NAT */
         gap_ssp_set_io_capability(SSP_IO_CAPABILITY_NO_INPUT_NO_OUTPUT);
         gap_ssp_set_auto_accept(0);
     }
@@ -184,6 +234,11 @@ int main(int argc, char **argv) {
     l2cap_init();
     if (connect_mode) {
         bnep_init(); bnep_set_required_security_level(LEVEL_2);
+        sdp_init();
+        uint16_t packet_types[] = { 0x0800, 0x0806, 0 }; /* IPv4 + ARP */
+        pan_create_panu_sdp_record(panu_record, sdp_create_service_record_handle(),
+            packet_types, NULL, NULL, BNEP_SECURITY_SERVICE_LEVEL_ENFORCED);
+        if (de_get_len(panu_record) > sizeof(panu_record) || sdp_register_service(panu_record)) return 3;
         btstack_network_init(outgoing_packet);
     }
     if(!connect_mode || seconds) {
