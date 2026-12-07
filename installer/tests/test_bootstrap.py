@@ -13,6 +13,7 @@ class Bootstrap(unittest.TestCase):
   with tarfile.open(p) as t:
    self.assertEqual(t.getnames(),['run.sh','enable-adb.sh'])
    self.assertTrue(all(m.isfile() and m.mode==0o755 for m in t))
+   for m in t:self.assertNotIn(b'\r',t.extractfile(m).read(),'Device shell scripts must retain Unix line endings on Windows')
  @unittest.skipUnless(shutil.which('sh'),'Shell syntax is checked by Linux CI')
  def test_scripts_parse(self):
   for n in ['run.sh','enable-adb.sh']:subprocess.run(['sh','-n',str(ROOT/'installer/bootstrap'/n)],check=True)

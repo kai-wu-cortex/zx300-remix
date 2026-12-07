@@ -1,0 +1,8 @@
+# Device shell scripts must retain LF even when packaged on Windows.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.bmp binary
+*.ttf binary
+*.fnt binary
