@@ -24,7 +24,8 @@ jobs:
           python -m unittest discover -s tests -p test_pan_reconnect.py -v
           python -m unittest discover -s tests -p test_cloud_quality.py -v
           python -m unittest discover -s tests -p test_quality_cache.py -v
-          python -m unittest discover -s tests -p test_cloud_stream.py -v
+          # The other stream test belongs to the separate Astrapod source tree.
+          python -m unittest discover -s tests -p test_cloud_stream.py -k publication -v
           python -m unittest discover -s tests -p test_cloud_resume.py -v
       - name: Native status and playback regression
         run: |
