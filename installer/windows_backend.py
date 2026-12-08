@@ -25,7 +25,7 @@ STREAM = sys.stdout
 
 
 def event(kind, **values):
-    STREAM.write(json.dumps(dict(kind=kind, **values), ensure_ascii=False) + '\n'); STREAM.flush()
+    STREAM.write(json.dumps(dict(kind=kind, **values), ensure_ascii=True) + '\n'); STREAM.flush()
 
 
 def phase(title, progress=0, detail=''):

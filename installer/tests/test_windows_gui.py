@@ -67,6 +67,12 @@ class WindowsGUI(unittest.TestCase):
         with patch.object(w,'STREAM',stream):w.show_device({'kind':'stock','model':'ZX300'})
         d=json.loads(stream.getvalue());self.assertEqual(d['kind'],'device');self.assertEqual(d['firmware'],'stock')
 
+    def test_events_survive_windows_non_utf8_console(self):
+        raw=io.BytesIO();stream=io.TextIOWrapper(raw,encoding='cp1252')
+        with patch.object(w,'STREAM',stream):w.phase('已识别 ZX300',.2,'检查已有安装')
+        message=json.loads(raw.getvalue().decode('ascii'))
+        self.assertEqual(message['title'],'已识别 ZX300');self.assertEqual(message['detail'],'检查已有安装')
+
     def test_multiple_adb_devices_never_read_or_write(self):
         with patch.object(w,'cmd',return_value='List of devices attached\na\tdevice\nb\tdevice\n'),patch.object(w,'volumes') as volumes,patch.object(w,'read_adb') as adb:
             with self.assertRaises(ValueError):w.detect()
