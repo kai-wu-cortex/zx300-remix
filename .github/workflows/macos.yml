@@ -21,7 +21,7 @@ jobs:
       - run: python3 -m unittest discover -s installer/tests -v
       - run: python3 scripts/package_macos.py
       - name: Verify complete preparation with network and USB blocked
-        run: '"dist/0.4.2/ZX300 Remix Installer.app/Contents/Resources/runtime/python-$(uname -m)/bin/python3" "dist/0.4.2/ZX300 Remix Installer.app/Contents/Resources/installer/offline_self_test.py"'
+        run: '"dist/0.4.2/ZX300 Remix Installer.app/Contents/Resources/runtime/python-$(uname -m)/bin/python3" -B "dist/0.4.2/ZX300 Remix Installer.app/Contents/Resources/installer/offline_self_test.py"'
       - name: Validate relocated bundle without external Python or ADB
         run: |
           mkdir -p "$RUNNER_TEMP/ZX300 中文 空格"

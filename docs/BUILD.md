@@ -55,6 +55,6 @@ Release 附有应用对应源码快照、BTstack/cJSON/curl/mbedTLS、ALSA 源�
 
 `python3 scripts/package_windows.py`、`python3 scripts/package_macos.py` 和 `python3 scripts/package_installer_tools.py` 在发布构建时调用 `scripts/offline_payload.py`，从锁定来源组装完整包；默认缓存为 `build/first-install/assembly-cache`。只有构建机需要联网。缓存中的每个输入仍校验 SHA256，预组装包必须匹配当前核心、全部文件和运行库锁。发布安装器设置 `offline-required` 标记，准备过程禁止网络回退。
 
-解压实际安装包后运行 `python installer/offline_self_test.py`（Windows 用内置 `runtime/python/python.exe -I`）。测试阻断 HTTP、socket 和子进程，使用临时空缓存验证 stock、W1 与支持时的 Mac 准备流程，不连接 USB。CI 同时保留 Windows 中文路径、缺文件/篡改拒绝、Mac 通用构建与签名检查。
+解压实际安装包后运行 `python -B installer/offline_self_test.py`（Windows 用内置 `runtime/python/python.exe -I -B`）。测试阻断 HTTP、socket 和子进程，使用临时空缓存验证 stock、W1 与支持时的 Mac 准备流程，不连接 USB。CI 同时保留 Windows 中文路径、缺文件/篡改拒绝、Mac 通用构建与签名检查。
 
 运行库对应源码锁见 `installer/first_install/runtime-sources.lock.json`，按 `.dsc` 的 SHA256 校验源包组件。发布时同时附带完整运行库源包、Wampy 及其递归子模块源码、应用源码和重链接材料；源包不需要用户下载安装。
