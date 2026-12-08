@@ -51,10 +51,12 @@ Release 附有应用对应源码快照、BTstack/cJSON/curl/mbedTLS、ALSA 源�
 
 对应源码包包含 BTstack 的 `3rd-party/bluedroid` SBC 编码器，保留上游版权声明。先提交运行源码并生成 core，再将其 SHA256 写入安装器后提交分发元数据；禁止在更新 SHA256 后重打不同来源的同名 core。全部附件构建后统一生成 SHA256SUMS。
 
-## 离线安装包（v0.4.2）
+## 离线安装包（Windows v0.5.0，Mac / CLI v0.4.2）
 
 `python3 scripts/package_windows.py`、`python3 scripts/package_macos.py` 和 `python3 scripts/package_installer_tools.py` 在发布构建时调用 `scripts/offline_payload.py`，从锁定来源组装完整包；默认缓存为 `build/first-install/assembly-cache`。只有构建机需要联网。缓存中的每个输入仍校验 SHA256，预组装包必须匹配当前核心、全部文件和运行库锁。发布安装器设置 `offline-required` 标记，准备过程禁止网络回退。
 
 解压实际安装包后运行 `python -B installer/offline_self_test.py`（Windows 用内置 `runtime/python/python.exe -I -B`）。测试阻断 HTTP、socket 和子进程，使用临时空缓存验证 stock、W1 与支持时的 Mac 准备流程，不连接 USB。CI 同时保留 Windows 中文路径、缺文件/篡改拒绝、Mac 通用构建与签名检查。
+
+Windows 图形界面源码为 `installer/windows/ZX300Installer.cs`。Windows 构建使用系统 .NET Framework 4 编译器，7-Zip 仅用于构建时解开固定 WBRt 包；发布 ZIP 已包含提取并逐个校验的组件，用户无需安装 7-Zip。其他主机可用 Mono，或已安装 Mono 的 `ZX300_BUILD_CONTAINER` Docker 容器交叉编译。实际 Windows CI 会重新编译并运行 GUI 自检、导出截图，再测试完整离线包。备份组件对应源码用 `python scripts/package_backup_sources.py` 打包。
 
 运行库对应源码锁见 `installer/first_install/runtime-sources.lock.json`，按 `.dsc` 的 SHA256 校验源包组件。发布时同时附带完整运行库源包、Wampy 及其递归子模块源码、应用源码和重链接材料；源包不需要用户下载安装。

@@ -15,9 +15,13 @@ versions, HTTPS sources and SHA256 hashes are in
   Only `adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`, `source.properties` and the
   complete upstream `NOTICE.txt` are included in `runtime/adb`. ADB and its
   bundled open-source components retain their upstream Apache/BSD/MIT and other
-  notices; see that file. No fastboot, Google APIs, Android images or USB drivers
-  are included. AOSP sources: <https://android.googlesource.com/platform/packages/modules/adb/>.
+  notices; see that file. No fastboot, Google APIs or Android images are included.
+  The separate pinned WinUSB backup/ADB driver components are documented in
+  [WINDOWS-BACKUP.md](WINDOWS-BACKUP.md).
+  AOSP sources: <https://android.googlesource.com/platform/packages/modules/adb/>.
 
 Other Remix components retain the separate licenses described in the root
-LICENSE. The portable installer still downloads the pinned application/firmware
-dependencies at installation time; it is not an offline firmware bundle.
+LICENSE. v0.4.2 and later platform installers include the pinned application,
+ARM runtime and Wampy dependencies. Installation does not download dependencies.
+The v0.5.0 Windows GUI also includes the backup/driver components. These packages
+are application/bootstrap installers, not complete Sony system images.
