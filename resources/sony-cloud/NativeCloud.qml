@@ -131,10 +131,19 @@ Rectangle {
   return {label:q.format?q.format.toUpperCase()+" 音源":"音源待确认",ink:"#bdbdc7",tier:0};
  }
  property var sourceBadge:sourceBadgeStyle()
- // Shared text-only badge: quality changes the text color, not the container.
+ // Shared text-only badge with a tonal rim in the source quality's color.
  Component {id:qualityBadge
   Rectangle {property var design:parent.badgeStyle;width:132;height:24;radius:5
-   color:"#292a2f";border.width:1;border.color:"#494b53"
+   property color ink:design.ink
+   property bool premium:design.tier>=3
+   property bool master:design.tier>=6
+   gradient:Gradient {
+    GradientStop {position:0;color:Qt.lighter(ink,master?1.24:premium?1.12:1.0)}
+    GradientStop {position:0.24;color:ink}
+    GradientStop {position:0.62;color:Qt.darker(ink,master?2.5:premium?2.0:1.6)}
+    GradientStop {position:1;color:Qt.darker(ink,master?1.08:premium?1.22:1.4)}
+   }
+   Rectangle {x:1;y:1;width:parent.width-2;height:parent.height-2;radius:4;color:"#292a2f"}
    Accessible.role:Accessible.StaticText;Accessible.name:"实际音源："+design.label
    Text {objectName:parent.parent.objectName+"Text";x:8;y:0;width:116;height:24;verticalAlignment:Text.AlignVCenter;horizontalAlignment:Text.AlignHCenter;font.family:app.uiFont;font.pixelSize:14;font.bold:true;color:design.ink;text:design.label}
   }
