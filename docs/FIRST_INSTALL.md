@@ -32,7 +32,7 @@ prepare 只校验、复制内置的 Wampy 安装/卸载文件与完整应用包�
 
 ## 2. 原厂状态先备份
 
-**在刷 Wampy/Walkman One 前完成这一步。第二阶段的 Remix 备份不能替代原厂分区备份。**
+**CLI 路线在刷 Wampy/Walkman One 前完成这一步。Windows GUI 默认备份，也可明确选择“跳过系统区域备份”，详见 [图形向导](ONE_CLICK.md)。第二阶段的 Remix 备份不能替代原厂分区备份。**
 
 按 [Wampy 官方备份说明](https://github.com/unknown321/wampy/blob/master/BACKUP.md)，使用 [WBRt](https://github.com/unknown321/wbrt)（Windows）或其指向的 MediaTek 备份工具，保存自己设备的完整备份并执行工具提供的验证。把备份复制到电脑和另一存储位置；同时备份内部存储中的音乐文件。
 

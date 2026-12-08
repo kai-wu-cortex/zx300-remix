@@ -26,13 +26,13 @@ v0.4.0 已包含 [Sony 蓝牙耳机输出与锁屏播放](docs/BLUETOOTH_AUDIO.m
 
 ## 给使用者
 
-希望让 Codex、Claude Code、Cursor 等 Agent 协助安装？请把根目录的 [Agent_Install_Gudie.md](Agent_Install_Gudie.md) 交给它。指南包含可复制的提示词、Windows/Mac/CLI 路线判断、下载校验、备份、安装验证和断线回退；需要本机 USB 访问能力，不能跳过人工备份与上游引导条件。
+希望让 Codex、Claude Code、Cursor 等 Agent 协助安装？请把根目录的 [Agent_Install_Gudie.md](Agent_Install_Gudie.md) 交给它。指南包含可复制的提示词、Windows/Mac/CLI 路线判断、下载校验、备份、安装验证和断线回退；需要本机 USB 访问能力；系统区域备份可按 GUI 明确选项跳过，机型、哈希和上游引导条件仍须满足。
 
 最新源码增加 [iPhone 蓝牙个人热点适配](docs/IPHONE_PAN.md)，已在开发设备验证 DHCP、B 站与网易云 HTTPS 和账号读取。v0.4.0 安装包已纳入此更新；不同 iOS 版本及长期待机仍需验证。
 
 新增 [macOS 图形化安装器](docs/MACOS.md)：内置 Python/ADB，支持 Apple Silicon 与 Intel，提供设备检查、离线包校验、备份、安装、重启验证和恢复界面。**目前要求已完成 Wampy 引导并开启 root ADB；原厂系统即可，不要求 Walkman One；Mac 版尚不能从无 Wampy/ADB 的 USB 大容量存储状态完成首次引导。**
 
-[Windows 图形化安装器](docs/ONE_CLICK.md)：下载 [v0.5.1 Windows x64 ZIP](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.5.1)，完整解压后双击 **ZX300-Remix-Installer.exe**。Python、ADB、备份与驱动组件、Wampy 和 ARM 运行库均已内置，无须敲命令。按界面提示操作实体键进入备份模式。
+[Windows 图形化安装器](docs/ONE_CLICK.md)：下载 [v0.5.1 Windows x64 ZIP](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.5.1)，完整解压后双击 **ZX300-Remix-Installer.exe**。Python、ADB、备份与驱动组件、Wampy 和 ARM 运行库均已内置，无须敲命令。保留默认备份时，按界面提示操作实体键进入备份模式。
 
 Windows 普通用户使用上面的向导。以下命令为高级 CLI / Mac 的分阶段流程。
 
