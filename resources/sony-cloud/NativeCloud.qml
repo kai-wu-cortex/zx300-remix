@@ -85,6 +85,35 @@ Rectangle {
  property string outputToast:""
  property var outputOptions:[{mode:"wired",name:"3.5 mm 有线",hint:"连接耳机即可播放"},{mode:"balanced",name:"4.4 mm 平衡",hint:"独立音量 · 支持在线播放"},{mode:"bluetooth",name:"Sony 蓝牙耳机",hint:"原厂配对 · 仅播放缓存"}].concat(sessionData.panAudioAvailable?[{mode:"pan-bluetooth",name:"热点 + 蓝牙耳机",hint:"实验 · 支持在线播放"}]:[])
  function outputMode(mode){return mode==="bluetooth"?"sony-bluetooth":mode;}
+ property string requestedQuality: ""
+ function showToast(text){outputToast=text;outputToastTimer.restart();}
+ property var qualityOptions: [
+  {id:"default",name:"默认音质",detail:"保持原设置 · 128 kbps MP3"},
+  {id:"standard",name:"标准音质",detail:"128 kbps"},
+  {id:"exhigh",name:"极高音质",detail:"320 kbps"},
+  {id:"lossless",name:"无损音质",detail:"FLAC"},
+  {id:"hires",name:"Hi-Res 音质",detail:"最高规格以歌曲返回为准 · 24 bit / 96 kHz"},
+  {id:"jyeffect",name:"高清环绕声",detail:"jyeffect"},
+  {id:"sky",name:"沉浸环绕声",detail:"sky"},
+  {id:"jymaster",name:"超清母带",detail:"jymaster"},
+  {id:"vivid",name:"臻音全景声",detail:"vivid"}
+ ]
+ function qualityName(id){for(var i=0;i<qualityOptions.length;i++)if(qualityOptions[i].id===id)return qualityOptions[i].name;return id==="unknown"?"未提供音质等级":"默认音质";}
+ function chooseQuality(id){
+  if(pending||requestedQuality)return;
+  var valid=false;for(var i=0;i<qualityOptions.length;i++)if(qualityOptions[i].id===id)valid=true;if(!valid)return;
+  if((sessionData.quality||"default")===id){showToast("已选择"+qualityName(id));return;}
+  requestedQuality=id;action("quality",id);
+ }
+ function sourceQualityText(){
+  var q=sessionData.sourceQuality;if(!q)return "开始播放后显示实际音源";
+  var text="当前音源 · "+qualityName(q.level);
+  if(q.format)text+=" · "+q.format.toUpperCase();if(q.br)text+=" · "+Math.round(q.br/1000)+" kbps";
+  var rate=sessionData.sourceRate||q.sr,bits=sessionData.sourceBits||q.bitDepth;
+  if(rate)text+=" · "+(rate/1000)+" kHz";if(bits)text+=" / "+bits+" bit";
+  if(q.requested!=="default"&&q.level&&q.level!=="unknown"&&q.requested!==q.level)text+="\n服务返回的音质与所选不同";
+  return text;
+ }
  function headphoneStatus(){
   var s=sessionData.panAudioStatus;
   return s==="streaming"?"正在播放":s==="ready"?"已连接":s==="pairing"?"正在配对…":s==="connecting"||s==="configuring"||s==="reconnecting"?"正在连接…":s==="waiting-network"?"等待手机热点":"尚未连接";
@@ -277,7 +306,7 @@ Rectangle {
  }
  function openApp(){if(opening)return;outputMenu=false;volumeSeen=-1;volumeVisible=false;artRequested="";opening=true;request("POST","open",{},function(code){opening=false;if(code===202){visible=true;page="home";pageTitle="网易云音乐";history=[];notice="";seen=-1;networkReturnPending=false;accountAfterConnect=true;request("GET","status",null,function(code,text){if(code===200){var s=JSON.parse(text);consume(s);if(s.network!=="connected"){if(s.audioOutput==="sony-bluetooth")notice="蓝牙耳机模式 · 请先连接 Sony 耳机，再打开已缓存音乐";else if(s.autoConnect)action("connect");else notice="请在设置中连接蓝牙网络";}}});}else{notice="请先暂停 Sony 播放，再打开网易云音乐";}});}
  function closeApp(){clearCacheConfirm=false;coverMode=false;loginPolling=false;keyboard=false;request("POST","action",{command:"close"},function(){visible=false;});}
- function action(cmd,arg,extra){if(cmd==="audio-output"||cmd==="scan-headphones"||cmd==="select-headphone"){accountAfterConnect=false;networkReturnPending=false;}if(cmd==="connect"){accountAfterConnect=true;networkReturnPending=(page==="network"||page==="headphones");}if(cmd==="disconnect"){accountAfterConnect=false;networkReturnPending=false;}var body=extra||{};body.command=cmd;body.arg=arg||"";pending=true;request("POST","action",body,function(code){pending=false;if(code!==202){notice="操作未完成，请稍后重试";if(cmd==="connect")networkReturnPending=false;if(cmd==="audio-output")requestedOutput="";if(cmd==="scan-headphones"||(cmd==="audio-output"&&audioScanPending)){audioScanPending=false;scanState="error";scanError=notice;}}else poll();});}
+ function action(cmd,arg,extra){if(cmd==="audio-output"||cmd==="scan-headphones"||cmd==="select-headphone"){accountAfterConnect=false;networkReturnPending=false;}if(cmd==="connect"){accountAfterConnect=true;networkReturnPending=(page==="network"||page==="headphones");}if(cmd==="disconnect"){accountAfterConnect=false;networkReturnPending=false;}var body=extra||{};body.command=cmd;body.arg=arg||"";pending=true;request("POST","action",body,function(code){pending=false;if(code!==202){notice="操作未完成，请稍后重试";if(cmd==="connect")networkReturnPending=false;if(cmd==="audio-output")requestedOutput="";if(cmd==="quality")requestedQuality="";if(cmd==="scan-headphones"||(cmd==="audio-output"&&audioScanPending)){audioScanPending=false;scanState="error";scanError=notice;}}else poll();});}
  function syncSharedNetwork(s){
   if(s.active&&s.network==="connected"&&sessionData.network!=="connected"&&page!=="login"&&page!=="headphones"&&!audioScanPending)accountAfterConnect=true;
   if(s.network==="connected"&&networkReturnPending){networkReturnPending=false;if((page==="network"||page==="headphones"))back();}
@@ -301,6 +330,7 @@ Rectangle {
   var vr=typeof s.volumeRevision==="number"?s.volumeRevision:0;
   if(volumeSeen>=0&&vr!==volumeSeen&&s.active)showVolume(s.player.volume);
   volumeSeen=vr;syncSharedNetwork(s);sessionData=s;if(cacheFetchPending&&!s.busy&&!pending&&(page==="cache-settings"||(page==="list"&&listing==="cached")))fetchCache();if(s.active)ensureArt();if(s.active&&accountAfterConnect&&s.network==="connected"&&!s.busy&&!pending&&page!=="login"){accountAfterConnect=false;action("account");}if(!s.active){visible=false;return;}
+  if(requestedQuality&&s.quality===requestedQuality){requestedQuality="";showToast("已保存"+qualityName(s.quality)+" · 下次取流生效");}
   var message=s.message&&s.message!=="正在连接音源…"&&s.message!=="正在缓冲"?s.message:"";
   if(message)notice=message;else if(notice===backendNotice)notice="";backendNotice=message;
   if(s.lyricRevision!==lyricSeen){lyricSeen=s.lyricRevision;parseLyrics(s.lyrics||"");}
@@ -391,8 +421,8 @@ Rectangle {
  MouseArea {anchors.fill:parent;onClicked:{}}
  // Navigation lives above content; no live blur or full-screen offscreen textures.
  Item {id:nav;x:12;y:10;width:456;height:64;z:5
-  Loader {x:0;y:18;width:48;height:48;sourceComponent:glyph;property string symbol:history.length?(fullscreen?"down":"back"):"close";MouseArea {anchors.fill:parent;onClicked:history.length?back():closeApp()}}
-  Text {font.family:app.uiFont;x:58;y:25;width:258;height:36;visible:!mediaPage;text:page==="home"?"网易云音乐":pageTitle;color:primary;font.pixelSize:26;font.bold:true;elide:Text.ElideRight}
+  Loader {objectName:"CloudNavBack";x:0;y:8;width:48;height:48;sourceComponent:glyph;property string symbol:history.length?(fullscreen?"down":"back"):"close";MouseArea {anchors.fill:parent;onClicked:history.length?back():closeApp()}}
+  Text {objectName:"CloudNavTitle";font.family:app.uiFont;x:58;y:0;width:258;height:64;verticalAlignment:Text.AlignVCenter;visible:!mediaPage;text:page==="home"?"网易云音乐":pageTitle;color:primary;font.pixelSize:26;font.bold:true;elide:Text.ElideRight}
   Item {x:324;y:4;width:60;height:60
    Item {x:(parent.width-width*scale)/2;y:0;width:64;height:72;scale:cacheRing.scale;transformOrigin:Item.TopLeft
     // Match the ring's visible height and center; keep the full touch target.
@@ -511,18 +541,39 @@ Rectangle {
    }
   }
   Flickable {objectName:"CloudSettingsScroll";visible:page==="settings";anchors.fill:parent;contentHeight:settingsColumn.height+16;clip:true;boundsBehavior:Flickable.StopAtBounds;flickDeceleration:2000
-  Column {id:settingsColumn;width:432;spacing:10
+  Column {id:settingsColumn;width:432;spacing:8
    Text {font.family:app.uiFont;text:"设备与服务";color:secondary;font.pixelSize:20}
-   Repeater {model:[{name:"蓝牙联网",detail:sessionData.network==="connected"?"已连接 · 自动保活":"查看连接与配对",symbol:"bluetooth"},{name:"网易云账号",detail:account||"未登录",symbol:"user"},{name:"播放缓存",detail:"已缓存音乐 · 清理空间",symbol:"library"},{name:"音频输出",detail:outputName(sessionData.audioOutput),symbol:"bluetooth"},{name:"返回 Sony",detail:"关闭网易云并释放音频",symbol:"back"}]
-    Rectangle {width:432;height:80;radius:10;border.width:1;border.color:line;color:settingHit.pressed?"#2d2d2a":"#18ffffff"
-     Loader {x:18;y:24;width:32;height:32;sourceComponent:glyph;property string symbol:modelData.symbol}
-     Text {font.family:app.uiFont;x:70;y:10;text:modelData.name;color:primary;font.pixelSize:25}
-     Text {font.family:app.uiFont;x:70;y:44;width:340;text:modelData.detail;color:secondary;font.pixelSize:19;elide:Text.ElideRight}
-     MouseArea {id:settingHit;anchors.fill:parent;onClicked:{if(index===0)go("connection","蓝牙联网");else if(index===1){if(account)go("account","账号管理");else login();}else if(index===2){go("cache-settings","播放缓存");offset=0;fetchCache();}else if(index===3)go("audio-output","音频输出");else closeApp();}}
+   Repeater {model:[{name:"蓝牙联网",detail:sessionData.network==="connected"?"已连接 · 自动保活":"查看连接与配对",symbol:"bluetooth"},{name:"网易云账号",detail:account||"未登录",symbol:"user"},{name:"播放缓存",detail:"已缓存音乐 · 清理空间",symbol:"library"},{name:"音频输出",detail:outputName(sessionData.audioOutput),symbol:"bluetooth"},{name:"音源与音质",detail:qualityName(sessionData.quality||"default"),symbol:"music"},{name:"返回 Sony",detail:"关闭网易云并释放音频",symbol:"back"}]
+    Rectangle {width:432;height:68;radius:10;border.width:1;border.color:line;color:settingHit.pressed?"#2d2d2a":"#18ffffff"
+     Loader {x:18;y:18;width:32;height:32;sourceComponent:glyph;property string symbol:modelData.symbol}
+     Text {font.family:app.uiFont;x:70;y:6;text:modelData.name;color:primary;font.pixelSize:24}
+     Text {font.family:app.uiFont;x:70;y:38;width:340;text:modelData.detail;color:secondary;font.pixelSize:18;elide:Text.ElideRight}
+     MouseArea {id:settingHit;anchors.fill:parent;onClicked:{if(index===0)go("connection","蓝牙联网");else if(index===1){if(account)go("account","账号管理");else login();}else if(index===2){go("cache-settings","播放缓存");offset=0;fetchCache();}else if(index===3)go("audio-output","音频输出");else if(index===4)go("source-quality","音源与音质");else closeApp();}}
     }
    }
    Text {font.family:app.uiFont;width:432;text:"硬件音量键 · 0–120 级音量";color:secondary;font.pixelSize:19;lineHeight:1.6;wrapMode:Text.Wrap}
   }
+  }
+  Flickable {objectName:"CloudQualityPage";visible:page==="source-quality";anchors.fill:parent;contentHeight:qualityColumn.height+24;clip:true;boundsBehavior:Flickable.StopAtBounds
+   Column {id:qualityColumn;width:432;spacing:16
+    Text {width:432;font.family:app.uiFont;font.pixelSize:18;color:secondary;wrapMode:Text.Wrap;text:"网易云音源 · 使用当前登录账号。可用音质取决于歌曲及会员权限，切换后下次取流生效。"}
+    Rectangle {width:432;height:qualityModes.height;radius:18;color:"#34323c"
+     Column {id:qualityModes;width:432
+      Repeater {model:app.qualityOptions
+       Item {width:432;height:84
+        Rectangle {anchors.fill:parent;radius:18;color:qualityHit.pressed?"#484650":"transparent"}
+        Text {x:18;y:12;width:346;font.family:app.uiFont;font.pixelSize:24;color:primary;text:modelData.name}
+        Text {x:18;y:44;width:348;font.family:app.uiFont;font.pixelSize:16;color:secondary;text:requestedQuality===modelData.id?"正在保存…":modelData.detail;wrapMode:Text.Wrap}
+        Text {objectName:"CloudQualitySelected_"+modelData.id;x:386;y:23;font.family:app.uiFont;font.pixelSize:26;color:accent;text:"✓";visible:(sessionData.quality||"default")===modelData.id}
+        Rectangle {x:18;y:83;width:396;height:1;color:line;visible:index<app.qualityOptions.length-1}
+        MouseArea {id:qualityHit;objectName:"CloudQuality_"+modelData.id;anchors.fill:parent;enabled:!pending&&!requestedQuality;onClicked:chooseQuality(modelData.id)}
+       }
+      }
+     }
+    }
+    Text {objectName:"CloudActualQuality";width:432;font.family:app.uiFont;font.pixelSize:20;color:primary;wrapMode:Text.Wrap;text:sourceQualityText()}
+    Text {width:432;font.family:app.uiFont;font.pixelSize:18;color:secondary;wrapMode:Text.Wrap;lineHeight:1.3;text:"无损音源先完整下载并校验，再开始播放。缓存按所选音质匹配；离线曲库仍播放已有文件。\n蓝牙会转换为 48 kHz / 16 bit，并经蓝牙编码传输；多声道音源混合为立体声，不代表耳机端获得无损或全景声输出。"}
+   }
   }
   Flickable {objectName:"CloudAudioPage";visible:page==="audio-output";anchors.fill:parent;contentHeight:audioColumn.height+24;clip:true;boundsBehavior:Flickable.StopAtBounds
   Column {id:audioColumn;width:432;spacing:14

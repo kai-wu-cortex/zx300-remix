@@ -17,6 +17,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include "quality.h"
 #define MINIMP3_IMPLEMENTATION
 #define MINIMP3_ONLY_MP3
 #include "vendor/minimp3.h"
@@ -77,17 +78,18 @@ static void restore(void){
   snd_ctl_close(ctl);ctl=NULL;
  }
 }
-static int open_pcm(int rate,int channels){
+static int open_pcm_format(int rate,int channels,snd_pcm_format_t format){
  int opened=snd_pcm_open(&pcm,"hw:0,0",SND_PCM_STREAM_PLAYBACK,SND_PCM_NONBLOCK);if(opened<0){fprintf(stderr,"PCM open: %s\n",snd_strerror(opened));return -1;}
  /* Raw hardware, no external ALSA plugin or default-device dependency. */
- int r=snd_pcm_set_params(pcm,SND_PCM_FORMAT_S16_LE,SND_PCM_ACCESS_RW_INTERLEAVED,channels,rate,0,120000);
+ int r=snd_pcm_set_params(pcm,format,SND_PCM_ACCESS_RW_INTERLEAVED,channels,rate,0,120000);
  if(r<0){fprintf(stderr,"PCM params: %s (%d Hz, %d channels)\n",snd_strerror(r),rate,channels);snd_pcm_close(pcm);pcm=NULL;}return r;
 }
 static int available(const char *path,unsigned long *bytes,unsigned long *total){
  char p[512];snprintf(p,sizeof(p),"%s.state",path);FILE *f=fopen(p,"r");int status=-1;
  if(!f)return -1;int n=fscanf(f,"%lu %lu %d",bytes,total,&status);fclose(f);
- if(n!=3||*bytes>*total||*total>32u*1024u*1024u)return -1;return status;
+ if(n!=3||*bytes>*total||*total>CLOUD_AUDIO_MAX)return -1;return status;
 }
+#include "flac_player.h"
 int main(int argc,char **argv){
  if(argc!=3&&argc!=4)return 2;
  if(argc==4){balanced=!strcmp(argv[3],"balanced");pan_bluetooth=!strcmp(argv[3],"pan-bluetooth");bluetooth=pan_bluetooth||!strcmp(argv[3],"sony-bluetooth");if(!balanced&&!bluetooth)return 2;}
@@ -100,6 +102,9 @@ int main(int argc,char **argv){
  signal(SIGTERM,stop);signal(SIGINT,stop);signal(SIGPIPE,stop);setvbuf(stdout,NULL,_IOLBF,0);
  int fd=open(path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);if(fd<0)return 2;
  fcntl(0,F_SETFL,fcntl(0,F_GETFL)|O_NONBLOCK);
+ unsigned char magic[4];if(pread(fd,magic,4,0)==4&&!memcmp(magic,"fLaC",4)){
+  int error=play_flac(fd,path);close(fd);restore();printf("{\"ended\":true,\"error\":%s}\n",error?"true":"false");return error;
+ }
  bool paused=false;unsigned long received=0,total=0;uint64_t offset=0,samples=0,last=0,seek_ms=0;
  int rate=0,channels=0,failed=0;char command[256];size_t commands=0,buffered=0;
  unsigned char buffer[65536];mp3dec_t decoder;mp3dec_init(&decoder);mp3d_sample_t output[MINIMP3_MAX_SAMPLES_PER_FRAME];
@@ -144,7 +149,7 @@ int main(int argc,char **argv){
    if(bt_fd<0&&(pan_bluetooth?pan_bt_open():bt_open(rate))<0){fprintf(stderr,"Bluetooth PCM unavailable (rate=%d)\n",rate);if(!stopping&&(pan_bluetooth||rate==44100||rate==48000))puts("{\"transportError\":true}");failed=1;break;}
    int n=pan_bluetooth?pan_bt_write(output,frames,channels,rate,volume):bt_write(output,frames,channels,rate,volume);if(n<0){if(!stopping)puts("{\"transportError\":true}");failed=!stopping;break;}samples+=n;continue;
   }
-  if(!pcm){if(route()<0||open_pcm(rate,channels)<0){failed=1;break;}}
+  if(!pcm){if(route()<0||open_pcm_format(rate,channels,SND_PCM_FORMAT_S16_LE)<0){failed=1;break;}}
   if(snd_pcm_state(pcm)==SND_PCM_STATE_SETUP)snd_pcm_prepare(pcm);
   int written=0;
   while(written<frames&&!stopping){

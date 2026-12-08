@@ -3,7 +3,8 @@
 #include <sys/file.h>
 #include <sys/statvfs.h>
 #define OFFLINE NCACHE "/offline"
-#define CACHE_AUDIO_MAX (32u*1024u*1024u)
+#include "quality.h"
+#define CACHE_AUDIO_MAX CLOUD_AUDIO_MAX
 static bool cache_id(const char*s){size_t n=strlen(s);return n&&n<=18&&strspn(s,"0123456789")==n;}
 static bool cache_filename(const char*name,const char*suffix,char*id){size_t n=strlen(name),z=strlen(suffix);if(n<=z||n-z>18||strcmp(name+n-z,suffix))return false;memcpy(id,name,n-z);id[n-z]=0;return cache_id(id);}
 static bool cache_directory(void){struct stat st;if(mkdir(OFFLINE,0700)&&errno!=EEXIST)return false;return !lstat(OFFLINE,&st)&&S_ISDIR(st.st_mode);}
@@ -18,13 +19,20 @@ static cJSON*cache_metadata(const char*id){
  snprintf(p,sizeof(p),OFFLINE "/%s.mp3.state",id);fd=cache_open(p);unsigned long a=0,b=0;int status=0;if(fd>=0){FILE*f=fdopen(fd,"r");if(f){if(fscanf(f,"%lu %lu %d",&a,&b,&status)!=3)status=0;fclose(f);}else close(fd);}
  if(!ok||status!=1||a!=b||b!=(unsigned long)st.st_size){cJSON_Delete(j);return NULL;}return j;
 }
+static cJSON*cache_source_info(const char*path){
+ char file[560],buf[2048];snprintf(file,sizeof(file),"%s.quality",path);int fd=cache_open(file);if(fd<0)return NULL;
+ ssize_t n=read(fd,buf,sizeof(buf)-1);close(fd);if(n<=0||n>=(ssize_t)sizeof(buf)-1)return NULL;buf[n]=0;
+ cJSON*j=cJSON_Parse(buf);if(!cJSON_IsObject(j)){cJSON_Delete(j);return NULL;}return j;
+}
+static const char*cache_requested(const cJSON*j){cJSON*q=cJSON_GetObjectItemCaseSensitive(j,"quality");cJSON*v=cJSON_GetObjectItemCaseSensitive(q,"requested");return cloud_quality_or_default(cJSON_IsString(v)?v->valuestring:NULL);}
+static bool cache_matches(const char*id,const char*quality){cJSON*j=cache_metadata(id);bool ok=j&&!strcmp(cache_requested(j),quality);cJSON_Delete(j);return ok;}
 static bool cache_ready(const char*id,char*path,size_t size){cJSON*j=cache_metadata(id);if(!j)return false;cJSON_Delete(j);snprintf(path,size,OFFLINE "/%s.mp3",id);return true;}
 static bool cache_write(const char*path,const char*data){int fd=open(path,O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_CLOEXEC,0600);if(fd<0)return false;size_t n=strlen(data);bool ok=write(fd,data,n)==(ssize_t)n&&!fsync(fd);if(close(fd))ok=false;return ok;}
 /* Run in a worker. The source fd stays valid if playback unlinks its stream. */
 static bool cache_commit_unlocked(int source,const cJSON*song,unsigned bytes){
  const cJSON*v=cJSON_GetObjectItemCaseSensitive(song,"id");const char*id=cJSON_IsString(v)?v->valuestring:"";
  if(!cache_id(id)||!bytes||bytes>CACHE_AUDIO_MAX||!cache_directory())return false;
- char existing[512];if(cache_ready(id,existing,sizeof(existing)))return true;
+ if(cache_matches(id,cache_requested(song)))return true;
  struct stat st;struct statvfs space;if(fstat(source,&st)||!S_ISREG(st.st_mode)||(unsigned long)st.st_size!=bytes||statvfs(OFFLINE,&space)||(double)space.f_bavail*space.f_frsize<bytes+1048576)return false;
  char part[512],audio[512],state[540],meta[512],metapart[540];
  snprintf(part,sizeof(part),OFFLINE "/%s.part.%ld",id,(long)getpid());snprintf(audio,sizeof(audio),OFFLINE "/%s.mp3",id);
@@ -34,7 +42,7 @@ static bool cache_commit_unlocked(int source,const cJSON*song,unsigned bytes){
  while(copied<bytes){size_t want=bytes-copied;if(want>sizeof(block))want=sizeof(block);ssize_t n=pread(source,block,want,copied);if(n<0&&errno==EINTR)continue;if(n<=0){ok=false;break;}size_t at=0;while(at<(size_t)n){ssize_t w=write(out,block+at,n-at);if(w<0&&errno==EINTR)continue;if(w<=0){ok=false;break;}at+=w;}if(!ok)break;copied+=n;}
  if(fsync(out))ok=false;if(close(out))ok=false;
  cJSON*j=cJSON_CreateObject();if(!j)ok=false;
- if(j){cJSON_AddStringToObject(j,"id",id);for(int k=0;k<2;k++){const char*key=k?"artist":"name";v=cJSON_GetObjectItemCaseSensitive(song,key);cJSON_AddStringToObject(j,key,cJSON_IsString(v)?v->valuestring:k?"未知歌手":id);}v=cJSON_GetObjectItemCaseSensitive(song,"duration");cJSON_AddNumberToObject(j,"duration",cJSON_IsNumber(v)?v->valuedouble:0);cJSON_AddNumberToObject(j,"bytes",bytes);cJSON_AddBoolToObject(j,"cached",true);}
+ if(j){cJSON_AddStringToObject(j,"id",id);for(int k=0;k<2;k++){const char*key=k?"artist":"name";v=cJSON_GetObjectItemCaseSensitive(song,key);cJSON_AddStringToObject(j,key,cJSON_IsString(v)?v->valuestring:k?"未知歌手":id);}v=cJSON_GetObjectItemCaseSensitive(song,"duration");cJSON_AddNumberToObject(j,"duration",cJSON_IsNumber(v)?v->valuedouble:0);cJSON_AddNumberToObject(j,"bytes",bytes);cJSON_AddBoolToObject(j,"cached",true);v=cJSON_GetObjectItemCaseSensitive(song,"quality");if(cJSON_IsObject(v))cJSON_AddItemToObject(j,"quality",cJSON_Duplicate(v,true));}
  char*json=j?cJSON_PrintUnformatted(j):NULL;char progress[80];snprintf(progress,sizeof(progress),"%u %u 1\n",bytes,bytes);
  if(ok)ok=json&&cache_write(metapart,json)&&!rename(part,audio)&&cache_write(state,progress)&&!rename(metapart,meta);
  free(json);cJSON_Delete(j);unlink(part);unlink(metapart);return ok;

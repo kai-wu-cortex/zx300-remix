@@ -7,6 +7,8 @@
 #include <curl/curl.h>
 #include "cJSON.h"
 #include <mbedtls/md5.h>
+#include <mbedtls/aes.h>
+#include "../native-cloud/quality.h"
 #include <mbedtls/platform.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -42,12 +44,14 @@
 #define ACCOUNT "/data/rockbox-zx300/cloud-account"
 #endif
 #define META_MAX (512u * 1024u)
-#define AUDIO_MAX (32u * 1024u * 1024u)
+#define AUDIO_MAX CLOUD_AUDIO_MAX
 static volatile sig_atomic_t cancelled;
 static void stop_request(int sig){(void)sig;cancelled=1;}
 static int transfer(void *p,curl_off_t dt,curl_off_t dn,curl_off_t ut,curl_off_t un)
 {(void)p;(void)dt;(void)dn;(void)ut;(void)un;return cancelled?1:0;}
 static int ui_mode, stream_mode;
+static const char *request_post;
+static int stream_flac;
 static bool last_download_retryable;
 static char stream_path[256], stream_state[272];
 static size_t stream_total, stream_ready_at;
@@ -72,7 +76,7 @@ static int publish_stream(size_t available, int status) {
     int ok=fprintf(f,"%zu %zu %d\n",available,stream_total,status)>0;
     if(fclose(f))ok=0;
     if(!ok||rename(tmp,stream_state)){unlink(tmp);return 0;}
-    if(!stream_announced && status>=0 && ((stream_ready_at && available>=stream_ready_at) || available==stream_total)) {
+    if(!stream_announced && status>=0 && (!stream_flac||status==1) && ((stream_ready_at && available>=stream_ready_at) || available==stream_total)) {
         const char *name=strrchr(stream_path,'/');
         printf("/CloudMusic/%s\n",name+1);fflush(stdout);stream_announced=1;
     }
@@ -133,7 +137,7 @@ static int fetch(const char *url, struct sink *s, long seconds) {
 #endif
     /* Session cookies go only to the first-party API, never to artwork/audio
      * CDNs. Credentials remain in private internal storage, not USB storage. */
-    int auth=!strncmp(url,"https://music.163.com/api/",26);
+    int auth=!strncmp(url,"https://music.163.com/api/",26)||!strncmp(url,"https://music.163.com/eapi/",27);
     int account_lock=-1;
     if(auth) {
         if(!account_ready()){curl_easy_cleanup(c);err="account_storage_failed";if(account_lock>=0)close(account_lock);return 0;}
@@ -143,7 +147,9 @@ static int fetch(const char *url, struct sink *s, long seconds) {
         if(fd<0){close(account_lock);curl_easy_cleanup(c);return 0;}close(fd);
         curl_easy_setopt(c,CURLOPT_COOKIEFILE,ACCOUNT "/cookies.txt");
         curl_easy_setopt(c,CURLOPT_COOKIEJAR,ACCOUNT "/cookies.next");
+        if(request_post)curl_easy_setopt(c,CURLOPT_COOKIE,"os=pc; appver=; osver=; deviceId=pyncm!");
     }
+    if(request_post)curl_easy_setopt(c,CURLOPT_POSTFIELDS,request_post);
     curl_easy_setopt(c,CURLOPT_PROXY,"");
     curl_easy_setopt(c,CURLOPT_PROTOCOLS_STR,"https");
     curl_easy_setopt(c,CURLOPT_REDIR_PROTOCOLS_STR,"https");
@@ -160,7 +166,7 @@ static int fetch(const char *url, struct sink *s, long seconds) {
     curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);
     curl_easy_setopt(c,CURLOPT_NOPROGRESS,0L);
     curl_easy_setopt(c,CURLOPT_XFERINFOFUNCTION,transfer);
-    curl_easy_setopt(c,CURLOPT_USERAGENT,"ZX300-PAN/0.1");
+    curl_easy_setopt(c,CURLOPT_USERAGENT,request_post?"Mozilla/5.0 NeteaseMusicDesktop/2.10.2.200154":"ZX300-PAN/0.1");
     curl_easy_setopt(c,CURLOPT_REFERER,"https://music.163.com/");
     curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,receive);
     curl_easy_setopt(c,CURLOPT_WRITEDATA,s);
@@ -195,15 +201,16 @@ static int fetch(const char *url, struct sink *s, long seconds) {
     return r==CURLE_OK && status_ok;
 }
 static int fetch_audio(const char *url,struct sink *s) {
-    struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);time_t deadline=t.tv_sec+240;
-    for(unsigned attempt=0;attempt<5&&!cancelled;attempt++) {
+    struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);time_t deadline=t.tv_sec+(stream_flac?1800:240);
+    unsigned attempts=stream_flac?32:5;
+    for(unsigned attempt=0;attempt<attempts&&!cancelled;attempt++) {
         clock_gettime(CLOCK_MONOTONIC,&t);long left=deadline-t.tv_sec;if(left<=0)break;
         if(fetch(url,s,left>60?60:left))return 1;
-        if(!s->retryable||s->size>=s->max||attempt==4)return 0;
+        if(!s->retryable||s->size>=s->max||attempt+1==attempts)return 0;
         fprintf(stderr,"audio_download_retry attempt=%u received=%zu total=%zu\n",attempt+1,s->size,s->max);
         /* Keep the published prefix playable during reconnect; same inode and
          * MD5 context, no rewind, duplicate bytes or unbounded retry loop. */
-        for(unsigned i=0;i<(10u<<attempt)&&!cancelled;i++)usleep(100000);
+        for(unsigned i=0;i<(10u<<(attempt<4?attempt:4))&&!cancelled;i++)usleep(100000);
     }
     err=cancelled?"request_cancelled":"audio_download_timeout";return 0;
 }
@@ -315,17 +322,19 @@ static int artwork(const char *id) {
 done:
     curl_free(host);curl_free(url);curl_url_cleanup(u);cJSON_Delete(detail);cJSON_Delete(j);return ok;
 }
+#include "cloud_quality.inc"
 static int cache_song(const char *id) {
-    if(!stream_mode&&ui_mode&&cached_valid(id))return 1;
-    char api[256]; snprintf(api,sizeof(api),"https://music.163.com/api/song/enhance/player/url?ids=%%5B%s%%5D&br=128000",id);
-    cJSON *j=json_get(api); if (!j) return 0;
+    if(!stream_mode&&ui_mode&&!strcmp(requested_quality(),"default")&&cached_valid(id))return 1;
+    cJSON *j=quality_song_url(id); if (!j) return 0;
     cJSON *song=cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(j,"data"),0);
     const cJSON *code=cJSON_GetObjectItemCaseSensitive(song,"code");
     const char *url=str(song,"url"), *type=str(song,"type"), *hash=str(song,"md5");
     const cJSON *size=cJSON_GetObjectItemCaseSensitive(song,"size");
     const cJSON *trial=cJSON_GetObjectItemCaseSensitive(song,"freeTrialInfo");
-    if (!cJSON_IsNumber(code)||code->valueint!=200||!url||!type||strcmp(type,"mp3")||
+    if (!cJSON_IsNumber(code)||code->valueint!=200||!url||!type||
         (trial&&!cJSON_IsNull(trial))) { err="song_not_available_without_login_or_full_access"; cJSON_Delete(j); return 0; }
+    if(strcmp(type,"mp3")&&strcmp(type,"flac")){err="unsupported_source_format";cJSON_Delete(j);return 0;}
+    stream_flac=!strcmp(type,"flac");
     if (!cJSON_IsNumber(size)||size->valuedouble<1||size->valuedouble>AUDIO_MAX) {
         err="audio_exceeds_cache_limit"; cJSON_Delete(j); return 0;
     }
@@ -355,7 +364,7 @@ static int cache_song(const char *id) {
     }
     int fd=stream_mode?open(part,O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW,0600):mkstemp(part);
     if (fd<0) { err="cache_open_failed"; goto done; }
-    if(stream_mode && (ftruncate(fd,stream_total)||!publish_stream(0,0))) {close(fd);goto done;}
+    if(stream_mode && (!quality_metadata(part,song)||ftruncate(fd,stream_total)||!publish_stream(0,0))) {close(fd);goto done;}
     f=fdopen(fd,"wb"); if (!f) { close(fd); goto done; }
     mbedtls_md5_starts(&md5);
     struct sink body={.max=(size_t)size->valuedouble,.file=f,.md5=&md5};
@@ -397,7 +406,7 @@ int main(int argc,char **argv) {
     }
 #endif
     int account_cmd=argc==3&&(!strcmp(argv[1],"login")||!strcmp(argv[1],"login-poll")||!strcmp(argv[1],"account")||!strcmp(argv[1],"logout")||!strcmp(argv[1],"favorites")||!strcmp(argv[1],"playlists")||!strcmp(argv[1],"playlist")||!strcmp(argv[1],"like")||!strcmp(argv[1],"unlike")||!strcmp(argv[1],"liked")||!strcmp(argv[1],"verify"));
-    if(argc!=3 || (!stream_mode&&!account_cmd&&strcmp(argv[1],"search")&&strcmp(argv[1],"lyrics")&&strcmp(argv[1],"cache")&&strcmp(argv[1],"probe")&&strcmp(argv[1],"art"))) {
+    if(argc!=3 || (!stream_mode&&!account_cmd&&strcmp(argv[1],"search")&&strcmp(argv[1],"lyrics")&&strcmp(argv[1],"cache")&&strcmp(argv[1],"probe")&&strcmp(argv[1],"source-info")&&strcmp(argv[1],"art"))) {
         fprintf(stderr,"usage: cloud-music search TEXT | lyrics SONG_ID | cache SONG_ID | probe HTTPS_URL\n"); return 2;
     }
     umask(077);
@@ -426,6 +435,7 @@ int main(int argc,char **argv) {
         }
         curl_easy_cleanup(c);
     }else if(!numeric_id(argv[2])) err="invalid_song_id";
+    else if(!strcmp(argv[1],"source-info"))ok=quality_probe(argv[2]);
     else if(stream_mode||!strcmp(argv[1],"cache")) ok=cache_song(argv[2]);
     else if(!strcmp(argv[1],"art"))ok=artwork(argv[2]);
     else {

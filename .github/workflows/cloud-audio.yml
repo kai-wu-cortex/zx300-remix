@@ -16,17 +16,22 @@ jobs:
           python-version: '3.12'
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y qtdeclarative5-dev-tools qml-module-qttest qml-module-qtquick2 qml-module-qtquick-window2 fonts-noto-cjk xvfb
+          sudo apt-get install -y qtdeclarative5-dev-tools qml-module-qttest qml-module-qtquick2 qml-module-qtquick-window2 fonts-noto-cjk xvfb libcurl4-openssl-dev libmbedtls-dev libasound2-dev
       - run: |
           python scripts/prepare_audio_test_deps.py
           python -m unittest discover -s tests -p test_headphone_name.py -v
           python -m unittest discover -s tests -p test_pan_scan_completion.py -v
           python -m unittest discover -s tests -p test_pan_reconnect.py -v
+          python -m unittest discover -s tests -p test_cloud_quality.py -v
+          python -m unittest discover -s tests -p test_quality_cache.py -v
       - name: Native status and playback regression
         run: |
           cc -std=c11 -O1 -Wall -Wextra -Wno-misleading-indentation -Ibuild/audio-test-deps tools/native-cloud/test_service.c build/audio-test-deps/cJSON.c build/audio-test-deps/qrcodegen.c -lm -lrt -o build/test-service
           sudo install -d -m 777 /data/rockbox-zx300/network /contents/.astrapod-zx300/cloud
           build/test-service
+          cc -std=c11 -O1 -Wall -Wextra -Wno-misleading-indentation -Ibuild/audio-test-deps tools/native-cloud/test_quality_service.c build/audio-test-deps/cJSON.c build/audio-test-deps/qrcodegen.c -lm -lrt -o build/test-quality-service
+          build/test-quality-service
+          cc -std=c11 -O2 -Wall -Wextra -Wno-misleading-indentation tools/native-cloud/player.c -lasound -lm -lpthread -lrt -o build/cloud-player
       - name: Qt 5 interaction regression
         env:
           QT_QUICK_BACKEND: software

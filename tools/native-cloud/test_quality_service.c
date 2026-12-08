@@ -1,0 +1,17 @@
+static char test_quality_path[160];
+#define CLOUD_QUALITY_FILE test_quality_path
+#define main existing_service_main
+#include "test_service.c"
+#undef main
+int main(void){
+ snprintf(test_quality_path,sizeof(test_quality_path),"/tmp/zx-quality-test-%ld",(long)getpid());unlink(test_quality_path);
+ int result=existing_service_main();assert(!result);native.queue=NULL;native.active=true;
+ assert(!strcmp(native_quality(),"default"));
+ for(unsigned i=0;i<9;i++){
+  cJSON*j=cJSON_CreateObject();cJSON_AddStringToObject(j,"command","quality");cJSON_AddStringToObject(j,"arg",cloud_quality_levels[i]);
+  assert(native_action(j));cJSON_Delete(j);assert(!strcmp(native_quality(),cloud_quality_levels[i]));
+  cJSON*s=native_state();assert(!strcmp(nstr(s,"quality"),cloud_quality_levels[i]));cJSON_Delete(s);
+ }
+ cJSON*j=cJSON_Parse("{\"command\":\"quality\",\"arg\":\"../hires\"}");assert(!native_action(j));cJSON_Delete(j);assert(!strcmp(native_quality(),"vivid"));
+ assert(cache_write(test_quality_path,"invalid"));assert(!strcmp(native_quality(),"default"));unlink(test_quality_path);puts("quality persistence and validation passed");return 0;
+}

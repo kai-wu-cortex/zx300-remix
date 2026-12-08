@@ -41,11 +41,16 @@ static struct {
  char prefetch_path[512],prefetch_id[24],prefetch_cached_id[24];unsigned prefetch_received,prefetch_total;int prefetch_status;bool prefetch_failed;pid_t player;int player_in,player_out,volume,index;
  char player_line[1024],stream_path[512],message[180];size_t player_used;
  unsigned revision,art_revision,lyric_revision,volume_revision,art_attempts;uint64_t art_retry_at,art_last_attempt;bool art_ready;char kind[24],result[131072],lrc[65536];
- char qr_bits[12000];int qr_size;unsigned elapsed,received,total;
+ char qr_bits[12000];int qr_size;unsigned elapsed,received,total,source_rate,source_bits,source_channels,output_bits;
  cJSON *queue;
 } native={.player_in=-1,.player_out=-1,.volume=31};
 static void native_line(const char *path,char *out,size_t size){out[0]=0;FILE*f=fopen(path,"r");if(!f)return;if(fgets(out,size,f))out[strcspn(out,"\r\n")]=0;fclose(f);}
 static void native_read(const char *path,char *out,size_t size){out[0]=0;FILE*f=fopen(path,"rb");if(!f)return;size_t n=fread(out,1,size-1,f);fclose(f);out[n]=0;}
+static const char*native_quality(void){static char q[32];native_line(CLOUD_QUALITY_FILE,q,sizeof(q));return cloud_quality_or_default(q);}
+static cJSON*native_source_info(const char*path,const char*id){
+ if(!strncmp(path,NCACHE "/offline/",strlen(NCACHE "/offline/"))){cJSON*m=cache_metadata(id);cJSON*q=cJSON_Duplicate(cJSON_GetObjectItemCaseSensitive(m,"quality"),true);cJSON_Delete(m);return q;}
+ return *path?cache_source_info(path):NULL;
+}
 static bool native_id(const char*s){size_t n=strlen(s);return n>0&&n<=18&&strspn(s,"0123456789")==n;}
 static const char*nstr(const cJSON*j,const char*k){cJSON*v=cJSON_GetObjectItemCaseSensitive(j,k);return cJSON_IsString(v)?v->valuestring:"";}
 static int nint(cJSON*j,const char*k){cJSON*v=cJSON_GetObjectItemCaseSensitive(j,k);return cJSON_IsNumber(v)?v->valueint:0;}
@@ -58,6 +63,7 @@ static void native_cancel(pid_t *pid){native_cancel_timeout(pid,60);}
 static pid_t native_spawn(const char *script,const char *verb,const char *arg,const char*out,const char*err){
  pid_t p=fork();if(p)return p;
  setenv("ZX300_PAN_NATIVE_UI","1",1);
+ setenv("ZX300_CLOUD_QUALITY",native_quality(),1);
  int o=open(out,O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW,0600),e=open(err,O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW,0600);
  if(o<0||e<0)_exit(126);dup2(o,1);dup2(e,2);close(o);close(e);
  int null=open("/dev/null",O_RDONLY);if(null>=0){dup2(null,0);close(null);}
@@ -73,14 +79,14 @@ static bool native_job_start(int slot,const char *kind,const char *verb,const ch
 }
 static void native_player_command(const char *cmd){if(native.player_in>=0){size_t n=strlen(cmd);if(write(native.player_in,cmd,n)!=(ssize_t)n){} }}
 static void native_remove_stream(char *path){
- if(!*path)return;if(strncmp(path,NCACHE "/stream-",strlen(NCACHE "/stream-"))){*path=0;return;}char p[540];unlink(path);snprintf(p,sizeof(p),"%s.state",path);unlink(p);snprintf(p,sizeof(p),"%s.state.next",path);unlink(p);*path=0;
+ if(!*path)return;if(strncmp(path,NCACHE "/stream-",strlen(NCACHE "/stream-"))){*path=0;return;}char p[540];unlink(path);snprintf(p,sizeof(p),"%s.state",path);unlink(p);snprintf(p,sizeof(p),"%s.state.next",path);unlink(p);snprintf(p,sizeof(p),"%s.quality",path);unlink(p);*path=0;
 }
 /* Read producer-published bytes, including the period before the first playable
  * 64 KiB. File size is sparse reservation, never download progress. */
 static int native_stream_progress(const char*path,unsigned*received,unsigned*total){
  if(!*path)return -2;char p[540];snprintf(p,sizeof(p),"%s.state",path);FILE*f=fopen(p,"r");if(!f)return -2;
  unsigned long a=0,t=0;int status=-1;int count=fscanf(f,"%lu %lu %d",&a,&t,&status);fclose(f);
- if(count!=3||!t||t>32u*1024u*1024u||a>t||status < -1||status>1)return -2;
+ if(count!=3||!t||t>CLOUD_AUDIO_MAX||a>t||status < -1||status>1)return -2;
  *received=a;*total=t;return status;
 }
 static cJSON*native_song(void);
@@ -89,7 +95,7 @@ static void native_save_audio(const char*path,const cJSON*song,int slot){
  if(native.clearing||!song||!*path||cache_saves[slot].pid||!strcmp(cache_saves[slot].path,path)||strncmp(path,NCACHE "/stream-",strlen(NCACHE "/stream-")))return;
  unsigned received=0,total=0;if(native_stream_progress(path,&received,&total)!=1||received!=total)return;
  char prefix[96];snprintf(prefix,sizeof(prefix),NCACHE "/stream-%s-",nstr(song,"id"));if(strncmp(path,prefix,strlen(prefix)))return;
- int fd=cache_open(path);if(fd<0)return;pid_t p=fork();if(!p){bool ok=cache_commit(fd,song,total);close(fd);_exit(ok?0:1);}close(fd);
+ int fd=cache_open(path);if(fd<0)return;pid_t p=fork();if(!p){cJSON*copy=cJSON_Duplicate(song,true),*q=cache_source_info(path);if(copy){cJSON_DeleteItemFromObjectCaseSensitive(copy,"quality");if(q)cJSON_AddItemToObject(copy,"quality",q);}else cJSON_Delete(q);bool ok=copy&&cache_commit(fd,copy,total);cJSON_Delete(copy);close(fd);_exit(ok?0:1);}close(fd);
  if(p>0){cache_saves[slot].pid=p;snprintf(cache_saves[slot].path,sizeof(cache_saves[slot].path),"%s",path);}
 }
 static void native_save_tick(void){
@@ -238,9 +244,9 @@ static void native_play(int index){
  bool reuse=*native.prefetch_id&&!strcmp(id,native.prefetch_id)&&!native.prefetch_failed&&prefetched!=-1&&
      (native.prefetch.pid>0||prefetched==1);
  native_cancel(&native.jobs[4].pid);
- native_stop_audio();native.index=index;native.elapsed=native.received=native.total=0;native.ended=false;native.liked=false;native.lrc[0]=0;native.lyric_revision++;
+ native_stop_audio();native.index=index;native.elapsed=native.received=native.total=0;native.source_rate=native.source_bits=native.source_channels=native.output_bits=0;native.ended=false;native.liked=false;native.lrc[0]=0;native.lyric_revision++;
  native.message[0]=0;
- char cached[512];native.offline=cache_ready(id,cached,sizeof(cached));
+ char cached[512];native.offline=(native.offline_only||native_bluetooth()||cache_matches(id,native_quality()))&&cache_ready(id,cached,sizeof(cached));
  if(native.offline){native_drop_prefetch();snprintf(native.stream_path,sizeof(native.stream_path),"%s",cached);native.waiting=true;native_stream_progress(cached,&native.received,&native.total);}
  else if(native.offline_only||native_bluetooth()){native_drop_prefetch();native.waiting=false;}
  else if(reuse){
@@ -293,6 +299,8 @@ static void native_qr(const char*text){
  native.qr_bits[n*n]=0;native.qr_size=n;
 }
 static const char*native_error(const char*s){
+ if(strstr(s,"unsupported_source_format"))return "该音源格式暂不支持，请选择其他音质";
+ if(strstr(s,"quality_request_failed"))return "音质请求失败，请重试";
  if(strstr(s,"bluetooth_scan_failed"))return "蓝牙搜索未完成，请确认耳机处于配对状态后重试";
  if(strstr(s,"audio_range_rejected"))return "音源不支持续传，请重新播放当前歌曲";
  if(strstr(s,"audio_checksum_mismatch"))return "歌曲下载校验失败，请重新下载";
@@ -358,6 +366,7 @@ static void native_tick(void){
   native.player_line[native.player_used]=0;native.player_used=0;cJSON*j=cJSON_Parse(native.player_line);
   if(j){cJSON*v=cJSON_GetObjectItem(j,"elapsed");if(cJSON_IsNumber(v)){native.elapsed=v->valueint;if(native.reconnect_deadline&&native.elapsed>native.reconnect_position+3000){native.reconnect_deadline=native.reconnect_after=0;native.reconnect_attempt=0;}}
    if(cJSON_IsTrue(cJSON_GetObjectItem(j,"transportError")))native.transport_lost=true;
+   if(nint(j,"sourceRate")>0){native.source_rate=nint(j,"sourceRate");native.source_bits=nint(j,"sourceBits");native.source_channels=nint(j,"sourceChannels");native.output_bits=nint(j,"outputBits");}
    if(cJSON_IsTrue(cJSON_GetObjectItem(j,"cacheError")))native.stream_failed=true;
    if(cJSON_IsTrue(cJSON_GetObjectItem(j,"ended"))){native.ended=true;if(cJSON_IsTrue(cJSON_GetObjectItem(j,"error")))snprintf(native.message,sizeof(native.message),native.download_recovering?"下载暂时中断，正在自动重试…":native.stream_failed?"歌曲下载中断，进度已保留，请联网后继续":"音频输出失败，请返回后重试");}cJSON_Delete(j);
   }
@@ -389,7 +398,7 @@ static void native_prefetch_tick(void){
  if(native.offline_only||native_bluetooth()||(*native.prefetch_cached_id&&!strcmp(id,native.prefetch_cached_id)))return;
  if(!native.active||!native.player||native.paused||!native_id(id)||!native_prefetch_due(native.elapsed,nint(native_song(),"duration")))return;
  if(native_stream_progress(native.stream_path,&native.received,&native.total)!=1)return;
- char cached_next[512];if(cache_ready(id,cached_next,sizeof(cached_next))){snprintf(native.prefetch_cached_id,sizeof(native.prefetch_cached_id),"%s",id);return;}
+ char cached_next[512];if(cache_matches(id,native_quality())&&cache_ready(id,cached_next,sizeof(cached_next))){snprintf(native.prefetch_cached_id,sizeof(native.prefetch_cached_id),"%s",id);return;}
  snprintf(native.prefetch_id,sizeof(native.prefetch_id),"%s",id);native.prefetch_status=-2;
  native.prefetch_failed=!native_start_stream(&native.prefetch,native.prefetch_path,sizeof(native.prefetch_path),id,"prefetch");
 }
@@ -404,6 +413,8 @@ static cJSON*native_state(void){
  cJSON_AddStringToObject(j,"panAudioStatus",native_pan_audio()&&native_pan_owned()?audio_status:"");
  char headphone[256];headphone_name("/data/rockbox-zx300/network/headphone","/data/rockbox-zx300/network/headphone-info","/tmp/zx300-pan-r22/scan.log",headphone,sizeof(headphone));
  cJSON_AddStringToObject(j,"headphoneName",headphone);
+ cJSON_AddStringToObject(j,"quality",native_quality());cJSON*q=native_source_info(native.stream_path,nstr(native_song(),"id"));if(q)cJSON_AddItemToObject(j,"sourceQuality",q);
+ cJSON_AddNumberToObject(j,"sourceRate",native.source_rate);cJSON_AddNumberToObject(j,"sourceBits",native.source_bits);cJSON_AddNumberToObject(j,"sourceChannels",native.source_channels);cJSON_AddNumberToObject(j,"outputBits",native.output_bits);
  cJSON_AddBoolToObject(j,"active",native.active);cJSON_AddBoolToObject(j,"hold",native.hold);cJSON_AddBoolToObject(j,"busy",native.jobs[0].pid!=0||native.output_resume);cJSON_AddBoolToObject(j,"outputSwitching",native.output_resume);cJSON_AddBoolToObject(j,"audioReconnecting",native.output_resume&&native.reconnect_deadline!=0);
  cJSON_AddBoolToObject(j,"downloadRecovering",native.download_recovering);cJSON_AddNumberToObject(j,"downloadAttempt",native.download_attempt);
  cJSON_AddBoolToObject(j,"thumbnailBusy",native.jobs[4].pid!=0);cJSON_AddStringToObject(j,"thumbnailId",native.thumb_id);cJSON_AddNumberToObject(j,"thumbnailRevision",native.thumb_revision);
@@ -470,6 +481,12 @@ static bool native_action(cJSON*j){
   if(bad&&native.art_ready){char file[160];snprintf(file,sizeof(file),NCACHE "/%s.jpg",arg);unlink(file);native.art_ready=false;native.art_retry_at=0;}
   if(!bad&&native.art_attempts>=3&&!native.jobs[1].pid&&now()-native.art_last_attempt>=5000){native.art_attempts=0;native.art_retry_at=0;}
   native_art_start();return true;
+ }
+ if(!strcmp(cmd,"quality")){
+  if(!cloud_quality_valid(arg)||native.clearing)return false;
+  char tmp[256];snprintf(tmp,sizeof(tmp),"%s.new",CLOUD_QUALITY_FILE);
+  if(!cache_write(tmp,arg)||rename(tmp,CLOUD_QUALITY_FILE)){unlink(tmp);snprintf(native.message,sizeof(native.message),"音质设置未保存，请重试");return false;}
+  native_drop_prefetch();native.message[0]=0;snprintf(native.kind,sizeof(native.kind),"quality");native.revision++;return true;
  }
  if(!strcmp(cmd,"toggle")){native_toggle();return true;}
  if(!strcmp(cmd,"previous")){native_play(native.index>0?native.index-1:0);return true;}
