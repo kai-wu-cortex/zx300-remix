@@ -223,6 +223,15 @@ def backup_command(tools, image):
 def backup(work, device, consent):
     require(consent, '请先勾选备份驱动和设备操作确认。')
     require(device['kind'] not in ('disconnected','unknown'), '请先识别受支持的 ZX300。')
+    old = backup_receipt(work)
+    if old and old.get('stage')=='awaiting-device':
+        check_same(old['device'], device)
+        image=Path(old['path'])
+        require(image.is_file() and image.stat().st_size==BACKUP_BYTES and file_sha(image)==old['sha256'], '之前的完整读取校验失败，请保留日志。')
+        old['stage']='verified'
+        save(work/'system-backup.json',old); save(image.parent/'receipt.json',old)
+        phase('已核验上次读取的系统备份',1,str(image))
+        return device
     tools = backup_tools()
     cancel = work/'cancel-backup'
     if cancel.exists(): cancel.unlink()
@@ -256,6 +265,9 @@ def backup(work, device, consent):
         require(child.returncode==0 and image.exists() and image.stat().st_size==BACKUP_BYTES, '备份读取未完整完成。保留日志，不会继续刷写。')
     phase('核对备份并等待设备重新连接', .93, '备份读取结束，请正常开机并恢复刚才的 USB 模式。正在核对同一台播放器。')
     digest=file_sha(image)
+    receipt={'schema':1,'stage':'awaiting-device','device':device,'path':str(image),'size':BACKUP_BYTES,'sha256':digest,'scope':'WBRt system region; not full media; no restore test performed'}
+    save(work/'system-backup.json',receipt);save(target/'receipt.json',receipt)
+    (target/'SHA256SUMS').write_text(digest+'  system-region.bin\n',encoding='ascii')
     deadline=time.monotonic()+900
     actual=None
     while time.monotonic()<deadline:
@@ -310,6 +322,8 @@ def install(work,request,resume=False):
         finish_adb(work,state,shared.full.FullDevice(d['serial'],str(adb())));return
     require(not resume,'此工作目录没有可继续的安装事务。')
     d=detect();show_device(d);ensure_stock(d,request.get('stock_confirmed'))
+    if d.get('mode')=='adb':
+        shared.full.check(shared.full.FullDevice(d['serial'],str(adb())))
     if backup_receipt(work) and backup_receipt(work).get('stage')=='verified': validate_backup(work,d)
     else: d=backup(work,d,request.get('driver_consent'))
     ensure_stock(d,request.get('stock_confirmed'));backupdir=validate_backup(work,d)

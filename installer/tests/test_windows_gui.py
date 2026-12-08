@@ -66,6 +66,23 @@ class WindowsGUI(unittest.TestCase):
             with self.assertRaises(ValueError):w.install(Path(tmp),{'confirmed':True,'driver_consent':True})
             run.assert_not_called()
 
+    def test_completed_backup_reconnect_does_not_read_again(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(w,'phase'),patch.object(w,'BACKUP_BYTES',7),patch.object(w,'backup_tools') as tools:
+            root=Path(tmp);p=root/'image';p.write_bytes(b'fixture')
+            d={'kind':'stock','identity':'same','model_id':'0x23000004'}
+            w.save(root/'system-backup.json',{'stage':'awaiting-device','device':d,'path':str(p),'sha256':w.file_sha(p)})
+            self.assertEqual(w.backup(root,d,True),d)
+            tools.assert_not_called();self.assertEqual(w.backup_receipt(root)['stage'],'verified')
+
+    def test_adb_driver_targets_only_adb_id(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(w,'phase'),patch.object(w,'backup_tools',return_value={'wdi-simple.exe':Path('wdi.exe')}),patch.object(w,'cmd',return_value=''),patch.object(w.subprocess,'run') as run:
+            run.return_value.returncode=0
+            w.prepare_adb_driver(Path(tmp))
+            args=run.call_args.args[0]
+            self.assertEqual(args[args.index('--vid')+1],'0x054C')
+            self.assertEqual(args[args.index('--pid')+1],'0x0B8B')
+            self.assertNotIn('--iid',args)
+
     def test_old_w1_transaction_cannot_be_reused_for_stock(self):
         with tempfile.TemporaryDirectory() as tmp,patch.object(w.shared,'run') as run:
             root=Path(tmp);w.save(root/'setup-state.json',{'schema':1,'stage':'waiting-adb','token':'a'*64,'model':'0x23000004'})

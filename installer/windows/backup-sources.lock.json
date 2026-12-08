@@ -1,0 +1,23 @@
+[
+  {
+    "repo": "unknown321/wbrt",
+    "ref": "1841082c9ee674666fe548477f761bb97e830ea0",
+    "url": "https://codeload.github.com/unknown321/wbrt/tar.gz/1841082c9ee674666fe548477f761bb97e830ea0",
+    "file": "wbrt.tar.gz",
+    "sha256": "568df019b7802dd77e7a20d3d7d6fa54959ee03cf310d4365c429a97310b016a"
+  },
+  {
+    "repo": "pbatard/libwdi",
+    "ref": "30df0c0e051b0132c4b9ebed8c054bc8eb3aaaec",
+    "url": "https://codeload.github.com/pbatard/libwdi/tar.gz/30df0c0e051b0132c4b9ebed8c054bc8eb3aaaec",
+    "file": "libwdi.tar.gz",
+    "sha256": "b0ff6b4e270b808f24db8e448c2d6dc156fceb720fd57a73912d626602bab30c"
+  },
+  {
+    "repo": "unknown321/mediatek_flash_tool",
+    "ref": "v0.1.7",
+    "url": "https://codeload.github.com/unknown321/mediatek_flash_tool/tar.gz/v0.1.7",
+    "file": "mediatek_flash_tool.tar.gz",
+    "sha256": "f8396c3d9ae234764bb6e6e66494180c0f0a1852dc1e4132a58a26bf1c6179c8"
+  }
+]
