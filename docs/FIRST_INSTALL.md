@@ -2,6 +2,8 @@
 
 版本：安装器/指南 0.4.2，核心包 0.4.0（验证限制见 [发布说明](RELEASE_0.4.2.md)）。这是两阶段首次安装方案：上游 Wampy 提供启动环境，本项目安装完整应用层。**不是 Sony 签名整机固件，也不是双击一次即可完成的官方升级包。**
 
+**Windows 普通用户优先使用 [v0.5.0 图形向导](ONE_CLICK.md)**，它整合下文备份、Wampy、ADB 和 Remix 步骤；以下命令供高级 CLI 和 Mac 分阶段路线使用。
+
 ## 支持边界
 
 默认路线：**备份 → 原厂 Sony 系统 → Wampy v1.14.1（stock / NW-ZX300）→ 开启 ADB 并重启 → ZX300 Remix**。Walkman One 不是前提，原厂用户不需要为 Remix 刷第三方基础固件。Wampy v1.14.1 的[官方支持表](https://github.com/unknown321/wampy/blob/v1.14.1/README.md#device-support)明确列出 ZX300 支持 Stock 与 WalkmanOne；已有 Walkman One 的用户见[可选路线](WALKMAN_ONE.md)。
@@ -34,7 +36,7 @@ prepare 只校验、复制内置的 Wampy 安装/卸载文件与完整应用包�
 
 按 [Wampy 官方备份说明](https://github.com/unknown321/wampy/blob/master/BACKUP.md)，使用 [WBRt](https://github.com/unknown321/wbrt)（Windows）或其指向的 MediaTek 备份工具，保存自己设备的完整备份并执行工具提供的验证。把备份复制到电脑和另一存储位置；同时备份内部存储中的音乐文件。
 
-本项目不自动操作 MediaTek USB 驱动、下载模式或 WBRt 交互，也不会从另一台机器复制 NVP、序列号、校准数据。未完成可恢复的原厂备份时不要继续首次引导。这里是人工步骤，并非本安装器已经备份了原厂全部分区。
+Windows v0.5.0 GUI 已整合 MediaTek 备份驱动和 WBRt 只读备份，实体按键进入备份模式仍需用户操作。其 2,885,156,864 字节系统区域备份不是完整音乐库，也不等于已实测可恢复。CLI 路线仍按上游工具另行备份，不会从另一台机器复制 NVP、序列号或校准数据。
 
 ## 3. 安装固定版本 Wampy
 

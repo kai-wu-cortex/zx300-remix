@@ -17,6 +17,8 @@ full=importlib.util.module_from_spec(spec);spec.loader.exec_module(full)
 CORE={'url': 'https://github.com/kai-wu-cortex/zx300-remix/releases/download/v0.4.0/zx300-remix-core-0.4.0.zip', 'sha256': '5de67fafc6a35d1f54d2e037682b167c669b5ac955cc32c321a3ec986203a1bd'}
 SCSI={'url':'https://www.rockbox.org/realwiki/pub/Main/SonyNWDestTool/scsitool-nwz-v27.exe','sha256':'71893c46299d0465cad41c8dcd4fcf630e003e578648b32512760ef4a43e284a'}
 UPG_SHA='0e1a4ccc1b2970e63551fb20e802df058e0c3cc3633aee2650346dccd62e981b'
+STOCK_UPG_SHA='563184a7d667af9e90ac707b614c3c826a73f8c838179c078d092367f0181391'
+STATE_OBSERVER=None
 TOKEN_FILE='.zx300-remix-setup-token'
 STAGES={'prepared','staged','trigger-attempted','waiting-adb','ready','installing','installed','activation-requested','verified'}
 
@@ -25,12 +27,14 @@ def save(path,state):
  with p.open('w',encoding='utf-8') as f:
   json.dump(state,f,indent=2);f.flush();os.fsync(f.fileno())
  os.replace(p,path)
+ if STATE_OBSERVER:STATE_OBSERVER(state)
 
 def load(path):
  s=json.loads(path.read_text(encoding='utf-8'))
  require(s.get('schema')==1 and s.get('stage') in STAGES,'Invalid setup journal')
  require(re.fullmatch('[0-9a-f]{64}',s.get('token','')),'Invalid setup token')
  require(s.get('model') in MODEL_IDS,'Invalid journal model')
+ require(s.get('base','walkman-one') in ('stock','walkman-one'),'Invalid journal base')
  return s
 
 def command(args):
@@ -50,15 +54,15 @@ def usb_serial(tool,drive):
  require(len(values)==1,'Cannot bind the USB device serial; refusing upgrade.')
  return values[0]
 
-def volume(value=None):
+def volume(value=None,base="walkman-one"):
  require(sys.platform=='win32','Automatic mass-storage bootstrap currently supports Windows only.')
  if value:
   require(re.fullmatch(r'[A-Za-z]:[\\/]?',value),'Expected a drive letter such as E:')
   candidates=[Path(value[:2]+'\\')]
  else:
   candidates=[Path(chr(c)+':\\') for c in range(65,91) if ctypes.windll.kernel32.GetLogicalDrives() & (1<<(c-65))]
- candidates=[p for p in candidates if (p/'MUSIC').is_dir() and (p/'CFW').is_dir()]
- require(len(candidates)==1,'Connect exactly one Walkman One internal storage volume (MUSIC and CFW folders), or use --drive E:.')
+ candidates=[p for p in candidates if (p/'MUSIC').is_dir() and ((p/'CFW').is_dir() if base=='walkman-one' else not (p/'CFW').exists())]
+ require(len(candidates)==1,'Connect exactly one compatible internal storage volume. Stock installation refuses CFW markers; do not delete them to bypass detection.')
  return candidates[0]
 
 def flush_volume(drive):
@@ -72,13 +76,14 @@ def flush_volume(drive):
  try:require(k.FlushFileBuffers(h),'USB volume flush failed; upgrade was not triggered.')
  finally:k.CloseHandle(h)
 
-def overlay(destination):
+def overlay(destination,base="walkman-one"):
  with open(destination,'wb') as raw, gzip.GzipFile(filename='',fileobj=raw,mode='wb',mtime=0) as compressed, tarfile.open(fileobj=compressed,mode='w') as tar:
   for name in ['run.sh','enable-adb.sh']:
-   data=(HERE/'bootstrap'/name).read_bytes();m=tarfile.TarInfo(name);m.size=len(data);m.mode=0o755
+   source='run-stock.sh' if name=='run.sh' and base=='stock' else name
+   data=(HERE/'bootstrap'/source).read_bytes();m=tarfile.TarInfo(name);m.size=len(data);m.mode=0o755
    tar.addfile(m,io.BytesIO(data))
 
-def prepare(out,core):
+def prepare(out,core,base="walkman-one"):
  cache=out/'downloads';cache.mkdir(exist_ok=True)
  if offline.enabled():
   if core:require(file_sha(core)==CORE['sha256'],'Core does not match this release')
@@ -87,18 +92,18 @@ def prepare(out,core):
   core=Path(core) if core else download(CORE['url'],CORE['sha256'],cache)
   require(file_sha(core)==CORE['sha256'],'This bootstrap requires the pinned core package for this release')
   target=prepare_cached(core,out,cache)
- lock=json.loads((HERE/'first_install/bootstrap.lock.json').read_text())['walkman-one']
+ lock=json.loads((HERE/'first_install/bootstrap.lock.json').read_text())[base]
  for role in ['install','uninstall']:
   s=lock[role];src=download(s['url'],s['sha256'],cache)
   if role=='install':
    with tarfile.open(src) as tar:
     members=[m for m in tar.getmembers() if m.name=='NW_WM_FW.UPG']
     require(len(members)==1 and members[0].isfile() and members[0].size<128*1024*1024,'Unexpected upstream archive')
-    data=tar.extractfile(members[0]).read();require(hashlib.sha256(data).hexdigest()==UPG_SHA,'UPG hash mismatch')
+    data=tar.extractfile(members[0]).read();require(hashlib.sha256(data).hexdigest()==(STOCK_UPG_SHA if base=='stock' else UPG_SHA),'UPG hash mismatch')
     (out/'NW_WM_FW.UPG').write_bytes(data)
   else:shutil.copy2(src,out/s['name'])
  tool=out/'scsitool.exe';shutil.copy2(download(SCSI['url'],SCSI['sha256'],cache),tool)
- overlay(out/'userdata.tar.gz')
+ overlay(out/'userdata.tar.gz',base)
  return target,tool
 
 def stage_files(root,out,token):
@@ -123,6 +128,7 @@ def wait_adb(adb,state,timeout):
     # Only read commands until the staged challenge and physical model match.
     require(d.shell('cat /contents/'+TOKEN_FILE)==state['token'],'Different device')
     require(full.check(d)==state['model'],'Physical model changed')
+    if state.get('base')=='stock':d.shell('test ! -f /opt2/stock/conf_bk')
     d.shell_timeout=900
     return d
    except (ValueError,subprocess.SubprocessError):pass
@@ -153,29 +159,32 @@ def run(a):
  out=a.work_dir.expanduser().resolve();out.mkdir(parents=True,exist_ok=True)
  journal=out/'setup-state.json'
  state=load(journal) if journal.exists() else None
+ base=getattr(a,'base','walkman-one')
+ require(base in ('stock','walkman-one'),'Invalid base')
+ if state:require(state.get('base','walkman-one')==base,'This journal belongs to a different firmware route; preserve it for recovery')
  if state and state['stage']=='verified':print('This setup already completed. No changes made.');return
- target,tool=prepare(out,a.core)
+ target,tool=prepare(out,a.core,base)
  if not state:
-  root=volume(a.drive);drive=str(root)[:2];mid=model(tool,drive)
+  root=volume(a.drive,base);drive=str(root)[:2];mid=model(tool,drive)
   identity=usb_serial(tool,drive)
   for n in ['.wiliwili-zx300','.astrapod-zx300','ZX300-Remix-Backups','ZX300-Remix-Bootstrap-Backup']:
    require(not (root/n).exists(),'An existing Remix/bootstrap environment is present; use its existing updater or resume its setup journal.')
   backup=a.stock_backup
   if not backup and a.interactive:backup=Path(input('Path to your completed stock/WBRt backup folder: ').strip().strip('"'))
   require(backup is not None and backup.is_dir() and any(p.is_file() and p.stat().st_size>0 for p in backup.rglob('*')),'An existing stock backup folder is required. This program cannot certify its restorability.')
-  print('Plan:',MODEL_IDS[mid],drive,'Walkman One -> Wampy v1.14.1 -> Remix -> activation reboot. The upstream updater writes the boot image.')
+  print('Plan:',MODEL_IDS[mid],drive,base+' -> Wampy v1.14.1 -> Remix -> activation reboot. The upstream updater writes the boot image.')
   if not a.apply:print('Read-only device preflight complete. Add --apply to install.');return
   if a.interactive:require(input('Keep USB connected. Type INSTALL to proceed: ').strip()=='INSTALL','Cancelled')
-  state={'schema':1,'stage':'prepared','token':os.urandom(32).hex(),'model':mid,'drive':drive,'usb_serial':identity,'stock_backup':str(backup.resolve()),'bundle_sha256':file_sha(target)}
+  state={'schema':1,'base':base,'stage':'prepared','token':os.urandom(32).hex(),'model':mid,'drive':drive,'usb_serial':identity,'stock_backup':str(backup.resolve()),'bundle_sha256':file_sha(target)}
   save(journal,state)
  require(a.apply,'Use --apply to resume this transaction; it will never automatically retry a firmware trigger.')
  require(state['bundle_sha256']==file_sha(target),'Prepared full bundle changed')
  if state['stage']=='prepared':
-  root=volume(state['drive']);require(model(tool,state['drive'])==state['model'],'Different USB model')
+  root=volume(state['drive'],base);require(model(tool,state['drive'])==state['model'],'Different USB model')
   require(usb_serial(tool,state['drive'])==state['usb_serial'],'Different USB device')
   stage_files(root,out,state['token']);state['stage']='staged';save(journal,state)
  if state['stage']=='staged':
-  root=volume(state['drive']);require(model(tool,state['drive'])==state['model'],'Different USB model')
+  root=volume(state['drive'],base);require(model(tool,state['drive'])==state['model'],'Different USB model')
   require(usb_serial(tool,state['drive'])==state['usb_serial'],'Different USB device')
   require((root/TOKEN_FILE).read_text()==state['token'],'Different player/token')
   for n in ['NW_WM_FW.UPG','userdata.tar.gz']:require(file_sha(root/n)==file_sha(out/n),'Staged file changed')

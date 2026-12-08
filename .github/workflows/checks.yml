@@ -24,13 +24,20 @@ jobs:
       - run: python installer/setup_walkman_one.py --help
       - run: python -m compileall -q installer
       - run: python -m unittest discover -s installer/tests -p test_windows_bundle.py -v
+      - run: python -m unittest discover -s installer/tests -p test_windows_gui.py -v
       - name: Build bundled Windows release
         run: python scripts/package_windows.py
       - name: Test shipped entry point without system Python or ADB
         shell: powershell
-        run: scripts/test_windows_bundle.ps1 -Archive dist/0.4.2/zx300-remix-windows-x64-0.4.2.zip
+        run: scripts/test_windows_bundle.ps1 -Archive dist/0.5.0/zx300-remix-windows-x64-0.5.0.zip
       - uses: actions/upload-artifact@v4
         with:
           name: windows-portable-installer
-          path: dist/0.4.2/
+          path: dist/0.5.0/
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-gui-preview
+          path: ${{ runner.temp }}/zx300-windows-gui.png
+          if-no-files-found: warn

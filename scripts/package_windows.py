@@ -20,7 +20,8 @@ from first_install.archive import download, file_sha
 
 sys.path.insert(0, str(ROOT / 'scripts'))
 from offline_payload import stage_offline
-VERSION = '0.4.2'
+from windows_gui import stage_gui
+VERSION = '0.5.0'
 
 
 def extract_runtime(archive, destination, selected=None):
@@ -55,17 +56,18 @@ def build(out, cache):
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, dest)
         stage_offline(stage)
+        backup_lock = stage_gui(stage, cache)
         python = stage / 'runtime/python'
         extract_runtime(archives['python'], python)
         # Keep embedded isolation: no site initialization, user packages or CWD.
         (python / lock['python']['path_file']).write_text(lock['python']['stdlib'] + '\n.\n../../installer\n', encoding='ascii')
         extract_runtime(archives['adb'], stage / 'runtime/adb', {'platform-tools/' + n: n for n in lock['adb']['members']})
-        for required in ('Install-Walkman-One.cmd', 'installer/bundled_entry.py', 'installer/windows/Start-Setup.ps1', 'runtime/python/LICENSE.txt', 'runtime/adb/NOTICE.txt'):
+        for required in ('Install-Walkman-One.cmd', 'installer/bundled_entry.py', 'installer/windows/Start-Setup.ps1', 'runtime/python/LICENSE.txt', 'runtime/adb/NOTICE.txt', 'ZX300-Remix-Installer.exe', 'installer/windows_backend.py', 'installer/bootstrap/run-stock.sh', 'LICENSES/WBRT.txt'):
             if not (stage / required).is_file():
                 raise ValueError('Missing build input: ' + required + '; add new source files to git before packaging')
         manifest = {'schema': 1, 'version': VERSION, 'target': 'windows-x64',
                     'source_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
-                    'upstream': lock,
+                    'upstream': lock, 'backup_upstream': backup_lock,
                     'files': {p.relative_to(stage).as_posix(): file_sha(p) for p in sorted(stage.rglob('*')) if p.is_file()}}
         (stage / 'runtime-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
         archive = out / ('zx300-remix-windows-x64-' + VERSION + '.zip')

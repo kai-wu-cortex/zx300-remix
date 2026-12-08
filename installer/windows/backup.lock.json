@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "url": "https://github.com/unknown321/wbrt/releases/download/v1.0.9/walkman-backup-restore-tool.v1.0.9.exe",
+  "sha256": "5c376c53190800eccb7413e0c242e529f201abcf1c83c1878226f3e26c9ea5ad",
+  "upstream_commit": "1841082c9ee674666fe548477f761bb97e830ea0",
+  "scope_bytes": 2885156864,
+  "members": {
+    "wdi-simple.exe": "f41154f97bf58656cfbcd623d67f1d80f7261fe279b39f214478475b462d2a4c",
+    "flash_tool.exe": "84ca8686154afb51aef65e2460e030dd8d6cdf02690bbc9edb35d5fbc693c45f",
+    "DA.bin": "66d9e1c1263a9de49513e36bb87bbf1349283bc33a5f1ff3e7f4697a597f95fa"
+  }
+}

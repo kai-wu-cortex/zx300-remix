@@ -25,6 +25,11 @@ def main():
             before = shared.file_sha(stock / 'zx300-remix-full.zip')
             shared.full.prepare('stock', None, stock, root / 'empty-download-cache')
             assert before == shared.file_sha(stock / 'zx300-remix-full.zip')
+            gui = root / 'stock-gui'; gui.mkdir()
+            gui_full, gui_tool = shared.prepare(gui, None, 'stock')
+            shared.inspect(gui_full)
+            assert shared.file_sha(gui / 'NW_WM_FW.UPG') == shared.STOCK_UPG_SHA
+            assert shared.file_sha(gui_tool) == shared.SCSI['sha256']
             w1 = root / 'walkman-one'; w1.mkdir()
             full, tool = shared.prepare(w1, None)
             shared.inspect(full)

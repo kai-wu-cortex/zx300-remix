@@ -23,6 +23,13 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Double-click entry/runtime self-test failed with isolated PATH' }
         & .\runtime\python\python.exe -I .\installer\offline_self_test.py
         if ($LASTEXITCODE -ne 0) { throw 'Offline preparation attempted network or failed' }
+        $gui = Join-Path $root 'ZX300-Remix-Installer.exe'
+        $shot = Join-Path $env:RUNNER_TEMP 'zx300-windows-gui.png'
+        $guiTest = Start-Process -FilePath $gui -ArgumentList @('--ui-smoke-test', $shot) -PassThru
+        if (-not $guiTest.WaitForExit(45000)) { $guiTest.Kill(); throw 'GUI smoke test timed out' }
+        if ($guiTest.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $shot)) { throw 'GUI smoke test failed' }
+        & .\runtime\python\python.exe -I -B -m unittest discover -s .\installer\tests -p test_windows_gui.py -v
+        if ($LASTEXITCODE -ne 0) { throw 'GUI backend tests failed in embedded runtime' }
         $dll = Join-Path $root 'runtime\adb\AdbWinApi.dll'
         $original = [IO.File]::ReadAllBytes($dll)
         [IO.File]::WriteAllBytes($dll, [byte[]]@(0, 1, 2))

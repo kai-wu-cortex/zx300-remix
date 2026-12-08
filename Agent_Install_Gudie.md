@@ -1,6 +1,6 @@
 # ZX300 Remix：Agent 安装指南
 
-适用版本：**安装器/指南 v0.4.2，核心包 v0.4.0**。文件名按项目约定保留为 `Agent_Install_Gudie.md`。
+适用版本：**Windows GUI v0.5.0，Mac / CLI v0.4.2，核心包 v0.4.0**。文件名按项目约定保留为 `Agent_Install_Gudie.md`。
 
 本指南供 Codex、Claude Code、Cursor Agent、OpenCode、GitHub Copilot Agent 等具有本地终端或桌面操作能力的 Agent 使用，不依赖某一种 harness 的专有 API。目标是让 Agent 完成环境检查、下载校验、安装、启动验证和必要的恢复，并在需要实体操作时准确交接给用户。
 
@@ -12,7 +12,7 @@
 
 ```text
 请按 kai-wu-cortex/zx300-remix 仓库根目录的 Agent_Install_Gudie.md，
-协助我在自己的 ZX300 上按 v0.4.2 指南安装全部公开功能（复用 v0.4.0 core）。
+协助我在自己的 ZX300 上按 Windows v0.5.0 / Mac 与 CLI v0.4.2 指南安装全部公开功能（复用 v0.4.0 core）。
 
 默认保留原厂 Sony 系统，不要要求我先刷 Walkman One。
 先检查本机系统、设备当前固件、原厂备份、Wampy/ADB 和是否已有 Remix，
@@ -46,8 +46,8 @@
 
 | 当前状态 | 支持的路线 | 不能跳过的条件 |
 | --- | --- | --- |
-| Windows 10/11 x64，原厂 Sony 系统 | A：原厂 Wampy 引导后，包内 Python/ADB 安装 Remix | 原厂备份、Wampy v1.14.1、开启 ADB 后正常重启 |
-| 已装 Walkman One，Windows 且尚无 Wampy/ADB | 可选 W1 自动入口，见 ONE_CLICK.md 后半部分 | 原厂备份、MUSIC/CFW、管理员权限；不适用于原厂 |
+| Windows 10/11 x64，原厂 Sony 系统 | A：图形向导整合备份、Wampy、ADB、Remix | 按提示操作实体备份按键 |
+| 已装 Walkman One，Windows 且尚无 Wampy/ADB | 新 GUI 提示先 StockRevert 恢复原厂 | 匹配固件的恢复包；旧事务使用 WINDOWS_LEGACY.md |
 | macOS 13+，已有匹配 Wampy v1.14.1 和 root USB ADB | B：Mac 图形安装器；终端 Agent 也可选 C | 原厂备份、关闭大容量存储 |
 | Windows/macOS/Linux，已有匹配 Wampy 和 root ADB | C：分阶段 CLI | Python 3.10+、ADB，或正确使用已打包的运行时 |
 | 未备份，或原厂/Walkman One 尚无 Wampy/ADB | 先完成第 5 节 | 不能直接写入 Remix |
@@ -63,11 +63,11 @@
 
 ## 4. 获取并校验固定版本
 
-发布地址：[v0.4.2](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.2)。下载该页面的附件，不把 GitHub 自动生成的 `Source code.zip` 当安装包。
+Windows GUI：[v0.5.0](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.5.0)。Mac / CLI：[v0.4.2](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.2)。下载该页面的附件，不把 GitHub 自动生成的 `Source code.zip` 当安装包。
 
 | 路线 | 下载文件 |
 | --- | --- |
-| A：Windows 原厂 | `zx300-remix-windows-x64-0.4.2.zip`（完整离线） |
+| A：Windows 原厂 | `zx300-remix-windows-x64-0.5.0.zip`（完整离线） |
 | B：Mac | `zx300-remix-macos-universal-0.4.2.zip` |
 | C：CLI | `zx300-remix-tools-0.4.2.zip`（完整应用及引导文件；CLI 仍需主机 Python/ADB） |
 | 所有路线 | 同一 Release 的 `SHA256SUMS` 与 `VALIDATION.json` |
@@ -79,7 +79,7 @@ Windows/Mac 完整 ZIP 内置 Python、ADB、完整应用、ARM 运行库及 Wam
 Windows PowerShell 示例，在下载目录执行：
 
 ```powershell
-$Package = 'zx300-remix-windows-x64-0.4.2.zip'
+$Package = 'zx300-remix-windows-x64-0.5.0.zip'
 $MatchesForFile = @(Get-Content -LiteralPath '.\SHA256SUMS' | Where-Object { $_ -match ('^[0-9a-fA-F]{64}\s+' + [regex]::Escape($Package) + '$') })
 if ($MatchesForFile.Count -ne 1) { throw 'Missing or ambiguous checksum entry' }
 $Expected = ($MatchesForFile[0] -split '\s+')[0]
@@ -92,7 +92,9 @@ Mac 使用 `shasum -a 256 "文件名.zip"`，Linux 使用 `sha256sum "文件名.
 
 校验通过后完整解压；不要在 ZIP 内运行，不要只取一个 EXE/CMD。阅读 `VALIDATION.json` 的限制，区分构建自检、模拟事务测试与实机验证。
 
-## 5. 原厂备份与上游引导
+## 5. CLI / Mac 的原厂备份与上游引导
+
+Windows GUI 已整合本节流程，直接看第 6 节。GUI 校验系统区域备份长度、SHA256 和设备身份；它不包含完整音乐库，不代表已实测恢复。
 
 此阶段没有跨平台、全无人值守的自动化承诺。Agent 应协助用户完成并记录结果，不能在尚未完成时标记“已备份”。
 
@@ -106,11 +108,11 @@ Mac 使用 `shasum -a 256 "文件名.zip"`，Linux 使用 `sha256sum "文件名.
 
 ## 6. 路线 A：Windows 原厂系统（内置 Python/ADB）
 
-按 [Windows 默认流程](docs/ONE_CLICK.md)的第 1–4 节执行。完整解压 Windows 包后运行 `runtime\python\python.exe -I installer\bundled_entry.py --self-test`；自检不发送 USB 指令。使用内置 Python 执行 `first_install.py prepare --base stock`。
+完整解压 Windows v0.5.0 ZIP，打开 `ZX300-Remix-Installer.exe`。在界面识别设备、选择工作目录，然后点击“备份并安装 Remix”。向导读取和校验系统区域备份后安装原厂 Wampy、自动开启 USB ADB，再安装 Remix。实体备份按键和系统授权由用户完成，不要求普通用户输入命令。详细说明见 [ONE_CLICK.md](docs/ONE_CLICK.md)。
 
-先运行 prepared 中的 Wampy EXE 完成第 5 节上游引导，再使用第 7 节 C 的 doctor → dry-run → install → 正常重启 → verify。Windows 命令的完整写法见 ONE_CLICK.md，不需要另装 Python/ADB，不需要 CFW 文件夹。
+Walkman One / CFW 标记会阻止直接安装，须先用匹配的 StockRevert 恢复原厂。不要运行旧 W1 CMD 绕过新向导。旧 W1 事务仅按 [WINDOWS_LEGACY.md](docs/WINDOWS_LEGACY.md) 恢复，不能转成原厂事务。
 
-**不要在原厂设备上运行 `Install-Walkman-One.cmd`、`setup_walkman_one.py` 或未带 `--self-test` 的 `bundled_entry.py`。** 这三个现有入口使用 Walkman One 专用引导包。若设备已安装 Walkman One 且尚无 Wampy/ADB，才转 [可选 W1 流程](docs/ONE_CLICK.md#可选已经使用-walkman-one-的自动引导路线)；此流程仍保留 UAC、MUSIC/CFW、实际机型和备份检查，不可伪造标记绕过。
+中断后选择原工作目录点“继续上次安装”；Remix 写入未完成时点“回退 Remix”。Windows GUI 工作目录至少 5 GiB 空闲空间，另预留解压空间；保留系统备份、Remix 备份、安装记录与日志。干净原厂设备的完整刷写仍待实机验证。
 
 ## 7. 路线 B/C：已有 Wampy 与 root ADB
 

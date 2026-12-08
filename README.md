@@ -2,7 +2,7 @@
 
 Sony Walkman ZX300 系列的社区适配工程：保留 Sony 原生界面，加入网易云音乐、手机蓝牙网络共享、wiliwili，以及可切换的 AstraPod / Rockbox 播放体验。
 
-**v0.4.2 改为完整离线安装包：Python/ADB、全部 ARM 运行库、Wampy 引导与卸载文件均已内置，继续使用已校验的 v0.4.0 应用核心**：原厂机先使用固定版本 Wampy 引导，再安装全部应用组件；也提供 Walkman One 引导选项。包含机型/接口检查、电脑与机上备份、回退和紧急禁用。
+**Windows v0.5.0 新增图形化离线安装向导**：双击 EXE，在界面内完成固件识别、系统区域备份、Wampy、自动开启 ADB、Remix 安装与回退。检测到 Walkman One 会提示先恢复原厂。Mac / CLI 仍为 v0.4.2，应用核心均为 v0.4.0。
 
 这是社区正式 Release（非预发布），但**尚未完成干净原厂设备的端到端安装实测**。接受三个 ZX300 系列型号 ID 还不等于所有固件兼容；接口哈希不匹配会停止。不提供 Sony 签名整机镜像。
 
@@ -32,7 +32,9 @@ v0.4.0 已包含 [Sony 蓝牙耳机输出与锁屏播放](docs/BLUETOOTH_AUDIO.m
 
 新增 [macOS 图形化安装器](docs/MACOS.md)：内置 Python/ADB，支持 Apple Silicon 与 Intel，提供设备检查、离线包校验、备份、安装、重启验证和恢复界面。**目前要求已完成 Wampy 引导并开启 root ADB；原厂系统即可，不要求 Walkman One；Mac 版尚不能从无 Wampy/ADB 的 USB 大容量存储状态完成首次引导。**
 
-[Windows 安装包（内置 Python/ADB）](docs/ONE_CLICK.md)：下载 [v0.4.2 Windows x64 ZIP](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.2)，完整解压。原厂用户先安装 Wampy，再使用包内 Python/ADB 执行下述 Remix 安装步骤，无需配置 PATH。`Install-Walkman-One.cmd` 仅用于**已经安装 Walkman One** 的可选自动引导路线，原厂用户不要运行它。
+[Windows 图形化安装器](docs/ONE_CLICK.md)：下载 [v0.5.0 Windows x64 ZIP](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.5.0)，完整解压后双击 **ZX300-Remix-Installer.exe**。Python、ADB、备份与驱动组件、Wampy 和 ARM 运行库均已内置，无须敲命令。按界面提示操作实体键进入备份模式。
+
+Windows 普通用户使用上面的向导。以下命令为高级 CLI / Mac 的分阶段流程。
 
 默认流程：**备份 → 原厂 Sony 系统安装 Wampy v1.14.1 → 开启 ADB 并重启 → 安装 ZX300 Remix**。不需要刷 Walkman One。依据 [Wampy 官方 ZX300 支持表](https://github.com/unknown321/wampy/blob/v1.14.1/README.md#device-support)，原厂与 Walkman One 均受支持。按 [完整安装说明](docs/FIRST_INSTALL.md)操作；只有已使用 Walkman One 的用户才走[可选路线](docs/WALKMAN_ONE.md)。从 [v0.4.2 Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.2) 下载所用平台的完整离线 ZIP 和校验表（无需单独下载 core）：
 
