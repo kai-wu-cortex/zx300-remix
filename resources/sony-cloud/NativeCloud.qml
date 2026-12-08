@@ -133,7 +133,7 @@ Rectangle {
  property var sourceBadge:sourceBadgeStyle()
  // Shared text-only badge with a tonal rim in the source quality's color.
  Component {id:qualityBadge
-  Rectangle {property var design:parent.badgeStyle;width:132;height:24;radius:5
+  Rectangle {property var design:parent.badgeStyle;width:88;height:24;radius:5
    property color ink:design.ink
    property bool premium:design.tier>=3
    property bool master:design.tier>=6
@@ -145,7 +145,7 @@ Rectangle {
    }
    Rectangle {x:1;y:1;width:parent.width-2;height:parent.height-2;radius:4;color:"#292a2f"}
    Accessible.role:Accessible.StaticText;Accessible.name:"实际音源："+design.label
-   Text {objectName:parent.parent.objectName+"Text";x:8;y:0;width:116;height:24;verticalAlignment:Text.AlignVCenter;horizontalAlignment:Text.AlignHCenter;font.family:app.uiFont;font.pixelSize:14;font.bold:true;color:design.ink;text:design.label}
+   Text {objectName:parent.parent.objectName+"Text";x:6;y:0;width:76;height:24;verticalAlignment:Text.AlignVCenter;horizontalAlignment:Text.AlignHCenter;font.family:app.uiFont;font.pixelSize:14;font.bold:true;color:design.ink;text:design.label}
   }
  }
  function headphoneStatus(){
@@ -549,7 +549,7 @@ Rectangle {
     }
     Text {font.family:app.uiFont;x:app.coverList?230:80;y:app.coverList?38:17;width:app.coverList?230:272;text:modelData.name;textFormat:Text.PlainText;color:primary;font.pixelSize:app.coverList?22:23;font.bold:app.coverList||modelData.id===song.id;elide:Text.ElideRight}
     Text {font.family:app.uiFont;x:app.coverList?230:80;y:app.coverList?76:54;width:app.coverList?230:272;text:modelData.artist;color:secondary;font.pixelSize:18;elide:Text.ElideRight}
-    Loader {objectName:"CloudCachedBadge"+index;visible:listing==="cached";active:visible;x:app.coverList?230:80;y:app.coverList?102:80;width:132;height:24;sourceComponent:qualityBadge;property var badgeStyle:app.sourceBadgeStyle(modelData.quality||{})}
+    Loader {objectName:"CloudCachedBadge"+index;visible:listing==="cached";active:visible;x:app.coverList?230:80;y:app.coverList?102:80;width:88;height:24;sourceComponent:qualityBadge;property var badgeStyle:app.sourceBadgeStyle(modelData.quality||{})}
     Rectangle {x:app.coverList?172:80;y:parent.height-1;width:parent.width-x;height:1;color:line}
     MouseArea {id:rowHit;objectName:"CloudTrackRow"+index;anchors.fill:parent;enabled:(page!=="headphones"&&page!=="network")||(!pending&&!sessionData.busy&&!scanBusy);onClicked:{if((page==="network"||page==="headphones"))action(page==="headphones"?"select-headphone":"select-phone",modelData.id);else if(page==="queue"){action("play","",{queue:rows,index:index,offline:player.offlineOnly===true});go("player","正在播放");}else playAt(index);}onPressAndHold:{if(listing!=="playlists"&&page!=="network"&&page!=="headphones"){selectedSong=modelData;modal=true;}}}
    }
@@ -696,7 +696,7 @@ Rectangle {
    MouseArea {objectName:"CloudPlayerSeek";x:0;y:-18;width:412;height:44;onClicked:action("seek","",{value:Math.round(Math.max(0,Math.min(1,mouse.x/width))*song.duration)})}
    Text {font.family:app.uiFont;y:23;text:time(player.elapsed);color:"#ccffffff";font.pixelSize:18}
    Text {font.family:app.uiFont;y:23;width:412;text:"−"+time(Math.max(0,song.duration-(player.elapsed||0)));horizontalAlignment:Text.AlignRight;color:"#ccffffff";font.pixelSize:18}
-   Loader {objectName:"CloudSourceBadge";x:140;y:23;width:132;height:24;sourceComponent:qualityBadge;property var badgeStyle:app.sourceBadge;property int tier:badgeStyle.tier}
+   Loader {objectName:"CloudSourceBadge";x:162;y:23;width:88;height:24;sourceComponent:qualityBadge;property var badgeStyle:app.sourceBadge;property int tier:badgeStyle.tier}
    Repeater {model:["heart","previous",(player.running||player.waiting)&&!player.paused?"pause":"play","next","queue"]
     Item {x:index*83-1;y:66;width:80;height:72
      Loader {anchors.centerIn:parent;width:index===0||index===4?27:44;height:44;sourceComponent:glyph;property string symbol:modelData;property color ink:index===0||index===4?"#bfffffff":"white"}
