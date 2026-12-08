@@ -35,7 +35,7 @@ with tarfile.open(a.out,'w:gz',compresslevel=6) as dst:
  dst.add(a.build_workspace/'build/downloads/alsa-lib-1.0.19.tar.bz2',arcname='dependencies/alsa-lib-1.0.19.tar.bz2')
  for f in (a.native/'relink').iterdir():
   if f.is_file():dst.add(f,arcname='relink/'+f.name)
- readme=b'''ZX300 Remix 0.4.1 corresponding source and relink kit
+ readme=b'''ZX300 Remix 0.4.2 corresponding source and relink kit
 
 astrapod-source and wiliwili-source are the application trees used by the ARM
 build, with recursive wiliwili submodules. zx300-remix contains current glue,
@@ -59,9 +59,9 @@ dependencies/alsa-lib-1.0.19.tar.bz2. Relink with your modified static ALSA usin
 All glue source is also supplied for rebuilding these objects. The unmodified
 ALSA archive used in the published native build is relink/libasound.a.
 
-Ubuntu runtime libraries are NOT in the core release; installer prepare
-retrieves the pinned distributions directly from Canonical. Each extracted
-library has a corresponding packaged copyright notice and exact download/hash
+Ubuntu runtime libraries are bundled in the offline installer. Matching Debian
+source packages are available as runtime-source assets in the same release.
+Each extracted library retains its packaged copyright notice and download/hash
 in zx300-remix/installer/first_install/runtime.lock.json. Sony proprietary
 libraries must remain on the user's compatible player and are not included.
 BTstack personal/non-commercial restriction applies; see its included license.

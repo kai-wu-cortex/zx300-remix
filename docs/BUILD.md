@@ -50,3 +50,11 @@ Release 附有应用对应源码快照、BTstack/cJSON/curl/mbedTLS、ALSA 源�
 先用 `scripts/build_first_install_native.sh` 重建 native，再分别执行 `tools/build_pan_client.sh` 和 `ZX300_PAN_AUDIO=1 tools/build_pan_client.sh`，生成普通 PAN 和 PAN+A2DP 两个客户端。打包时必须通过 `--pan-client`、`--pan-audio` 显式传入本次产物，避免遗漏耳机共存功能。`--native` 指向本次 native 目录，`--build-workspace` 指向含锁定依赖和既有 AstraPod/wiliwili 构建产物的工作区。
 
 对应源码包包含 BTstack 的 `3rd-party/bluedroid` SBC 编码器，保留上游版权声明。先提交运行源码并生成 core，再将其 SHA256 写入安装器后提交分发元数据；禁止在更新 SHA256 后重打不同来源的同名 core。全部附件构建后统一生成 SHA256SUMS。
+
+## 离线安装包（v0.4.2）
+
+`python3 scripts/package_windows.py`、`python3 scripts/package_macos.py` 和 `python3 scripts/package_installer_tools.py` 在发布构建时调用 `scripts/offline_payload.py`，从锁定来源组装完整包；默认缓存为 `build/first-install/assembly-cache`。只有构建机需要联网。缓存中的每个输入仍校验 SHA256，预组装包必须匹配当前核心、全部文件和运行库锁。发布安装器设置 `offline-required` 标记，准备过程禁止网络回退。
+
+解压实际安装包后运行 `python installer/offline_self_test.py`（Windows 用内置 `runtime/python/python.exe -I`）。测试阻断 HTTP、socket 和子进程，使用临时空缓存验证 stock、W1 与支持时的 Mac 准备流程，不连接 USB。CI 同时保留 Windows 中文路径、缺文件/篡改拒绝、Mac 通用构建与签名检查。
+
+运行库对应源码锁见 `installer/first_install/runtime-sources.lock.json`，按 `.dsc` 的 SHA256 校验源包组件。发布时同时附带完整运行库源包、Wampy 及其递归子模块源码、应用源码和重链接材料；源包不需要用户下载安装。

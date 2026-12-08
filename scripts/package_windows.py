@@ -18,7 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'installer'))
 from first_install.archive import download, file_sha
 
-VERSION = '0.4.1'
+sys.path.insert(0, str(ROOT / 'scripts'))
+from offline_payload import stage_offline
+VERSION = '0.4.2'
 
 
 def extract_runtime(archive, destination, selected=None):
@@ -52,6 +54,7 @@ def build(out, cache):
                 dest = stage / name
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, dest)
+        stage_offline(stage)
         python = stage / 'runtime/python'
         extract_runtime(archives['python'], python)
         # Keep embedded isolation: no site initialization, user packages or CWD.

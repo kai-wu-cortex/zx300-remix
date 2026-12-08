@@ -1,0 +1,3104 @@
+[
+  {
+    "source": "acl",
+    "version": "2.2.53-6",
+    "directory": "acl_2.2.53-6",
+    "files": {
+      "acl_2.2.53-6.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/a/acl/acl_2.2.53-6.dsc",
+        "sha256": "02dad794aa09133e557552d75568324ed3e84fb56e93626e67993cf54a97df34"
+      },
+      "acl_2.2.53.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/a/acl/acl_2.2.53.orig.tar.gz",
+        "sha256": "06be9865c6f418d851ff4494e12406568353b891ffe1f596b34693c387af26c7"
+      },
+      "acl_2.2.53.orig.tar.gz.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/a/acl/acl_2.2.53.orig.tar.gz.asc",
+        "sha256": "06849bece0b56a6a7269173abe101cff223bb9346d74027a3cd5ff80914abf4b"
+      },
+      "acl_2.2.53-6.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/a/acl/acl_2.2.53-6.debian.tar.xz",
+        "sha256": "c80e6150d9b213e52f5e65ff78d4ee95a71b5a258c1f8b980365d20ed1753a5c"
+      }
+    }
+  },
+  {
+    "source": "alsa-lib",
+    "version": "1.2.2-2.1ubuntu2.5",
+    "directory": "alsa-lib_1.2.2-2.1ubuntu2.5",
+    "files": {
+      "alsa-lib_1.2.2-2.1ubuntu2.5.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/a/alsa-lib/alsa-lib_1.2.2-2.1ubuntu2.5.dsc",
+        "sha256": "06016d0fb1ec52bde6431e97a3a905aa99a3695d16e5eeb8f8c418c89b4680a0"
+      },
+      "alsa-lib_1.2.2.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/a/alsa-lib/alsa-lib_1.2.2.orig.tar.bz2",
+        "sha256": "d8e853d8805574777bbe40937812ad1419c9ea7210e176f0def3e6ed255ab3ec"
+      },
+      "alsa-lib_1.2.2-2.1ubuntu2.5.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/a/alsa-lib/alsa-lib_1.2.2-2.1ubuntu2.5.debian.tar.xz",
+        "sha256": "4d7538f8d1a3c4fc4200840d7587477ceef76d993229419f9754f653e4f8a09e"
+      }
+    }
+  },
+  {
+    "source": "aom",
+    "version": "1.0.0.errata1-3+deb11u1ubuntu0.1",
+    "directory": "aom_1.0.0.errata1-3+deb11u1ubuntu0.1",
+    "files": {
+      "aom_1.0.0.errata1-3+deb11u1ubuntu0.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/a/aom/aom_1.0.0.errata1-3+deb11u1ubuntu0.1.dsc",
+        "sha256": "90cf967fb9fee91ca34807cafcba04953d4c30463dec6af457f3475766b8309b"
+      },
+      "aom_1.0.0.errata1.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/a/aom/aom_1.0.0.errata1.orig.tar.xz",
+        "sha256": "1dd501c622d871acf31fb942bd3b73a00883fc10f7c498fec97b22c858ca415f"
+      },
+      "aom_1.0.0.errata1-3+deb11u1ubuntu0.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/a/aom/aom_1.0.0.errata1-3+deb11u1ubuntu0.1.debian.tar.xz",
+        "sha256": "bfbcf6b970b7ae8c1758fa240649f1c43efa685961621d1837d609959001f430"
+      }
+    }
+  },
+  {
+    "source": "apparmor",
+    "version": "2.13.3-7ubuntu5.4",
+    "directory": "apparmor_2.13.3-7ubuntu5.4",
+    "files": {
+      "apparmor_2.13.3-7ubuntu5.4.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/a/apparmor/apparmor_2.13.3-7ubuntu5.4.dsc",
+        "sha256": "c44f0c142bbaa34f9bd5da17e470d4f58275424eb3745e29dbf72f1ce1410947"
+      },
+      "apparmor_2.13.3.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/a/apparmor/apparmor_2.13.3.orig.tar.gz",
+        "sha256": "267053234c68cdb122c5294d7c276b6e2f5fa7e75c6c2d23e3ce69f95d9a7639"
+      },
+      "apparmor_2.13.3-7ubuntu5.4.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/a/apparmor/apparmor_2.13.3-7ubuntu5.4.debian.tar.xz",
+        "sha256": "554add1381e1bcf983bdf54377cced8b071de54b8d9bd4d436a8e3f3473af12d"
+      }
+    }
+  },
+  {
+    "source": "brotli",
+    "version": "1.0.7-6ubuntu0.1",
+    "directory": "brotli_1.0.7-6ubuntu0.1",
+    "files": {
+      "brotli_1.0.7-6ubuntu0.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/b/brotli/brotli_1.0.7-6ubuntu0.1.dsc",
+        "sha256": "3a2959d18e10cbd4b8c258b0a8a524b315de20d214f10c53a48aface7cc3676d"
+      },
+      "brotli_1.0.7.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/b/brotli/brotli_1.0.7.orig.tar.gz",
+        "sha256": "4c61bfb0faca87219ea587326c467b95acb25555b53d1a421ffa3c8a9296ee2c"
+      },
+      "brotli_1.0.7-6ubuntu0.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/b/brotli/brotli_1.0.7-6ubuntu0.1.debian.tar.xz",
+        "sha256": "a1c204cac9e247319726c8ac2a0635a3f5ee8c88b163aa2b7f33110a02975536"
+      }
+    }
+  },
+  {
+    "source": "bzip2",
+    "version": "1.0.8-2",
+    "directory": "bzip2_1.0.8-2",
+    "files": {
+      "bzip2_1.0.8-2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/b/bzip2/bzip2_1.0.8-2.dsc",
+        "sha256": "646cdcbb786a89a647cfafb280ef467143c06c445c4bf6fe69ec4a7882943064"
+      },
+      "bzip2_1.0.8.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/b/bzip2/bzip2_1.0.8.orig.tar.gz",
+        "sha256": "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269"
+      },
+      "bzip2_1.0.8-2.debian.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/b/bzip2/bzip2_1.0.8-2.debian.tar.bz2",
+        "sha256": "237c8619bc9bc16f357b1077064a3e58aa1a230dadb4b9bb3bd8dc8f454afc0b"
+      }
+    }
+  },
+  {
+    "source": "cairo",
+    "version": "1.16.0-4ubuntu1",
+    "directory": "cairo_1.16.0-4ubuntu1",
+    "files": {
+      "cairo_1.16.0-4ubuntu1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/c/cairo/cairo_1.16.0-4ubuntu1.dsc",
+        "sha256": "f53596e412c2e1799d5e7e1c414d7db2cade33ba85fd912d39f60525b5a2e23b"
+      },
+      "cairo_1.16.0.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/c/cairo/cairo_1.16.0.orig.tar.xz",
+        "sha256": "5e7b29b3f113ef870d1e3ecf8adf21f923396401604bda16d44be45e66052331"
+      },
+      "cairo_1.16.0-4ubuntu1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/c/cairo/cairo_1.16.0-4ubuntu1.debian.tar.xz",
+        "sha256": "3725774f0a3f244a8b910e5a5e46bc731ee87372c6effb6c5af2d0db65c64426"
+      }
+    }
+  },
+  {
+    "source": "chromaprint",
+    "version": "1.4.3-3build1",
+    "directory": "chromaprint_1.4.3-3build1",
+    "files": {
+      "chromaprint_1.4.3-3build1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/c/chromaprint/chromaprint_1.4.3-3build1.dsc",
+        "sha256": "aeb17ca7aa2e65624469f15940af23bd030fc49835b3aeb5965d3decad695aed"
+      },
+      "chromaprint_1.4.3.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/c/chromaprint/chromaprint_1.4.3.orig.tar.gz",
+        "sha256": "d4ae6596283aad7a015a5b0445012054c634a4b9329ecb23000cd354b40a283b"
+      },
+      "chromaprint_1.4.3-3build1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/c/chromaprint/chromaprint_1.4.3-3build1.debian.tar.xz",
+        "sha256": "4f0e18ba5a56ae9d294064c6c44b844518c233eae30d4abe462c316ef8746ec7"
+      }
+    }
+  },
+  {
+    "source": "codec2",
+    "version": "0.9.2-2",
+    "directory": "codec2_0.9.2-2",
+    "files": {
+      "codec2_0.9.2-2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/c/codec2/codec2_0.9.2-2.dsc",
+        "sha256": "926a56d8bbb0b0f57d382f010234b6b281abfa9be44b7508bef91939f89fea3e"
+      },
+      "codec2_0.9.2.orig-lpcnet.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/c/codec2/codec2_0.9.2.orig-lpcnet.tar.gz",
+        "sha256": "50150390610ac13d2101d65a8d1c6983ca1c2189887bea503e4bffcce6463aaf"
+      },
+      "codec2_0.9.2.orig-lpcnet191005.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/c/codec2/codec2_0.9.2.orig-lpcnet191005.tar.gz",
+        "sha256": "509440924751fdd87ffaa5683ee3dddd937af5c833b9104ccce65d51614926c8"
+      },
+      "codec2_0.9.2.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/c/codec2/codec2_0.9.2.orig.tar.gz",
+        "sha256": "19181a446f4df3e6d616b50cabdac4485abb9cd3242cf312a0785f892ed4c76c"
+      },
+      "codec2_0.9.2-2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/c/codec2/codec2_0.9.2-2.debian.tar.xz",
+        "sha256": "18777f5340680fa0abae55124ecf2d09924a6e5eec96041baa19f442b72a08ac"
+      }
+    }
+  },
+  {
+    "source": "curl",
+    "version": "7.68.0-1ubuntu2.25",
+    "directory": "curl_7.68.0-1ubuntu2.25",
+    "files": {
+      "curl_7.68.0-1ubuntu2.25.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/c/curl/curl_7.68.0-1ubuntu2.25.dsc",
+        "sha256": "14ca0e2754ccfd5933a2f4f7aec1249ced56aa98cd688e17f1f1d48c1f1be2d9"
+      },
+      "curl_7.68.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/c/curl/curl_7.68.0.orig.tar.gz",
+        "sha256": "1dd7604e418b0b9a9077f62f763f6684c1b092a7bc17e3f354b8ad5c964d7358"
+      },
+      "curl_7.68.0-1ubuntu2.25.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/c/curl/curl_7.68.0-1ubuntu2.25.debian.tar.xz",
+        "sha256": "38e20e6e31c14763f90ba0eb4b5dc9ace71999b0ffeb1f5570d2b832a369682a"
+      }
+    }
+  },
+  {
+    "source": "cyrus-sasl2",
+    "version": "2.1.27+dfsg-2ubuntu0.1",
+    "directory": "cyrus-sasl2_2.1.27+dfsg-2ubuntu0.1",
+    "files": {
+      "cyrus-sasl2_2.1.27+dfsg-2ubuntu0.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/c/cyrus-sasl2/cyrus-sasl2_2.1.27+dfsg-2ubuntu0.1.dsc",
+        "sha256": "a0e031776b7c378921dc8ea5ba4244f75804e9b7ea8cadd579febf7a87a9bac3"
+      },
+      "cyrus-sasl2_2.1.27+dfsg.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/c/cyrus-sasl2/cyrus-sasl2_2.1.27+dfsg.orig.tar.xz",
+        "sha256": "108b0c691c423837264f05abb559ea76c3dfdd91246555e8abe87c129a6e37cd"
+      },
+      "cyrus-sasl2_2.1.27+dfsg-2ubuntu0.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/c/cyrus-sasl2/cyrus-sasl2_2.1.27+dfsg-2ubuntu0.1.debian.tar.xz",
+        "sha256": "3302921c83bc99cebffaf696e7dc7cba78d355370c1810bf7a06b1977e2db63b"
+      }
+    }
+  },
+  {
+    "source": "dbus",
+    "version": "1.12.16-2ubuntu2.3",
+    "directory": "dbus_1.12.16-2ubuntu2.3",
+    "files": {
+      "dbus_1.12.16-2ubuntu2.3.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/d/dbus/dbus_1.12.16-2ubuntu2.3.dsc",
+        "sha256": "a0f08f0715909c0bd4c92c77ff569b42fed2b40e14268f754e0a21b362b578cb"
+      },
+      "dbus_1.12.16.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/d/dbus/dbus_1.12.16.orig.tar.gz",
+        "sha256": "54a22d2fa42f2eb2a871f32811c6005b531b9613b1b93a0d269b05e7549fec80"
+      },
+      "dbus_1.12.16.orig.tar.gz.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/d/dbus/dbus_1.12.16.orig.tar.gz.asc",
+        "sha256": "5906e4cb235e8a3a88f5f0566b7775b065dc3e14683c2c379af86b4f428042f9"
+      },
+      "dbus_1.12.16-2ubuntu2.3.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/d/dbus/dbus_1.12.16-2ubuntu2.3.debian.tar.xz",
+        "sha256": "705b5f26979983e9f88182514a45bc6c62f987dd0686273ad1d99631d41f090a"
+      }
+    }
+  },
+  {
+    "source": "e2fsprogs",
+    "version": "1.45.5-2ubuntu1.2",
+    "directory": "e2fsprogs_1.45.5-2ubuntu1.2",
+    "files": {
+      "e2fsprogs_1.45.5-2ubuntu1.2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/e/e2fsprogs/e2fsprogs_1.45.5-2ubuntu1.2.dsc",
+        "sha256": "788e06b890c827e54f4eaf0e49d6d007b6c99be988012b46a89f638eb950bf90"
+      },
+      "e2fsprogs_1.45.5.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/e/e2fsprogs/e2fsprogs_1.45.5.orig.tar.gz",
+        "sha256": "91e72a2f6fee21b89624d8ece5a4b3751a17b28775d32cd048921050b4760ed9"
+      },
+      "e2fsprogs_1.45.5.orig.tar.gz.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/e/e2fsprogs/e2fsprogs_1.45.5.orig.tar.gz.asc",
+        "sha256": "0f900698a89e3e1996cd86966e5ae0dc6f8d866e2cd8a0f4285c23e7ea696720"
+      },
+      "e2fsprogs_1.45.5-2ubuntu1.2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/e/e2fsprogs/e2fsprogs_1.45.5-2ubuntu1.2.debian.tar.xz",
+        "sha256": "5cefc99ed027a5b005b163f6c44fd69bb3086ba97f6d42df8d819ecbc4d53f03"
+      }
+    }
+  },
+  {
+    "source": "expat",
+    "version": "2.2.9-1ubuntu0.8",
+    "directory": "expat_2.2.9-1ubuntu0.8",
+    "files": {
+      "expat_2.2.9-1ubuntu0.8.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/e/expat/expat_2.2.9-1ubuntu0.8.dsc",
+        "sha256": "b60bb0e81a63649db56db099c640d4e2fd81aa00df045deb5734872231f2c4f7"
+      },
+      "expat_2.2.9.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/e/expat/expat_2.2.9.orig.tar.gz",
+        "sha256": "c341ac8c79e021cc3392a6d76e138e62d1dd287592cb455148540331756a2208"
+      },
+      "expat_2.2.9-1ubuntu0.8.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/e/expat/expat_2.2.9-1ubuntu0.8.debian.tar.xz",
+        "sha256": "dbeacb2eacb46ba4b51c9cb228bf3949f3f99b1e517fcda5b405a034d4df7e76"
+      }
+    }
+  },
+  {
+    "source": "ffmpeg",
+    "version": "7:4.2.7-0ubuntu0.1",
+    "directory": "ffmpeg_4.2.7-0ubuntu0.1",
+    "files": {
+      "ffmpeg_4.2.7-0ubuntu0.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/f/ffmpeg/ffmpeg_4.2.7-0ubuntu0.1.dsc",
+        "sha256": "3eff0605d43154bbc700346029da40765d3ed216a89d8c9c5c859877690df22c"
+      },
+      "ffmpeg_4.2.7.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/f/ffmpeg/ffmpeg_4.2.7.orig.tar.xz",
+        "sha256": "95e357e8b147bd236fa1cedf30ce009273261ebb0bf5dd6ee75807341322292b"
+      },
+      "ffmpeg_4.2.7.orig.tar.xz.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/f/ffmpeg/ffmpeg_4.2.7.orig.tar.xz.asc",
+        "sha256": "4420640d886a274057e6e470a39ceb823fa6da6f13ae327118b940777ba7ab0a"
+      },
+      "ffmpeg_4.2.7-0ubuntu0.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/f/ffmpeg/ffmpeg_4.2.7-0ubuntu0.1.debian.tar.xz",
+        "sha256": "cdcc33a9efbaa02b130be9f31cc458743bfbc1ed1d8b072ae2de8c029df040d7"
+      }
+    }
+  },
+  {
+    "source": "fftw3",
+    "version": "3.3.8-2ubuntu1",
+    "directory": "fftw3_3.3.8-2ubuntu1",
+    "files": {
+      "fftw3_3.3.8-2ubuntu1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/fftw3/fftw3_3.3.8-2ubuntu1.dsc",
+        "sha256": "f33b0cba612104281fa3de2cdd38e8cedf8aa52a6e28146d9b162a2df11aff8e"
+      },
+      "fftw3_3.3.8.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/fftw3/fftw3_3.3.8.orig.tar.gz",
+        "sha256": "6113262f6e92c5bd474f2875fa1b01054c4ad5040f6b0da7c03c98821d9ae303"
+      },
+      "fftw3_3.3.8-2ubuntu1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/fftw3/fftw3_3.3.8-2ubuntu1.debian.tar.xz",
+        "sha256": "8bc469ad07cef4ebb1c512feecc061ba58eb851d83f67f732d42bc7db0a4f89b"
+      }
+    }
+  },
+  {
+    "source": "flac",
+    "version": "1.3.3-1ubuntu0.2",
+    "directory": "flac_1.3.3-1ubuntu0.2",
+    "files": {
+      "flac_1.3.3-1ubuntu0.2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/flac/flac_1.3.3-1ubuntu0.2.dsc",
+        "sha256": "c862c0c9c811dfd6a76f54bb78bc44126e933352d72aa7d5b824f2810df220bb"
+      },
+      "flac_1.3.3.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/flac/flac_1.3.3.orig.tar.xz",
+        "sha256": "213e82bd716c9de6db2f98bcadbc4c24c7e2efe8c75939a1a84e28539c4e1748"
+      },
+      "flac_1.3.3-1ubuntu0.2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/flac/flac_1.3.3-1ubuntu0.2.debian.tar.xz",
+        "sha256": "c934d57fad0345726b8845ffc7a5f935e5e139c9858687747c8ade89774b3222"
+      }
+    }
+  },
+  {
+    "source": "flite",
+    "version": "2.1-release-3",
+    "directory": "flite_2.1-release-3",
+    "files": {
+      "flite_2.1-release-3.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/f/flite/flite_2.1-release-3.dsc",
+        "sha256": "3b5c97f6b3c8ff983d1fa76cb9e31e32179c4acc82a8b104a859f69348200489"
+      },
+      "flite_2.1-release.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/f/flite/flite_2.1-release.orig.tar.bz2",
+        "sha256": "c73c3f6a2ea764977d6eaf0a287722d1e2066b4697088c552e342c790f3d2b85"
+      },
+      "flite_2.1-release-3.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/f/flite/flite_2.1-release-3.debian.tar.xz",
+        "sha256": "c6dc054e21a06453026e3c9a80a20317eed206f5a055a38e853c32e666961f5c"
+      }
+    }
+  },
+  {
+    "source": "fontconfig",
+    "version": "2.13.1-2ubuntu3",
+    "directory": "fontconfig_2.13.1-2ubuntu3",
+    "files": {
+      "fontconfig_2.13.1-2ubuntu3.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/fontconfig/fontconfig_2.13.1-2ubuntu3.dsc",
+        "sha256": "a9eebf6e6e88aa64d33fb3852c97718c212579f9714afd67cb6a9b8b116dd7aa"
+      },
+      "fontconfig_2.13.1.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/fontconfig/fontconfig_2.13.1.orig.tar.bz2",
+        "sha256": "f655dd2a986d7aa97e052261b36aa67b0a64989496361eca8d604e6414006741"
+      },
+      "fontconfig_2.13.1-2ubuntu3.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/fontconfig/fontconfig_2.13.1-2ubuntu3.debian.tar.xz",
+        "sha256": "342671f6a1e6d392958a6eec27541c6bdffc6498b469dcc46eca66c9d23a863a"
+      }
+    }
+  },
+  {
+    "source": "freetype",
+    "version": "2.10.1-2ubuntu0.4",
+    "directory": "freetype_2.10.1-2ubuntu0.4",
+    "files": {
+      "freetype_2.10.1-2ubuntu0.4.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/freetype/freetype_2.10.1-2ubuntu0.4.dsc",
+        "sha256": "9fe7da8527749907988f03742ba03f45b32ebbc35f8595938a5bc729bbb7e017"
+      },
+      "freetype_2.10.1.orig-ft2demos.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/freetype/freetype_2.10.1.orig-ft2demos.tar.gz",
+        "sha256": "5e9e94a2db9d1a945293a1644a502f6664a2173a454d4a55b19695e2e2f4a0bc"
+      },
+      "freetype_2.10.1.orig-ft2demos.tar.gz.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/freetype/freetype_2.10.1.orig-ft2demos.tar.gz.asc",
+        "sha256": "ccee51c4b4101b89a66ba5f2bdd54d127e93e120086982db57fa33761f310e9e"
+      },
+      "freetype_2.10.1.orig-ft2docs.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/freetype/freetype_2.10.1.orig-ft2docs.tar.gz",
+        "sha256": "a4e4a8e69c7bf833eba7c158254a572fd43131d5e9b8791bd2ecbb03546ce155"
+      },
+      "freetype_2.10.1.orig-ft2docs.tar.gz.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/freetype/freetype_2.10.1.orig-ft2docs.tar.gz.asc",
+        "sha256": "aaedd84036d9e615fbb5acf71081dd05c9d7333686593432e445ee89655a79c9"
+      },
+      "freetype_2.10.1.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/freetype/freetype_2.10.1.orig.tar.gz",
+        "sha256": "3a60d391fd579440561bf0e7f31af2222bc610ad6ce4d9d7bd2165bca8669110"
+      },
+      "freetype_2.10.1.orig.tar.gz.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/freetype/freetype_2.10.1.orig.tar.gz.asc",
+        "sha256": "3952cc2651536ef5157601143d1efc453a7fe5ca64eaf765d034c417aabd4210"
+      },
+      "freetype_2.10.1-2ubuntu0.4.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/freetype/freetype_2.10.1-2ubuntu0.4.debian.tar.xz",
+        "sha256": "d0e3abf8d6dca97ac54f6e51bc78dff069f07d8b9351d80504437c8e5020fe02"
+      }
+    }
+  },
+  {
+    "source": "fribidi",
+    "version": "1.0.8-2ubuntu0.1",
+    "directory": "fribidi_1.0.8-2ubuntu0.1",
+    "files": {
+      "fribidi_1.0.8-2ubuntu0.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/fribidi/fribidi_1.0.8-2ubuntu0.1.dsc",
+        "sha256": "b91d7b6e890b5112963a4d89c8fb61055568d4c04b14491d5e442eb5847cab7f"
+      },
+      "fribidi_1.0.8.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/fribidi/fribidi_1.0.8.orig.tar.bz2",
+        "sha256": "94c7b68d86ad2a9613b4dcffe7bbeb03523d63b5b37918bdf2e4ef34195c1e6c"
+      },
+      "fribidi_1.0.8-2ubuntu0.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/f/fribidi/fribidi_1.0.8-2ubuntu0.1.debian.tar.xz",
+        "sha256": "0b656e70095933392b707ba7ce8004e899ada7c05fed7a926fa62d577d389046"
+      }
+    }
+  },
+  {
+    "source": "game-music-emu",
+    "version": "0.6.2-1build1",
+    "directory": "game-music-emu_0.6.2-1build1",
+    "files": {
+      "game-music-emu_0.6.2-1build1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/g/game-music-emu/game-music-emu_0.6.2-1build1.dsc",
+        "sha256": "f1e2f34b75e67c2fbe6412441d8d34ba7999cdbda2cbf9410d741c0e85bb3e93"
+      },
+      "game-music-emu_0.6.2.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/g/game-music-emu/game-music-emu_0.6.2.orig.tar.xz",
+        "sha256": "5046cb471d422dbe948b5f5dd4e5552aaef52a0899c4b2688e5a68a556af7342"
+      },
+      "game-music-emu_0.6.2-1build1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/g/game-music-emu/game-music-emu_0.6.2-1build1.debian.tar.xz",
+        "sha256": "e338369a1656f0ade5b014f714fd5bac196489ac937cf8c5276a005953b92aa8"
+      }
+    }
+  },
+  {
+    "source": "gcc-10",
+    "version": "10.5.0-1ubuntu1~20.04",
+    "directory": "gcc-10_10.5.0-1ubuntu1~20.04",
+    "files": {
+      "gcc-10_10.5.0-1ubuntu1~20.04.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-10/gcc-10_10.5.0-1ubuntu1~20.04.dsc",
+        "sha256": "74c66739e1b4e5d6add5d8ab8f37f8509cbb5a08052827c88805fa397ea4382e"
+      },
+      "gcc-10_10.5.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-10/gcc-10_10.5.0.orig.tar.gz",
+        "sha256": "57aee1976fee1f8d4b89ee7c40e4421fd7382590faeba9a2b1edd79ab8f7b2ee"
+      },
+      "gcc-10_10.5.0-1ubuntu1~20.04.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-10/gcc-10_10.5.0-1ubuntu1~20.04.debian.tar.xz",
+        "sha256": "c28ebc634208673949953344b3df402537c595a22df7496978f9e697c01b4ffe"
+      }
+    }
+  },
+  {
+    "source": "gdk-pixbuf",
+    "version": "2.40.0+dfsg-3ubuntu0.5",
+    "directory": "gdk-pixbuf_2.40.0+dfsg-3ubuntu0.5",
+    "files": {
+      "gdk-pixbuf_2.40.0+dfsg-3ubuntu0.5.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gdk-pixbuf/gdk-pixbuf_2.40.0+dfsg-3ubuntu0.5.dsc",
+        "sha256": "1c195194c012144c413ae35d59a7601c056d39ef5488885132c1a894bd157b64"
+      },
+      "gdk-pixbuf_2.40.0+dfsg.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gdk-pixbuf/gdk-pixbuf_2.40.0+dfsg.orig.tar.xz",
+        "sha256": "bdb3820005dc3c02ec8b1e2916a1d060f65f44d30ba48ab88704c3380d5a47b8"
+      },
+      "gdk-pixbuf_2.40.0+dfsg-3ubuntu0.5.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gdk-pixbuf/gdk-pixbuf_2.40.0+dfsg-3ubuntu0.5.debian.tar.xz",
+        "sha256": "79430ea25ccae8475cdd452e6579f82fadf783148d82a330ef7c26c1f17bc37e"
+      }
+    }
+  },
+  {
+    "source": "glib2.0",
+    "version": "2.64.6-1~ubuntu20.04.9",
+    "directory": "glib2.0_2.64.6-1~ubuntu20.04.9",
+    "files": {
+      "glib2.0_2.64.6-1~ubuntu20.04.9.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/glib2.0/glib2.0_2.64.6-1~ubuntu20.04.9.dsc",
+        "sha256": "30df29e08162a1e38f7e83819d07bc18d8c2f6667a40c6a24a7e7c3761f723e6"
+      },
+      "glib2.0_2.64.6.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/glib2.0/glib2.0_2.64.6.orig.tar.xz",
+        "sha256": "c36ee07a70164c71f046016fe6aaacd6368333c42590bc0cba47c344ffb853f1"
+      },
+      "glib2.0_2.64.6-1~ubuntu20.04.9.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/glib2.0/glib2.0_2.64.6-1~ubuntu20.04.9.debian.tar.xz",
+        "sha256": "049ab2d89b1cf703013678e716dada54b35acd328151afb0ed4efaf30d40a0c9"
+      }
+    }
+  },
+  {
+    "source": "glibc",
+    "version": "2.31-0ubuntu9.18",
+    "directory": "glibc_2.31-0ubuntu9.18",
+    "files": {
+      "glibc_2.31-0ubuntu9.18.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/glibc/glibc_2.31-0ubuntu9.18.dsc",
+        "sha256": "b21e6952f2bb957d2c8bae40485ad94b1f6fb539b91bb3ceedce3af4a6340f13"
+      },
+      "glibc_2.31.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/glibc/glibc_2.31.orig.tar.xz",
+        "sha256": "2b22c7b04a36747d6c74796a73193a6f8856bfd1efc551b5db96baefa053fe5e"
+      },
+      "glibc_2.31-0ubuntu9.18.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/glibc/glibc_2.31-0ubuntu9.18.debian.tar.xz",
+        "sha256": "958d60a6e4f212f6438862b2ac2a4c45eca75891b5dc1894f62053cc775d2ea3"
+      }
+    }
+  },
+  {
+    "source": "gmp",
+    "version": "2:6.2.0+dfsg-4ubuntu0.1",
+    "directory": "gmp_6.2.0+dfsg-4ubuntu0.1",
+    "files": {
+      "gmp_6.2.0+dfsg-4ubuntu0.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gmp/gmp_6.2.0+dfsg-4ubuntu0.1.dsc",
+        "sha256": "2e961f1df97b9fd5daaf73d2278202648ae166746d7585b4f59de76301c01fab"
+      },
+      "gmp_6.2.0+dfsg.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gmp/gmp_6.2.0+dfsg.orig.tar.xz",
+        "sha256": "5d7610449498a79aa62d4b9a8f6baaef91b8716726e1009e02b879962dff32ab"
+      },
+      "gmp_6.2.0+dfsg-4ubuntu0.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gmp/gmp_6.2.0+dfsg-4ubuntu0.1.debian.tar.xz",
+        "sha256": "c3196c27e19f726720566f6228eb14af2acef46d9e5067dde606ba77b9b7f7f4"
+      }
+    }
+  },
+  {
+    "source": "gnutls28",
+    "version": "3.6.13-2ubuntu1.12",
+    "directory": "gnutls28_3.6.13-2ubuntu1.12",
+    "files": {
+      "gnutls28_3.6.13-2ubuntu1.12.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gnutls28/gnutls28_3.6.13-2ubuntu1.12.dsc",
+        "sha256": "30e590cff7cacebe843756c3d3ff5b920f69704998d49fdefee57ef6365e7e4f"
+      },
+      "gnutls28_3.6.13.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gnutls28/gnutls28_3.6.13.orig.tar.xz",
+        "sha256": "32041df447d9f4644570cf573c9f60358e865637d69b7e59d1159b7240b52f38"
+      },
+      "gnutls28_3.6.13.orig.tar.xz.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gnutls28/gnutls28_3.6.13.orig.tar.xz.asc",
+        "sha256": "79eb677b19a35de2f17d2ea87e863755cd53f0072b9435c8a4b57669360f57d0"
+      },
+      "gnutls28_3.6.13-2ubuntu1.12.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gnutls28/gnutls28_3.6.13-2ubuntu1.12.debian.tar.xz",
+        "sha256": "fb28ab70957c3da1dd51764153a518cd1ae7b906c29af138e0d03b6db10b7921"
+      }
+    }
+  },
+  {
+    "source": "graphite2",
+    "version": "1.3.13-11build1",
+    "directory": "graphite2_1.3.13-11build1",
+    "files": {
+      "graphite2_1.3.13-11build1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/graphite2/graphite2_1.3.13-11build1.dsc",
+        "sha256": "c0553cdbffa6ec465063753058007acdf956a1d3fda7336c356b663d4b73bd18"
+      },
+      "graphite2_1.3.13.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/graphite2/graphite2_1.3.13.orig.tar.gz",
+        "sha256": "2f9f609deeddfe2b193502adc8df3b0396694b799a433c36e85fd1242e654cd9"
+      },
+      "graphite2_1.3.13-11build1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/graphite2/graphite2_1.3.13-11build1.debian.tar.xz",
+        "sha256": "b25e456d2810c2965e968403e2e2fdaf159327f3db5f37c87adae905b40efa49"
+      }
+    }
+  },
+  {
+    "source": "harfbuzz",
+    "version": "2.6.4-1ubuntu4.3",
+    "directory": "harfbuzz_2.6.4-1ubuntu4.3",
+    "files": {
+      "harfbuzz_2.6.4-1ubuntu4.3.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/h/harfbuzz/harfbuzz_2.6.4-1ubuntu4.3.dsc",
+        "sha256": "7fc5f8d803f206e5fbefc839878c723f2e21fd11b62d214e766c3c3ecf1acf03"
+      },
+      "harfbuzz_2.6.4.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/h/harfbuzz/harfbuzz_2.6.4.orig.tar.xz",
+        "sha256": "9413b8d96132d699687ef914ebb8c50440efc87b3f775d25856d7ec347c03c12"
+      },
+      "harfbuzz_2.6.4-1ubuntu4.3.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/h/harfbuzz/harfbuzz_2.6.4-1ubuntu4.3.debian.tar.xz",
+        "sha256": "0d52d6691eb48b26185d25c057c88c6dbf10ca86ea70d86fb6137fe38a6da794"
+      }
+    }
+  },
+  {
+    "source": "heimdal",
+    "version": "7.7.0+dfsg-1ubuntu1.4",
+    "directory": "heimdal_7.7.0+dfsg-1ubuntu1.4",
+    "files": {
+      "heimdal_7.7.0+dfsg-1ubuntu1.4.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/h/heimdal/heimdal_7.7.0+dfsg-1ubuntu1.4.dsc",
+        "sha256": "9bfe1b7ef891932b5a65548adf7ed63fec1ddfc8a55faa16604bec49b5d9787d"
+      },
+      "heimdal_7.7.0+dfsg.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/h/heimdal/heimdal_7.7.0+dfsg.orig.tar.xz",
+        "sha256": "6822c9547188b753b6325047fda9255744e4ebbbe02bb0dade78c261061fefac"
+      },
+      "heimdal_7.7.0+dfsg-1ubuntu1.4.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/h/heimdal/heimdal_7.7.0+dfsg-1ubuntu1.4.debian.tar.xz",
+        "sha256": "8fa5810a3df7767c0c467fcc16a5f3bbf343b262fab2d926e0ce758fa5cbc5bd"
+      }
+    }
+  },
+  {
+    "source": "icu",
+    "version": "66.1-2ubuntu2.1",
+    "directory": "icu_66.1-2ubuntu2.1",
+    "files": {
+      "icu_66.1-2ubuntu2.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/i/icu/icu_66.1-2ubuntu2.1.dsc",
+        "sha256": "0147775a4437c453b2fd3db98a56c28cee2ec3a0d515743510cda5677d4aa92b"
+      },
+      "icu_66.1.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/i/icu/icu_66.1.orig.tar.gz",
+        "sha256": "52a3f2209ab95559c1cf0a14f24338001f389615bf00e2585ef3dbc43ecf0a2e"
+      },
+      "icu_66.1.orig.tar.gz.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/i/icu/icu_66.1.orig.tar.gz.asc",
+        "sha256": "08c81d86fb4ed07ce87434afdfdc39a4114ac494908cd4eebc734ba454a80f06"
+      },
+      "icu_66.1-2ubuntu2.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/i/icu/icu_66.1-2ubuntu2.1.debian.tar.xz",
+        "sha256": "b63e077678aa13eb06a6334455dc06a1a6e5e97087094f0ef17bbfcef3706b99"
+      }
+    }
+  },
+  {
+    "source": "jackd2",
+    "version": "1.9.12~dfsg-2ubuntu2",
+    "directory": "jackd2_1.9.12~dfsg-2ubuntu2",
+    "files": {
+      "jackd2_1.9.12~dfsg-2ubuntu2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/j/jackd2/jackd2_1.9.12~dfsg-2ubuntu2.dsc",
+        "sha256": "be67da27ea2f189af515b489aca05c8a593c4818c0c97860949288ea929cb24f"
+      },
+      "jackd2_1.9.12~dfsg.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/j/jackd2/jackd2_1.9.12~dfsg.orig.tar.gz",
+        "sha256": "059741090d548d1888d34c90647e3ac1650bbee84990dceffcb5144b8f8cd539"
+      },
+      "jackd2_1.9.12~dfsg-2ubuntu2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/j/jackd2/jackd2_1.9.12~dfsg-2ubuntu2.debian.tar.xz",
+        "sha256": "d1f1677e94c34d342463cbe1d04e16d32f44915e773cf45ca4037482302100a7"
+      }
+    }
+  },
+  {
+    "source": "jansson",
+    "version": "2.12-1build1",
+    "directory": "jansson_2.12-1build1",
+    "files": {
+      "jansson_2.12-1build1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/j/jansson/jansson_2.12-1build1.dsc",
+        "sha256": "37491f3d255d13649fcb3984048193d1762a1107ef0112f6ded34d81924ac196"
+      },
+      "jansson_2.12.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/j/jansson/jansson_2.12.orig.tar.gz",
+        "sha256": "5f8dec765048efac5d919aded51b26a32a05397ea207aa769ff6b53c7027d2c9"
+      },
+      "jansson_2.12-1build1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/j/jansson/jansson_2.12-1build1.debian.tar.xz",
+        "sha256": "2b0b0e77ae5b729141ce3619fa3ebad02698bb30e5a4694b4d5aa285ee420486"
+      }
+    }
+  },
+  {
+    "source": "keyutils",
+    "version": "1.6-6ubuntu1.1",
+    "directory": "keyutils_1.6-6ubuntu1.1",
+    "files": {
+      "keyutils_1.6-6ubuntu1.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/k/keyutils/keyutils_1.6-6ubuntu1.1.dsc",
+        "sha256": "93488018eedd272d19115edf2ffb102a327a187af38f38edf44b2531d5d43af4"
+      },
+      "keyutils_1.6.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/k/keyutils/keyutils_1.6.orig.tar.bz2",
+        "sha256": "d3aef20cec0005c0fa6b4be40079885567473185b1a57b629b030e67942c7115"
+      },
+      "keyutils_1.6-6ubuntu1.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/k/keyutils/keyutils_1.6-6ubuntu1.1.debian.tar.xz",
+        "sha256": "775a86db563a10cac05e51b2ba36428e34f2742e2233a7ee9e9b7457224534df"
+      }
+    }
+  },
+  {
+    "source": "krb5",
+    "version": "1.17-6ubuntu4.11",
+    "directory": "krb5_1.17-6ubuntu4.11",
+    "files": {
+      "krb5_1.17-6ubuntu4.11.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/k/krb5/krb5_1.17-6ubuntu4.11.dsc",
+        "sha256": "1e92cb45b8d4f6865ddc17470a181b6c5a477cf363d5a2435d7d1f0ce7498bf1"
+      },
+      "krb5_1.17.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/k/krb5/krb5_1.17.orig.tar.gz",
+        "sha256": "5a6e2284a53de5702d3dc2be3b9339c963f9b5397d3fbbc53beb249380a781f5"
+      },
+      "krb5_1.17-6ubuntu4.11.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/k/krb5/krb5_1.17-6ubuntu4.11.debian.tar.xz",
+        "sha256": "5f96279d2ff7d17f373f5457a142eca140448f72d22006d22d0a4b04eebeb234"
+      }
+    }
+  },
+  {
+    "source": "lame",
+    "version": "3.100-3",
+    "directory": "lame_3.100-3",
+    "files": {
+      "lame_3.100-3.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/l/lame/lame_3.100-3.dsc",
+        "sha256": "5dec57a62002607b803b8eb659f0ed1079350de4ac9f8f8e52faa3d1e8fca08b"
+      },
+      "lame_3.100.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/l/lame/lame_3.100.orig.tar.gz",
+        "sha256": "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e"
+      },
+      "lame_3.100-3.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/l/lame/lame_3.100-3.debian.tar.xz",
+        "sha256": "85b6685d3c3c86a1331fa63e3efbd229acfcee360cd530dbdb6ea42b830d50d3"
+      }
+    }
+  },
+  {
+    "source": "lcms2",
+    "version": "2.9-4",
+    "directory": "lcms2_2.9-4",
+    "files": {
+      "lcms2_2.9-4.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/l/lcms2/lcms2_2.9-4.dsc",
+        "sha256": "6db871353515693e8813911a8f81668b92e8c09fa9e6752e701fa8b14247775d"
+      },
+      "lcms2_2.9.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/l/lcms2/lcms2_2.9.orig.tar.gz",
+        "sha256": "48c6fdf98396fa245ed86e622028caf49b96fa22f3e5734f853f806fbc8e7d20"
+      },
+      "lcms2_2.9-4.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/l/lcms2/lcms2_2.9-4.debian.tar.xz",
+        "sha256": "3dd811c431bed101269937299d28708dfe91f32070cf9786680bec26f408b65b"
+      }
+    }
+  },
+  {
+    "source": "ldb",
+    "version": "2:2.4.4-0ubuntu0.20.04.2",
+    "directory": "ldb_2.4.4-0ubuntu0.20.04.2",
+    "files": {
+      "ldb_2.4.4-0ubuntu0.20.04.2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/l/ldb/ldb_2.4.4-0ubuntu0.20.04.2.dsc",
+        "sha256": "c5861c1062ad1dbb4f23052bd8f9ec64725864ab3534e700cce0ee477f6ff239"
+      },
+      "ldb_2.4.4.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/l/ldb/ldb_2.4.4.orig.tar.gz",
+        "sha256": "59ee9697b51a33cae3486ae148613a924ebca30b81ab810dbfacadfeecd01018"
+      },
+      "ldb_2.4.4-0ubuntu0.20.04.2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/l/ldb/ldb_2.4.4-0ubuntu0.20.04.2.debian.tar.xz",
+        "sha256": "0373bdee7d9d5efbd18653afaa0a71797a77c899dfcb2ccd38f151d53248c9fd"
+      }
+    }
+  },
+  {
+    "source": "libarchive",
+    "version": "3.4.0-2ubuntu1.5",
+    "directory": "libarchive_3.4.0-2ubuntu1.5",
+    "files": {
+      "libarchive_3.4.0-2ubuntu1.5.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/liba/libarchive/libarchive_3.4.0-2ubuntu1.5.dsc",
+        "sha256": "7bdeaab28719c714aec49ba87f0e80bed1e3bb0a72aab3dcd3dec3dd0ecbe0ac"
+      },
+      "libarchive_3.4.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/liba/libarchive/libarchive_3.4.0.orig.tar.gz",
+        "sha256": "8643d50ed40c759f5412a3af4e353cffbce4fdf3b5cf321cb72cacf06b2d825e"
+      },
+      "libarchive_3.4.0.orig.tar.gz.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/liba/libarchive/libarchive_3.4.0.orig.tar.gz.asc",
+        "sha256": "5aa9d657d9d2f2481a8dce1bab4c733cfc18657b451f6551d60f37cce4ca2f57"
+      },
+      "libarchive_3.4.0-2ubuntu1.5.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/liba/libarchive/libarchive_3.4.0-2ubuntu1.5.debian.tar.xz",
+        "sha256": "677bade6eeba5b5414d1ee48b8320e139d3ddb25f8d7b8728c04890571a491ed"
+      }
+    }
+  },
+  {
+    "source": "libass",
+    "version": "1:0.14.0-2",
+    "directory": "libass_0.14.0-2",
+    "files": {
+      "libass_0.14.0-2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/liba/libass/libass_0.14.0-2.dsc",
+        "sha256": "efa8465d4acb8352fdb53b503b90076704b1930286ec1f339aaf5b2045316479"
+      },
+      "libass_0.14.0.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/liba/libass/libass_0.14.0.orig.tar.xz",
+        "sha256": "881f2382af48aead75b7a0e02e65d88c5ebd369fe46bc77d9270a94aa8fd38a2"
+      },
+      "libass_0.14.0-2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/liba/libass/libass_0.14.0-2.debian.tar.xz",
+        "sha256": "f585191f54caf8ddf1608458b4146e62472e4f5713416eea7a48ae1c5647abed"
+      }
+    }
+  },
+  {
+    "source": "libasyncns",
+    "version": "0.8-6",
+    "directory": "libasyncns_0.8-6",
+    "files": {
+      "libasyncns_0.8-6.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/liba/libasyncns/libasyncns_0.8-6.dsc",
+        "sha256": "d6a3cccafadceda0bd1542c6325c6238ec34a8ff85276d6f2e5914e282c67dc6"
+      },
+      "libasyncns_0.8.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/liba/libasyncns/libasyncns_0.8.orig.tar.gz",
+        "sha256": "4f1a66e746cbe54ff3c2fbada5843df4fbbbe7481d80be003e8d11161935ab74"
+      },
+      "libasyncns_0.8-6.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/liba/libasyncns/libasyncns_0.8-6.debian.tar.xz",
+        "sha256": "69b23a155b8a3da3bf68b1e440283e117c55e92bd3b4aa308605fe3f1164485e"
+      }
+    }
+  },
+  {
+    "source": "libavc1394",
+    "version": "0.5.4-5",
+    "directory": "libavc1394_0.5.4-5",
+    "files": {
+      "libavc1394_0.5.4-5.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/liba/libavc1394/libavc1394_0.5.4-5.dsc",
+        "sha256": "9faa03aa953eecfa46bc4fc98f7c8c2265a1d8cf0b26f04137e196e68b5f2176"
+      },
+      "libavc1394_0.5.4.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/liba/libavc1394/libavc1394_0.5.4.orig.tar.gz",
+        "sha256": "7cb1ff09506ae911ca9860bef4af08c2403f3e131f6c913a2cbd6ddca4215b53"
+      },
+      "libavc1394_0.5.4-5.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/liba/libavc1394/libavc1394_0.5.4-5.debian.tar.xz",
+        "sha256": "783dde153ec5287c8ca278e0911163ecf4c568f95ac0a9c49307fdd941659ff1"
+      }
+    }
+  },
+  {
+    "source": "libbluray",
+    "version": "1:1.2.0-1",
+    "directory": "libbluray_1.2.0-1",
+    "files": {
+      "libbluray_1.2.0-1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libb/libbluray/libbluray_1.2.0-1.dsc",
+        "sha256": "535f4c30f3f8eea2f4e4b0d998e8900c26bad5e6285ac9ef616c433f92470ab9"
+      },
+      "libbluray_1.2.0.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libb/libbluray/libbluray_1.2.0.orig.tar.bz2",
+        "sha256": "cd41ea06fd2512a77ebf63872873641908ef81ce2fe4e4c842f6035a47696c11"
+      },
+      "libbluray_1.2.0-1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libb/libbluray/libbluray_1.2.0-1.debian.tar.xz",
+        "sha256": "a94a021ae1fe508488334c20f1172e4df6b9e76e7ffba47f6ed2d2b9893b2498"
+      }
+    }
+  },
+  {
+    "source": "libbs2b",
+    "version": "3.1.0+dfsg-2.2build1",
+    "directory": "libbs2b_3.1.0+dfsg-2.2build1",
+    "files": {
+      "libbs2b_3.1.0+dfsg-2.2build1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libb/libbs2b/libbs2b_3.1.0+dfsg-2.2build1.dsc",
+        "sha256": "9daaaa41db6f1b1f45e89e1dfc0ce41a0c11bee56d1a271d653e8063852ad0d3"
+      },
+      "libbs2b_3.1.0+dfsg.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libb/libbs2b/libbs2b_3.1.0+dfsg.orig.tar.gz",
+        "sha256": "c23faf614f787342c1a1a40f83064f2e5a49391733c029dc31d09fba759cee0a"
+      },
+      "libbs2b_3.1.0+dfsg-2.2build1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libb/libbs2b/libbs2b_3.1.0+dfsg-2.2build1.debian.tar.xz",
+        "sha256": "05f690783170f7920717ce1548107d38490e48bcca8237997735550bca472f03"
+      }
+    }
+  },
+  {
+    "source": "libbsd",
+    "version": "0.10.0-1",
+    "directory": "libbsd_0.10.0-1",
+    "files": {
+      "libbsd_0.10.0-1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libb/libbsd/libbsd_0.10.0-1.dsc",
+        "sha256": "7c05e2c73658f64cbd4e1762b716cc7c4c1d68391191e82c7d266a351430edd6"
+      },
+      "libbsd_0.10.0.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libb/libbsd/libbsd_0.10.0.orig.tar.xz",
+        "sha256": "34b8adc726883d0e85b3118fa13605e179a62b31ba51f676136ecb2d0bc1a887"
+      },
+      "libbsd_0.10.0.orig.tar.xz.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libb/libbsd/libbsd_0.10.0.orig.tar.xz.asc",
+        "sha256": "4362f6d811ffc06659ac5cf777d8d01157bedfc28720b41fb485afb0a5acc0c7"
+      },
+      "libbsd_0.10.0-1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libb/libbsd/libbsd_0.10.0-1.debian.tar.xz",
+        "sha256": "4cf37d6d5b72702b31b07384612e07173e94e081feef71fec206f86ab38f2411"
+      }
+    }
+  },
+  {
+    "source": "libcaca",
+    "version": "0.99.beta19-2.1ubuntu1.20.04.2",
+    "directory": "libcaca_0.99.beta19-2.1ubuntu1.20.04.2",
+    "files": {
+      "libcaca_0.99.beta19-2.1ubuntu1.20.04.2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libc/libcaca/libcaca_0.99.beta19-2.1ubuntu1.20.04.2.dsc",
+        "sha256": "f96ba867946d40aee487b8d674d4cd4d8b9f01600c0cb390a738c22d1f00cd05"
+      },
+      "libcaca_0.99.beta19.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libc/libcaca/libcaca_0.99.beta19.orig.tar.gz",
+        "sha256": "128b467c4ed03264c187405172a4e83049342cc8cc2f655f53a2d0ee9d3772f4"
+      },
+      "libcaca_0.99.beta19-2.1ubuntu1.20.04.2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libc/libcaca/libcaca_0.99.beta19-2.1ubuntu1.20.04.2.debian.tar.xz",
+        "sha256": "06494373f9ac4cdea3c0f3553a4c651b2113c4533e08fea6ba042c58c8c5b446"
+      }
+    }
+  },
+  {
+    "source": "libcap2",
+    "version": "1:2.32-1ubuntu0.2",
+    "directory": "libcap2_2.32-1ubuntu0.2",
+    "files": {
+      "libcap2_2.32-1ubuntu0.2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libc/libcap2/libcap2_2.32-1ubuntu0.2.dsc",
+        "sha256": "669d80de1a36b586918a324ed02f4a198ccfab795efd80158ba914222d900de0"
+      },
+      "libcap2_2.32.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libc/libcap2/libcap2_2.32.orig.tar.xz",
+        "sha256": "1005e3d227f2340ad1e3360ef8b69d15e3c72a29c09f4894d7aac038bd26e2be"
+      },
+      "libcap2_2.32-1ubuntu0.2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libc/libcap2/libcap2_2.32-1ubuntu0.2.debian.tar.xz",
+        "sha256": "a52c802f8571c55b02f43b29aee9deba047abaff3687da591220bb0d40f73ebc"
+      }
+    }
+  },
+  {
+    "source": "libcdio",
+    "version": "2.0.0-2ubuntu0.2",
+    "directory": "libcdio_2.0.0-2ubuntu0.2",
+    "files": {
+      "libcdio_2.0.0-2ubuntu0.2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libc/libcdio/libcdio_2.0.0-2ubuntu0.2.dsc",
+        "sha256": "5e78bec3c87166fedd11e74ce7bf8a119286d55001e1dcc72724b653f4585dec"
+      },
+      "libcdio_2.0.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libc/libcdio/libcdio_2.0.0.orig.tar.gz",
+        "sha256": "1b481b5da009bea31db875805665974e2fc568e2b2afa516f4036733657cf958"
+      },
+      "libcdio_2.0.0-2ubuntu0.2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libc/libcdio/libcdio_2.0.0-2ubuntu0.2.debian.tar.xz",
+        "sha256": "3a08e65142e68821a6c57d30d22e83153ca7867b71e310d75c97a2a75c9aea6c"
+      }
+    }
+  },
+  {
+    "source": "libcdio-paranoia",
+    "version": "10.2+2.0.0-1",
+    "directory": "libcdio-paranoia_10.2+2.0.0-1",
+    "files": {
+      "libcdio-paranoia_10.2+2.0.0-1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libc/libcdio-paranoia/libcdio-paranoia_10.2+2.0.0-1.dsc",
+        "sha256": "5791ebe76ea978a9ab93cd080b448762731757ec02cf68842a62f0e5f17f121a"
+      },
+      "libcdio-paranoia_10.2+2.0.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libc/libcdio-paranoia/libcdio-paranoia_10.2+2.0.0.orig.tar.gz",
+        "sha256": "69f513a563506f691f782d0f55f4816448852964688321398f196a200153ec95"
+      },
+      "libcdio-paranoia_10.2+2.0.0-1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libc/libcdio-paranoia/libcdio-paranoia_10.2+2.0.0-1.debian.tar.xz",
+        "sha256": "2592f77a636682be3f2e8edb39d44e7db20b41c4dc9c1ed9199f1c8ce50505c8"
+      }
+    }
+  },
+  {
+    "source": "libdatrie",
+    "version": "0.2.12-3",
+    "directory": "libdatrie_0.2.12-3",
+    "files": {
+      "libdatrie_0.2.12-3.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libd/libdatrie/libdatrie_0.2.12-3.dsc",
+        "sha256": "631b3aa1b0cf12bcb04df8a19a8370445801a176edce830e74c01f6a55f778aa"
+      },
+      "libdatrie_0.2.12.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libd/libdatrie/libdatrie_0.2.12.orig.tar.xz",
+        "sha256": "452dcc4d3a96c01f80f7c291b42be11863cd1554ff78b93e110becce6e00b149"
+      },
+      "libdatrie_0.2.12-3.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libd/libdatrie/libdatrie_0.2.12-3.debian.tar.xz",
+        "sha256": "10409d93b3762b8ac8e0851bb2b71f76c2c5b57df8999bf8b9686d951c8b7476"
+      }
+    }
+  },
+  {
+    "source": "libdc1394-22",
+    "version": "2.2.5-2.1",
+    "directory": "libdc1394-22_2.2.5-2.1",
+    "files": {
+      "libdc1394-22_2.2.5-2.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libd/libdc1394-22/libdc1394-22_2.2.5-2.1.dsc",
+        "sha256": "0d4a9bf10f1e555e7afa0f957f7f08e9ef9ec26ffa3a0b35449786a2cad15521"
+      },
+      "libdc1394-22_2.2.5.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libd/libdc1394-22/libdc1394-22_2.2.5.orig.tar.gz",
+        "sha256": "350cc8d08aee5ffc4e1f3049e2e1c2bc6660642d424595157da97ab5b1263337"
+      },
+      "libdc1394-22_2.2.5-2.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libd/libdc1394-22/libdc1394-22_2.2.5-2.1.debian.tar.xz",
+        "sha256": "cf8c6566d08a011a084ca157e984414f849077ff3c6f6659dbf246302fc5d53b"
+      }
+    }
+  },
+  {
+    "source": "libdrm",
+    "version": "2.4.107-8ubuntu1~20.04.2",
+    "directory": "libdrm_2.4.107-8ubuntu1~20.04.2",
+    "files": {
+      "libdrm_2.4.107-8ubuntu1~20.04.2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libd/libdrm/libdrm_2.4.107-8ubuntu1~20.04.2.dsc",
+        "sha256": "b1f358e18346efe039a2b7d6bb64f78e4a1508215d68a99f0194159a7439ff64"
+      },
+      "libdrm_2.4.107.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libd/libdrm/libdrm_2.4.107.orig.tar.xz",
+        "sha256": "c554cef03b033636a975543eab363cc19081cb464595d3da1ec129f87370f888"
+      },
+      "libdrm_2.4.107-8ubuntu1~20.04.2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libd/libdrm/libdrm_2.4.107-8ubuntu1~20.04.2.debian.tar.xz",
+        "sha256": "9b60b0e919a9f7aed30016d46e4545820b0f8b948120b95f3a1364663023a4fe"
+      }
+    }
+  },
+  {
+    "source": "libdvdnav",
+    "version": "6.0.1-1build1",
+    "directory": "libdvdnav_6.0.1-1build1",
+    "files": {
+      "libdvdnav_6.0.1-1build1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libd/libdvdnav/libdvdnav_6.0.1-1build1.dsc",
+        "sha256": "859d5050814c961a02c4be42e77d16eb36d1587061d198739adc9adaf0fddb20"
+      },
+      "libdvdnav_6.0.1.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libd/libdvdnav/libdvdnav_6.0.1.orig.tar.bz2",
+        "sha256": "e566a396f1950017088bfd760395b0565db44234195ada5413366c9d23926733"
+      },
+      "libdvdnav_6.0.1-1build1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libd/libdvdnav/libdvdnav_6.0.1-1build1.debian.tar.xz",
+        "sha256": "bb66a3617e4ccb542a2cf91c8d3bd840e8b26d9c86e6a153b344cc23ab361c01"
+      }
+    }
+  },
+  {
+    "source": "libdvdread",
+    "version": "6.1.0+really6.0.2-1",
+    "directory": "libdvdread_6.1.0+really6.0.2-1",
+    "files": {
+      "libdvdread_6.1.0+really6.0.2-1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libd/libdvdread/libdvdread_6.1.0+really6.0.2-1.dsc",
+        "sha256": "61de218939edcb9b2a7c638a99bc2b9a847030a4662adcd59138bc81e55e6591"
+      },
+      "libdvdread_6.1.0+really6.0.2.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libd/libdvdread/libdvdread_6.1.0+really6.0.2.orig.tar.bz2",
+        "sha256": "f91401af213b219cdde24b46c50a57f29301feb7f965678f1d7ed4632cc6feb0"
+      },
+      "libdvdread_6.1.0+really6.0.2-1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libd/libdvdread/libdvdread_6.1.0+really6.0.2-1.debian.tar.xz",
+        "sha256": "9c2e991fe17c836ae79cd04fe0744aa82480395ac6f8759bed98a969fc7f68db"
+      }
+    }
+  },
+  {
+    "source": "libffi",
+    "version": "3.3-4",
+    "directory": "libffi_3.3-4",
+    "files": {
+      "libffi_3.3-4.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libf/libffi/libffi_3.3-4.dsc",
+        "sha256": "4190ad8e7ae9167a0c67c5926bc3705acb191745cca93ef845dbc06fc097f380"
+      },
+      "libffi_3.3.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libf/libffi/libffi_3.3.orig.tar.gz",
+        "sha256": "72fba7922703ddfa7a028d513ac15a85c8d54c8d67f55fa5a4802885dc652056"
+      },
+      "libffi_3.3-4.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libf/libffi/libffi_3.3-4.debian.tar.xz",
+        "sha256": "0e8a6d9d87202d04d7646178479c3d365a845f9723da26625d533a169b378100"
+      }
+    }
+  },
+  {
+    "source": "libgcrypt20",
+    "version": "1.8.5-5ubuntu1.1",
+    "directory": "libgcrypt20_1.8.5-5ubuntu1.1",
+    "files": {
+      "libgcrypt20_1.8.5-5ubuntu1.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libg/libgcrypt20/libgcrypt20_1.8.5-5ubuntu1.1.dsc",
+        "sha256": "97a175a46513a20ec26c77dfd98d104bc2ab799f1a6609af616bd8f802a41b55"
+      },
+      "libgcrypt20_1.8.5.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libg/libgcrypt20/libgcrypt20_1.8.5.orig.tar.bz2",
+        "sha256": "3b4a2a94cb637eff5bdebbcaf46f4d95c4f25206f459809339cdada0eb577ac3"
+      },
+      "libgcrypt20_1.8.5.orig.tar.bz2.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libg/libgcrypt20/libgcrypt20_1.8.5.orig.tar.bz2.asc",
+        "sha256": "4b24fda7847cd2b70ab19f4c38004a76bbdac46a1ddccff973ae88ba1296a22d"
+      },
+      "libgcrypt20_1.8.5-5ubuntu1.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libg/libgcrypt20/libgcrypt20_1.8.5-5ubuntu1.1.debian.tar.xz",
+        "sha256": "afb3ca4a7743ebdec214c8582f0ae9d4c3b244ceef70f98202765dcd4a307265"
+      }
+    }
+  },
+  {
+    "source": "libglvnd",
+    "version": "1.3.2-1~ubuntu0.20.04.2",
+    "directory": "libglvnd_1.3.2-1~ubuntu0.20.04.2",
+    "files": {
+      "libglvnd_1.3.2-1~ubuntu0.20.04.2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libg/libglvnd/libglvnd_1.3.2-1~ubuntu0.20.04.2.dsc",
+        "sha256": "4e29381f39c48d8ed71101506b81400b871497c55684dc03095fb4cdd64a3f4c"
+      },
+      "libglvnd_1.3.2.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libg/libglvnd/libglvnd_1.3.2.orig.tar.gz",
+        "sha256": "6f41ace909302e6a063fd9dc04760b391a25a670ba5f4b6edf9e30f21410b673"
+      },
+      "libglvnd_1.3.2-1~ubuntu0.20.04.2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libg/libglvnd/libglvnd_1.3.2-1~ubuntu0.20.04.2.debian.tar.xz",
+        "sha256": "dade4fcbb00a655e11143e738461953a038d8925b74f1c6572338a5701076d5d"
+      }
+    }
+  },
+  {
+    "source": "libgpg-error",
+    "version": "1.37-1",
+    "directory": "libgpg-error_1.37-1",
+    "files": {
+      "libgpg-error_1.37-1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libg/libgpg-error/libgpg-error_1.37-1.dsc",
+        "sha256": "e789ed6bf791c90e9ba28dc3923f54379862ca65bd286495942176dcfad5d8a7"
+      },
+      "libgpg-error_1.37.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libg/libgpg-error/libgpg-error_1.37.orig.tar.bz2",
+        "sha256": "b32d6ff72a73cf79797f7f2d039e95e9c6f92f0c1450215410840ab62aea9763"
+      },
+      "libgpg-error_1.37.orig.tar.bz2.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libg/libgpg-error/libgpg-error_1.37.orig.tar.bz2.asc",
+        "sha256": "394f0904c386f88e2b2db5042880a2a302cbc6e4ab902bacf3d338ded038066b"
+      },
+      "libgpg-error_1.37-1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libg/libgpg-error/libgpg-error_1.37-1.debian.tar.xz",
+        "sha256": "09843b599726c1ab7b1fcd86ce617bd91d6378ff754c6da0b7e536ed1c3b6c16"
+      }
+    }
+  },
+  {
+    "source": "libgsm",
+    "version": "1.0.18-2",
+    "directory": "libgsm_1.0.18-2",
+    "files": {
+      "libgsm_1.0.18-2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libg/libgsm/libgsm_1.0.18-2.dsc",
+        "sha256": "8b189db3805aaaf49073971af2e1a0dad13fdd0efd6b60c0aae687f78fd76a0a"
+      },
+      "libgsm_1.0.18.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libg/libgsm/libgsm_1.0.18.orig.tar.gz",
+        "sha256": "04f68087c3348bf156b78d59f4d8aff545da7f6e14f33be8f47d33f4efae2a10"
+      },
+      "libgsm_1.0.18-2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libg/libgsm/libgsm_1.0.18-2.debian.tar.xz",
+        "sha256": "3655a18243e6e3d5706dd069347919c26edd3387d63ecf728fc6ecb242b36b43"
+      }
+    }
+  },
+  {
+    "source": "libidn2",
+    "version": "2.2.0-2",
+    "directory": "libidn2_2.2.0-2",
+    "files": {
+      "libidn2_2.2.0-2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libi/libidn2/libidn2_2.2.0-2.dsc",
+        "sha256": "a5c5ece3748beaba9ce0a0b29cdab2fe9d861a965a7a96101a49f194acf759d6"
+      },
+      "libidn2_2.2.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libi/libidn2/libidn2_2.2.0.orig.tar.gz",
+        "sha256": "fc734732b506d878753ec6606982bf7b936e868c25c30ddb0d83f7d7056381fe"
+      },
+      "libidn2_2.2.0-2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libi/libidn2/libidn2_2.2.0-2.debian.tar.xz",
+        "sha256": "b38ce002d7eb1abbf2c870ac9570cd06a5087693f359b133defbf44b06f8784d"
+      }
+    }
+  },
+  {
+    "source": "libiec61883",
+    "version": "1.2.0-3",
+    "directory": "libiec61883_1.2.0-3",
+    "files": {
+      "libiec61883_1.2.0-3.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libi/libiec61883/libiec61883_1.2.0-3.dsc",
+        "sha256": "1e6c7729cd431e53c8516ae49b4c0ebc0ee255ebeccc7eb629262c7901da6a5a"
+      },
+      "libiec61883_1.2.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libi/libiec61883/libiec61883_1.2.0.orig.tar.gz",
+        "sha256": "7c7879c6b9add3148baea697dfbfdcefffbc8ac74e8e6bcf46125ec1d21b373a"
+      },
+      "libiec61883_1.2.0-3.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libi/libiec61883/libiec61883_1.2.0-3.debian.tar.xz",
+        "sha256": "baf4b8031737c2030a1291e1197adff98215b85d830aecb36153034d758d4c39"
+      }
+    }
+  },
+  {
+    "source": "libjpeg-turbo",
+    "version": "2.0.3-0ubuntu1.20.04.3",
+    "directory": "libjpeg-turbo_2.0.3-0ubuntu1.20.04.3",
+    "files": {
+      "libjpeg-turbo_2.0.3-0ubuntu1.20.04.3.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libj/libjpeg-turbo/libjpeg-turbo_2.0.3-0ubuntu1.20.04.3.dsc",
+        "sha256": "ec264b25c5242eab9f6bfaccec9516f1694f8eaa672383e0dc33d4e7e9a427d2"
+      },
+      "libjpeg-turbo_2.0.3.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libj/libjpeg-turbo/libjpeg-turbo_2.0.3.orig.tar.gz",
+        "sha256": "a69598bf079463b34d45ca7268462a18b6507fdaa62bb1dfd212f02041499b5d"
+      },
+      "libjpeg-turbo_2.0.3-0ubuntu1.20.04.3.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libj/libjpeg-turbo/libjpeg-turbo_2.0.3-0ubuntu1.20.04.3.debian.tar.xz",
+        "sha256": "a2f60c2ca1c5bdf927f574e329f2dc69deda913f762642438ae0df604726bd1d"
+      }
+    }
+  },
+  {
+    "source": "libmysofa",
+    "version": "1.0~dfsg0-1",
+    "directory": "libmysofa_1.0~dfsg0-1",
+    "files": {
+      "libmysofa_1.0~dfsg0-1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libm/libmysofa/libmysofa_1.0~dfsg0-1.dsc",
+        "sha256": "2e4ae110a3ecb90ddb34224345ee5ddfc890649ffb42027dc4470090a7a58d83"
+      },
+      "libmysofa_1.0~dfsg0.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libm/libmysofa/libmysofa_1.0~dfsg0.orig.tar.xz",
+        "sha256": "7728b958826f36ee4b17a505426881d6ef2ecc1e79a8feaefb2ead309e90f63c"
+      },
+      "libmysofa_1.0~dfsg0-1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libm/libmysofa/libmysofa_1.0~dfsg0-1.debian.tar.xz",
+        "sha256": "9871ba69864f753e5ad2c69cef1236c6043213a24fc8e6259819c0d46c16d6fe"
+      }
+    }
+  },
+  {
+    "source": "libogg",
+    "version": "1.3.4-0ubuntu1",
+    "directory": "libogg_1.3.4-0ubuntu1",
+    "files": {
+      "libogg_1.3.4-0ubuntu1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libo/libogg/libogg_1.3.4-0ubuntu1.dsc",
+        "sha256": "e223bf149636be0a870768c0e1ecdb178d144dd424a9ebe1899f3ac8979f321f"
+      },
+      "libogg_1.3.4-0ubuntu1.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libo/libogg/libogg_1.3.4-0ubuntu1.tar.gz",
+        "sha256": "4edf841124d651c65fbacf38507d5b7001481b3c084d5d9050f19c2d35b1ee81"
+      }
+    }
+  },
+  {
+    "source": "libopenmpt",
+    "version": "0.4.11-1build1",
+    "directory": "libopenmpt_0.4.11-1build1",
+    "files": {
+      "libopenmpt_0.4.11-1build1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libo/libopenmpt/libopenmpt_0.4.11-1build1.dsc",
+        "sha256": "c7a9925957127f8d63bc06f7a19dd6095d687340ebad20b421aa259dbafb7c36"
+      },
+      "libopenmpt_0.4.11.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libo/libopenmpt/libopenmpt_0.4.11.orig.tar.gz",
+        "sha256": "260e92cc2f6af37113442bff2c75a3c36a09eba4078dc593203a0502f95d26bd"
+      },
+      "libopenmpt_0.4.11-1build1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libo/libopenmpt/libopenmpt_0.4.11-1build1.debian.tar.xz",
+        "sha256": "cd4ea753ecc9890cc2ce36bf3d6d5ca4323162275af7623909b8390f4d8f973c"
+      }
+    }
+  },
+  {
+    "source": "libpgm",
+    "version": "5.2.122~dfsg-3ubuntu1",
+    "directory": "libpgm_5.2.122~dfsg-3ubuntu1",
+    "files": {
+      "libpgm_5.2.122~dfsg-3ubuntu1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libp/libpgm/libpgm_5.2.122~dfsg-3ubuntu1.dsc",
+        "sha256": "148f9d50cdd3c60c237face64cf6a6697e7a8f475a468227175320f025256654"
+      },
+      "libpgm_5.2.122~dfsg.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libp/libpgm/libpgm_5.2.122~dfsg.orig.tar.xz",
+        "sha256": "d6e5ec0918216d4e9b14459f5742f6f8416df965f03ac4d854bd5d111709b507"
+      },
+      "libpgm_5.2.122~dfsg-3ubuntu1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libp/libpgm/libpgm_5.2.122~dfsg-3ubuntu1.debian.tar.xz",
+        "sha256": "fcb1ace182328e64ba48ca2086b5a9f5bd23a515d9c79174346b27d6fc8fd363"
+      }
+    }
+  },
+  {
+    "source": "libpng1.6",
+    "version": "1.6.37-2",
+    "directory": "libpng1.6_1.6.37-2",
+    "files": {
+      "libpng1.6_1.6.37-2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libp/libpng1.6/libpng1.6_1.6.37-2.dsc",
+        "sha256": "4567a54b5804e068e61477e9cd78346557b85b72add10ef10f130a5be169662e"
+      },
+      "libpng1.6_1.6.37.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libp/libpng1.6/libpng1.6_1.6.37.orig.tar.gz",
+        "sha256": "ca74a0dace179a8422187671aee97dd3892b53e168627145271cad5b5ac81307"
+      },
+      "libpng1.6_1.6.37-2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libp/libpng1.6/libpng1.6_1.6.37-2.debian.tar.xz",
+        "sha256": "097cee0f0da4013d0231d37e090204ab3fa592b4fecdaaed3fca8d13affcaae8"
+      }
+    }
+  },
+  {
+    "source": "libpsl",
+    "version": "0.21.0-1ubuntu1",
+    "directory": "libpsl_0.21.0-1ubuntu1",
+    "files": {
+      "libpsl_0.21.0-1ubuntu1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libp/libpsl/libpsl_0.21.0-1ubuntu1.dsc",
+        "sha256": "38d6cf06b8ac1929efe109ac3d5f37ea6e89ea82f7a5125db4dc7a7b5f3faf94"
+      },
+      "libpsl_0.21.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libp/libpsl/libpsl_0.21.0.orig.tar.gz",
+        "sha256": "055aa87ec166c7afb985d0816c07ff440e1eb899881a318c51c69a0aeea8e279"
+      },
+      "libpsl_0.21.0-1ubuntu1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libp/libpsl/libpsl_0.21.0-1ubuntu1.debian.tar.xz",
+        "sha256": "efd6c7ae8c244b582d6af943b5925d95a31a183abf695301f2fa49de9f694671"
+      }
+    }
+  },
+  {
+    "source": "libraw1394",
+    "version": "2.1.2-1",
+    "directory": "libraw1394_2.1.2-1",
+    "files": {
+      "libraw1394_2.1.2-1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libr/libraw1394/libraw1394_2.1.2-1.dsc",
+        "sha256": "d8b7cb13f4a73fa0dae8d61d5b4ded82b3f02d6b3584ac77c671432d250988f4"
+      },
+      "libraw1394_2.1.2.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libr/libraw1394/libraw1394_2.1.2.orig.tar.gz",
+        "sha256": "ddc4e32721cdfe680d964aaede68ac606a20cd17dd2ba70e2d7e0692086ab57c"
+      },
+      "libraw1394_2.1.2-1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libr/libraw1394/libraw1394_2.1.2-1.debian.tar.xz",
+        "sha256": "5cee0e0049d820a8e4e5d3dbd94fb2c3d7b782ec09134c6c714ed523829dc1c3"
+      }
+    }
+  },
+  {
+    "source": "librsvg",
+    "version": "2.48.9-1ubuntu0.20.04.4",
+    "directory": "librsvg_2.48.9-1ubuntu0.20.04.4",
+    "files": {
+      "librsvg_2.48.9-1ubuntu0.20.04.4.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libr/librsvg/librsvg_2.48.9-1ubuntu0.20.04.4.dsc",
+        "sha256": "43fcc4a024c8248fb126240512d35404e356e0dad240ac44076b50a0919e573e"
+      },
+      "librsvg_2.48.9.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libr/librsvg/librsvg_2.48.9.orig.tar.xz",
+        "sha256": "357f3fdebd78c563c7ab27da9116f03b781fca78808b4ac3cb7e4e3ed5ea3968"
+      },
+      "librsvg_2.48.9-1ubuntu0.20.04.4.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libr/librsvg/librsvg_2.48.9-1ubuntu0.20.04.4.debian.tar.xz",
+        "sha256": "7b2e1968df7f65481e3caba65bd4d2e7c7eed1ad7629daa0021dcc622740302d"
+      }
+    }
+  },
+  {
+    "source": "libsamplerate",
+    "version": "0.1.9-2",
+    "directory": "libsamplerate_0.1.9-2",
+    "files": {
+      "libsamplerate_0.1.9-2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libsamplerate/libsamplerate_0.1.9-2.dsc",
+        "sha256": "a424910e1cdcfc8596a086c3256af8b63af450f4d0bc244fab3163cbb8e1707a"
+      },
+      "libsamplerate_0.1.9.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libsamplerate/libsamplerate_0.1.9.orig.tar.gz",
+        "sha256": "0a7eb168e2f21353fb6d84da152e4512126f7dc48ccb0be80578c565413444c1"
+      },
+      "libsamplerate_0.1.9-2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libsamplerate/libsamplerate_0.1.9-2.debian.tar.xz",
+        "sha256": "9fb3e5e7724f327272b7228ea267bfbb53be214db35778d85e3a9ce5e618634b"
+      }
+    }
+  },
+  {
+    "source": "libsdl2",
+    "version": "2.0.10+dfsg1-3",
+    "directory": "libsdl2_2.0.10+dfsg1-3",
+    "files": {
+      "libsdl2_2.0.10+dfsg1-3.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libs/libsdl2/libsdl2_2.0.10+dfsg1-3.dsc",
+        "sha256": "e91f04119fdf20cbb28c7cdc437a97dd8910d1c0c29c6a526345acf5a5236c01"
+      },
+      "libsdl2_2.0.10+dfsg1.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libs/libsdl2/libsdl2_2.0.10+dfsg1.orig.tar.xz",
+        "sha256": "8a425d050c492cd0c352b522beea2c379938c4be0d47607db5b1b68f2ddc7fee"
+      },
+      "libsdl2_2.0.10+dfsg1-3.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libs/libsdl2/libsdl2_2.0.10+dfsg1-3.debian.tar.xz",
+        "sha256": "fb6b7a079c7f50df6f205952b95d6d1897b1fee4b2ca85c0ffbc7ff683f794e6"
+      }
+    }
+  },
+  {
+    "source": "libselinux",
+    "version": "3.0-1build2",
+    "directory": "libselinux_3.0-1build2",
+    "files": {
+      "libselinux_3.0-1build2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libselinux/libselinux_3.0-1build2.dsc",
+        "sha256": "9a8d6c354ed06350606c009d899d117e71fda20887792b2c25b38222d0190d93"
+      },
+      "libselinux_3.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libselinux/libselinux_3.0.orig.tar.gz",
+        "sha256": "2ea2b30f671dae9d6b1391cbe8fb2ce5d36a3ee4fb1cd3c32f0d933c31b82433"
+      },
+      "libselinux_3.0-1build2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libselinux/libselinux_3.0-1build2.debian.tar.xz",
+        "sha256": "ed85da0fe5561205c95f0f622562425dc7d8dd61ffd213a7fa914d778fe8da71"
+      }
+    }
+  },
+  {
+    "source": "libsndfile",
+    "version": "1.0.28-7ubuntu0.3",
+    "directory": "libsndfile_1.0.28-7ubuntu0.3",
+    "files": {
+      "libsndfile_1.0.28-7ubuntu0.3.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libsndfile/libsndfile_1.0.28-7ubuntu0.3.dsc",
+        "sha256": "1007e57a0808d1e39f324c8c73ed3363333703dada9d5fe9990270798520300e"
+      },
+      "libsndfile_1.0.28.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libsndfile/libsndfile_1.0.28.orig.tar.gz",
+        "sha256": "1ff33929f042fa333aed1e8923aa628c3ee9e1eb85512686c55092d1e5a9dfa9"
+      },
+      "libsndfile_1.0.28-7ubuntu0.3.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libsndfile/libsndfile_1.0.28-7ubuntu0.3.debian.tar.xz",
+        "sha256": "01f94f3b7583f93d0c0342ed20cc9557e62ae7c5ef9f17898eea48afa24a39c9"
+      }
+    }
+  },
+  {
+    "source": "libsodium",
+    "version": "1.0.18-1",
+    "directory": "libsodium_1.0.18-1",
+    "files": {
+      "libsodium_1.0.18-1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libsodium/libsodium_1.0.18-1.dsc",
+        "sha256": "037b3ac05a50409cb462e2c21c7a67f983d193a22d2486f4ab3fdc793f5a731c"
+      },
+      "libsodium_1.0.18.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libsodium/libsodium_1.0.18.orig.tar.gz",
+        "sha256": "d59323c6b712a1519a5daf710b68f5e7fde57040845ffec53850911f10a5d4f4"
+      },
+      "libsodium_1.0.18-1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libsodium/libsodium_1.0.18-1.debian.tar.xz",
+        "sha256": "50863d8fc4f0a2a86f7b69745514455f0b9d74cf45906523c675ffe5b8db0377"
+      }
+    }
+  },
+  {
+    "source": "libsoxr",
+    "version": "0.1.3-2build1",
+    "directory": "libsoxr_0.1.3-2build1",
+    "files": {
+      "libsoxr_0.1.3-2build1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libsoxr/libsoxr_0.1.3-2build1.dsc",
+        "sha256": "9efa85a763a8620252d222771a14978659557d4310c87554752208ffa20909cf"
+      },
+      "libsoxr_0.1.3.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libsoxr/libsoxr_0.1.3.orig.tar.xz",
+        "sha256": "b111c15fdc8c029989330ff559184198c161100a59312f5dc19ddeb9b5a15889"
+      },
+      "libsoxr_0.1.3-2build1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libsoxr/libsoxr_0.1.3-2build1.debian.tar.xz",
+        "sha256": "a4babd7b0e752627846e7e7c9b2bba98a30b2f75a89b1dd9b242343dbaff5a70"
+      }
+    }
+  },
+  {
+    "source": "libssh",
+    "version": "0.9.3-2ubuntu2.5",
+    "directory": "libssh_0.9.3-2ubuntu2.5",
+    "files": {
+      "libssh_0.9.3-2ubuntu2.5.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libssh/libssh_0.9.3-2ubuntu2.5.dsc",
+        "sha256": "203f722b23294cd5ea5047ef9226788ab8bd98c06ad0f0cd25a07ef1f2f3cb3f"
+      },
+      "libssh_0.9.3.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libssh/libssh_0.9.3.orig.tar.xz",
+        "sha256": "2c8b5f894dced58b3d629f16f3afa6562c20b4bdc894639163cf657833688f0c"
+      },
+      "libssh_0.9.3-2ubuntu2.5.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libs/libssh/libssh_0.9.3-2ubuntu2.5.debian.tar.xz",
+        "sha256": "157d4e679576f7a9fbcab908cdcaa090ffdc2b2a5acaf9f40420b3f0434f6d2b"
+      }
+    }
+  },
+  {
+    "source": "libtasn1-6",
+    "version": "4.16.0-2ubuntu0.1",
+    "directory": "libtasn1-6_4.16.0-2ubuntu0.1",
+    "files": {
+      "libtasn1-6_4.16.0-2ubuntu0.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libt/libtasn1-6/libtasn1-6_4.16.0-2ubuntu0.1.dsc",
+        "sha256": "a5ec317e07553a501894317549f756646f7b0a4abd6bb6fa5b17ee977a88c72d"
+      },
+      "libtasn1-6_4.16.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libt/libtasn1-6/libtasn1-6_4.16.0.orig.tar.gz",
+        "sha256": "0e0fb0903839117cb6e3b56e68222771bebf22ad7fc2295a0ed7d576e8d4329d"
+      },
+      "libtasn1-6_4.16.0.orig.tar.gz.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libt/libtasn1-6/libtasn1-6_4.16.0.orig.tar.gz.asc",
+        "sha256": "06c201e8c3b43c27465ed79294d4c4ec8dcd3e95e4a6176ecbf273229ee3e2d0"
+      },
+      "libtasn1-6_4.16.0-2ubuntu0.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libt/libtasn1-6/libtasn1-6_4.16.0-2ubuntu0.1.debian.tar.xz",
+        "sha256": "90b96cd8888e2f70c3db0564c99072122de84223f067d3e29ccafb3d751150a6"
+      }
+    }
+  },
+  {
+    "source": "libthai",
+    "version": "0.1.28-3",
+    "directory": "libthai_0.1.28-3",
+    "files": {
+      "libthai_0.1.28-3.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libt/libthai/libthai_0.1.28-3.dsc",
+        "sha256": "a6317b6a8e4ba40cedb10a9a659fc23885bfbe5eb8cf3a8b325a86064b0a542d"
+      },
+      "libthai_0.1.28.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libt/libthai/libthai_0.1.28.orig.tar.xz",
+        "sha256": "ffe0a17b4b5aa11b153c15986800eca19f6c93a4025ffa5cf2cab2dcdf1ae911"
+      },
+      "libthai_0.1.28-3.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libt/libthai/libthai_0.1.28-3.debian.tar.xz",
+        "sha256": "bca48abd9d040e844ebcb1f91a6ab4bcdfad66e36c1143f79d60461e933fddf9"
+      }
+    }
+  },
+  {
+    "source": "libtheora",
+    "version": "1.1.1+dfsg.1-15ubuntu2",
+    "directory": "libtheora_1.1.1+dfsg.1-15ubuntu2",
+    "files": {
+      "libtheora_1.1.1+dfsg.1-15ubuntu2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libt/libtheora/libtheora_1.1.1+dfsg.1-15ubuntu2.dsc",
+        "sha256": "55ca08c02cd83b9921afa0a2d009b578d4efea97b02f6a881102104c842a5a52"
+      },
+      "libtheora_1.1.1+dfsg.1.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libt/libtheora/libtheora_1.1.1+dfsg.1.orig.tar.gz",
+        "sha256": "c59b0f07a7314dfe2ade15c41bc9f637f8a450fc6b340af61b81760629f28f90"
+      },
+      "libtheora_1.1.1+dfsg.1-15ubuntu2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libt/libtheora/libtheora_1.1.1+dfsg.1-15ubuntu2.debian.tar.xz",
+        "sha256": "17ec83d759a100abb448e94dd4f3ffc81665f02972e02e19fdb1c2abb76183ff"
+      }
+    }
+  },
+  {
+    "source": "libunistring",
+    "version": "0.9.10-2",
+    "directory": "libunistring_0.9.10-2",
+    "files": {
+      "libunistring_0.9.10-2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libu/libunistring/libunistring_0.9.10-2.dsc",
+        "sha256": "c6faf64e2d978ec074ebf88264730121dfd03cc1639df94b5dc3eb05b1678532"
+      },
+      "libunistring_0.9.10.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libu/libunistring/libunistring_0.9.10.orig.tar.xz",
+        "sha256": "eb8fb2c3e4b6e2d336608377050892b54c3c983b646c561836550863003c05d7"
+      },
+      "libunistring_0.9.10.orig.tar.xz.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libu/libunistring/libunistring_0.9.10.orig.tar.xz.asc",
+        "sha256": "e1606f691034fa21b00e08269622743547c16d21cca6c8a64156b4774a49e78e"
+      },
+      "libunistring_0.9.10-2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libu/libunistring/libunistring_0.9.10-2.debian.tar.xz",
+        "sha256": "5e291a1a15549d12c64575c72868a8c94586715d35062b5efb48fe9a9d09924e"
+      }
+    }
+  },
+  {
+    "source": "libusb-1.0",
+    "version": "2:1.0.23-2build1",
+    "directory": "libusb-1.0_1.0.23-2build1",
+    "files": {
+      "libusb-1.0_1.0.23-2build1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libu/libusb-1.0/libusb-1.0_1.0.23-2build1.dsc",
+        "sha256": "2f68c34daad14a3bef624787ed907debf613ed31bde3705d703d7c70b7c7d1d8"
+      },
+      "libusb-1.0_1.0.23.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libu/libusb-1.0/libusb-1.0_1.0.23.orig.tar.bz2",
+        "sha256": "db11c06e958a82dac52cf3c65cb4dd2c3f339c8a988665110e0d24d19312ad8d"
+      },
+      "libusb-1.0_1.0.23-2build1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libu/libusb-1.0/libusb-1.0_1.0.23-2build1.debian.tar.xz",
+        "sha256": "070f5b921f16ada6deeff9bb20405ec7653653c5e79284d1fe2b73c05adb9db6"
+      }
+    }
+  },
+  {
+    "source": "libva",
+    "version": "2.7.0-2",
+    "directory": "libva_2.7.0-2",
+    "files": {
+      "libva_2.7.0-2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libv/libva/libva_2.7.0-2.dsc",
+        "sha256": "abc15533ab9ca10c58572bbcbf99e681939461de8f2ea1ede38e575419ef41b1"
+      },
+      "libva_2.7.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libv/libva/libva_2.7.0.orig.tar.gz",
+        "sha256": "0952ee21069c560f48ebafcba91e1ffb72e5a8736dbab3559af959221b51598f"
+      },
+      "libva_2.7.0-2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libv/libva/libva_2.7.0-2.debian.tar.xz",
+        "sha256": "9f8006b4d1577aa488eaa8e2843a8686e2053bf566acab6932d436b8bab4f3b3"
+      }
+    }
+  },
+  {
+    "source": "libvdpau",
+    "version": "1.3-1ubuntu2",
+    "directory": "libvdpau_1.3-1ubuntu2",
+    "files": {
+      "libvdpau_1.3-1ubuntu2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libv/libvdpau/libvdpau_1.3-1ubuntu2.dsc",
+        "sha256": "48e42640618fca592d58792939f199f9736bc872302b25645a699380de82cde4"
+      },
+      "libvdpau_1.3.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libv/libvdpau/libvdpau_1.3.orig.tar.bz2",
+        "sha256": "b5a52eeac9417edbc396f26c40591ba5df0cd18285f68d84614ef8f06196e50e"
+      },
+      "libvdpau_1.3-1ubuntu2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libv/libvdpau/libvdpau_1.3-1ubuntu2.debian.tar.xz",
+        "sha256": "2a77de4f403898c37030360a716f2a56035271760e9522e3e5e2d9f5a6eecbc2"
+      }
+    }
+  },
+  {
+    "source": "libvidstab",
+    "version": "1.1.0-2",
+    "directory": "libvidstab_1.1.0-2",
+    "files": {
+      "libvidstab_1.1.0-2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libv/libvidstab/libvidstab_1.1.0-2.dsc",
+        "sha256": "fe500228434c80b7dc3798552a3c4023b1d086eeb18ce8d111f460e608972526"
+      },
+      "libvidstab_1.1.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libv/libvidstab/libvidstab_1.1.0.orig.tar.gz",
+        "sha256": "14d2a053e56edad4f397be0cb3ef8eb1ec3150404ce99a426c4eb641861dc0bb"
+      },
+      "libvidstab_1.1.0-2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/libv/libvidstab/libvidstab_1.1.0-2.debian.tar.xz",
+        "sha256": "c7a8ff87c37d68666c69f589929de5d25383f4932b6629af674c60e94f7e2ea6"
+      }
+    }
+  },
+  {
+    "source": "libvorbis",
+    "version": "1.3.6-2ubuntu1",
+    "directory": "libvorbis_1.3.6-2ubuntu1",
+    "files": {
+      "libvorbis_1.3.6-2ubuntu1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libv/libvorbis/libvorbis_1.3.6-2ubuntu1.dsc",
+        "sha256": "9328f0bb009c3e1e546b34a0de7c12da45d2747ea8478163702171f820c5b6b7"
+      },
+      "libvorbis_1.3.6.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libv/libvorbis/libvorbis_1.3.6.orig.tar.gz",
+        "sha256": "6ed40e0241089a42c48604dc00e362beee00036af2d8b3f46338031c9e0351cb"
+      },
+      "libvorbis_1.3.6-2ubuntu1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libv/libvorbis/libvorbis_1.3.6-2ubuntu1.debian.tar.xz",
+        "sha256": "fec088a9ea864bb22d964bea6fbdeb49e5517f3501ffc9428524c27a09d04128"
+      }
+    }
+  },
+  {
+    "source": "libvpx",
+    "version": "1.8.2-1ubuntu0.4",
+    "directory": "libvpx_1.8.2-1ubuntu0.4",
+    "files": {
+      "libvpx_1.8.2-1ubuntu0.4.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libv/libvpx/libvpx_1.8.2-1ubuntu0.4.dsc",
+        "sha256": "011320b871c01e0b670862d8020aa1a9010e5b36a97aeb566b72cd8d4b8fe997"
+      },
+      "libvpx_1.8.2.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libv/libvpx/libvpx_1.8.2.orig.tar.gz",
+        "sha256": "8735d9fcd1a781ae6917f28f239a8aa358ce4864ba113ea18af4bb2dc8b474ac"
+      },
+      "libvpx_1.8.2-1ubuntu0.4.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libv/libvpx/libvpx_1.8.2-1ubuntu0.4.debian.tar.xz",
+        "sha256": "b698b5b4d23921f85fecb0405cc9d527056f5835c459253a22a5fa07a4e2568b"
+      }
+    }
+  },
+  {
+    "source": "libwebp",
+    "version": "0.6.1-2ubuntu0.20.04.3",
+    "directory": "libwebp_0.6.1-2ubuntu0.20.04.3",
+    "files": {
+      "libwebp_0.6.1-2ubuntu0.20.04.3.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libw/libwebp/libwebp_0.6.1-2ubuntu0.20.04.3.dsc",
+        "sha256": "4788b7b016a67349a2faaa719e7e22f0d32df39e03d59e8ed09152a2fd36db33"
+      },
+      "libwebp_0.6.1.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libw/libwebp/libwebp_0.6.1.orig.tar.gz",
+        "sha256": "a86045e3ec24704bddbaa369ca30980d6bf4f2625f4cdca03715e91f9c08bbb4"
+      },
+      "libwebp_0.6.1-2ubuntu0.20.04.3.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libw/libwebp/libwebp_0.6.1-2ubuntu0.20.04.3.debian.tar.xz",
+        "sha256": "66d72fcf9b3a8e77bd9ebaa5ed1f24fd9542216a28cd7dfed7c1b2f227569588"
+      }
+    }
+  },
+  {
+    "source": "libx11",
+    "version": "2:1.6.9-2ubuntu1.6",
+    "directory": "libx11_1.6.9-2ubuntu1.6",
+    "files": {
+      "libx11_1.6.9-2ubuntu1.6.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libx11/libx11_1.6.9-2ubuntu1.6.dsc",
+        "sha256": "424b9144580fd53edf3af549c4f6bccade6861c2bf8c94bd8e8a2321e0d72e44"
+      },
+      "libx11_1.6.9.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libx11/libx11_1.6.9.orig.tar.gz",
+        "sha256": "b8c0930a9b25de15f3d773288cacd5e2f0a4158e194935615c52aeceafd1107b"
+      },
+      "libx11_1.6.9.orig.tar.gz.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libx11/libx11_1.6.9.orig.tar.gz.asc",
+        "sha256": "5dca08f1a18bcfd9aabbb9b61c78948180db4e0a3e6710df695a48badb1ea8df"
+      },
+      "libx11_1.6.9-2ubuntu1.6.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libx11/libx11_1.6.9-2ubuntu1.6.diff.gz",
+        "sha256": "aba355f89b754358f67d5a5f7637fbab531bd6c0ec801c904bf2d6a553c215c5"
+      }
+    }
+  },
+  {
+    "source": "libxau",
+    "version": "1:1.0.9-0ubuntu1",
+    "directory": "libxau_1.0.9-0ubuntu1",
+    "files": {
+      "libxau_1.0.9-0ubuntu1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxau/libxau_1.0.9-0ubuntu1.dsc",
+        "sha256": "b59509d1f8f6c0e21b8bbd46ac1dffcd7a21a635ff3ce9c0acf68ba60fcb5e11"
+      },
+      "libxau_1.0.9.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxau/libxau_1.0.9.orig.tar.gz",
+        "sha256": "1f123d8304b082ad63a9e89376400a3b1d4c29e67e3ea07b3f659cccca690eea"
+      },
+      "libxau_1.0.9-0ubuntu1.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxau/libxau_1.0.9-0ubuntu1.diff.gz",
+        "sha256": "cf7e9d50c3b3b8dde3486ee6fcf9bb96585e2af32924e91c10c8612e48b5dce5"
+      }
+    }
+  },
+  {
+    "source": "libxcb",
+    "version": "1.14-2",
+    "directory": "libxcb_1.14-2",
+    "files": {
+      "libxcb_1.14-2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxcb/libxcb_1.14-2.dsc",
+        "sha256": "997dfadefa35a243a7160b62d628bb25e45439f61687459d581502905bcf1fb2"
+      },
+      "libxcb_1.14.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxcb/libxcb_1.14.orig.tar.gz",
+        "sha256": "2c7fcddd1da34d9b238c9caeda20d3bd7486456fc50b3cc6567185dbd5b0ad02"
+      },
+      "libxcb_1.14-2.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxcb/libxcb_1.14-2.diff.gz",
+        "sha256": "92d7e0a80c3c7f2a5b5afd0c0702183f1c483338d678d67d8d0e61fd8989ba85"
+      }
+    }
+  },
+  {
+    "source": "libxcrypt",
+    "version": "1:4.4.10-10ubuntu4",
+    "directory": "libxcrypt_4.4.10-10ubuntu4",
+    "files": {
+      "libxcrypt_4.4.10-10ubuntu4.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxcrypt/libxcrypt_4.4.10-10ubuntu4.dsc",
+        "sha256": "457576b36eaa34dcf28b19e942908221d0618e9e4a2c0b9e11ba9693770756a2"
+      },
+      "libxcrypt_4.4.10.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxcrypt/libxcrypt_4.4.10.orig.tar.xz",
+        "sha256": "f790a8eac4e4af3124d2844a24a7afb3a972368e4dff63d701599c2f2d065fd3"
+      },
+      "libxcrypt_4.4.10-10ubuntu4.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxcrypt/libxcrypt_4.4.10-10ubuntu4.debian.tar.xz",
+        "sha256": "b2e665b5224911d24dbcbddfc61b7a27428c3ecb744f29ceea1b2984496f2ffa"
+      }
+    }
+  },
+  {
+    "source": "libxcursor",
+    "version": "1:1.2.0-2",
+    "directory": "libxcursor_1.2.0-2",
+    "files": {
+      "libxcursor_1.2.0-2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxcursor/libxcursor_1.2.0-2.dsc",
+        "sha256": "27a4e948a79d0caf2d5d8bcd2f036c1b14b9abb933fd7c3f12f933885c0124ed"
+      },
+      "libxcursor_1.2.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxcursor/libxcursor_1.2.0.orig.tar.gz",
+        "sha256": "ad5b2574fccaa4c3fa67b9874fbed863d29ad230c784e9a08b20692418f6a1f8"
+      },
+      "libxcursor_1.2.0-2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxcursor/libxcursor_1.2.0-2.debian.tar.xz",
+        "sha256": "3fd5d8bf9c47d43e416ec6533b63796616c689eecfdbfb28bb9adefdaa079e51"
+      }
+    }
+  },
+  {
+    "source": "libxdmcp",
+    "version": "1:1.1.3-0ubuntu1",
+    "directory": "libxdmcp_1.1.3-0ubuntu1",
+    "files": {
+      "libxdmcp_1.1.3-0ubuntu1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxdmcp/libxdmcp_1.1.3-0ubuntu1.dsc",
+        "sha256": "3f98e3917b5de252eb517c55743bcc5682b43c9f70ead33231ac4318bbc816e1"
+      },
+      "libxdmcp_1.1.3.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxdmcp/libxdmcp_1.1.3.orig.tar.gz",
+        "sha256": "2ef9653d32e09d1bf1b837d0e0311024979653fe755ad3aaada8db1aa6ea180c"
+      },
+      "libxdmcp_1.1.3-0ubuntu1.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxdmcp/libxdmcp_1.1.3-0ubuntu1.diff.gz",
+        "sha256": "3037a57202b724ecd7db70c21a601f58277c02ba89e7e5d999973e5baf6d05ca"
+      }
+    }
+  },
+  {
+    "source": "libxext",
+    "version": "2:1.3.4-0ubuntu1",
+    "directory": "libxext_1.3.4-0ubuntu1",
+    "files": {
+      "libxext_1.3.4-0ubuntu1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxext/libxext_1.3.4-0ubuntu1.dsc",
+        "sha256": "8319de2750f28c78e01267a5593776f10afd3f863d4820abe72dbf855a3a77ae"
+      },
+      "libxext_1.3.4.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxext/libxext_1.3.4.orig.tar.gz",
+        "sha256": "8ef0789f282826661ff40a8eef22430378516ac580167da35cc948be9041aac1"
+      },
+      "libxext_1.3.4-0ubuntu1.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxext/libxext_1.3.4-0ubuntu1.diff.gz",
+        "sha256": "87a4d23f1f9ff53f3a6cd7cc35252a1249dc63d274c566ea7e23b23585a86170"
+      }
+    }
+  },
+  {
+    "source": "libxfixes",
+    "version": "1:5.0.3-2",
+    "directory": "libxfixes_5.0.3-2",
+    "files": {
+      "libxfixes_5.0.3-2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxfixes/libxfixes_5.0.3-2.dsc",
+        "sha256": "f47f131ee1d1ce791daa514fd43fe45e099f3a83462247bc75fc7ba0c8be42a6"
+      },
+      "libxfixes_5.0.3.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxfixes/libxfixes_5.0.3.orig.tar.gz",
+        "sha256": "9ab6c13590658501ce4bd965a8a5d32ba4d8b3bb39a5a5bc9901edffc5666570"
+      },
+      "libxfixes_5.0.3-2.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxfixes/libxfixes_5.0.3-2.diff.gz",
+        "sha256": "aeb108219d65550e107d6f81dc2dac11e06363a55306f2505234190f96f1e961"
+      }
+    }
+  },
+  {
+    "source": "libxi",
+    "version": "2:1.7.10-0ubuntu1",
+    "directory": "libxi_1.7.10-0ubuntu1",
+    "files": {
+      "libxi_1.7.10-0ubuntu1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxi/libxi_1.7.10-0ubuntu1.dsc",
+        "sha256": "a02526779438726cb073d08123e03bd656a8fc514fc4df1c74b2e5e006cb8a92"
+      },
+      "libxi_1.7.10.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxi/libxi_1.7.10.orig.tar.gz",
+        "sha256": "b51e106c445a49409f3da877aa2f9129839001b24697d75a54e5c60507e9a5e3"
+      },
+      "libxi_1.7.10-0ubuntu1.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxi/libxi_1.7.10-0ubuntu1.diff.gz",
+        "sha256": "ec42321e719d6059c1803260d6fae076d777430c4caecebea6229fe1cfa47eeb"
+      }
+    }
+  },
+  {
+    "source": "libxinerama",
+    "version": "2:1.1.4-2",
+    "directory": "libxinerama_1.1.4-2",
+    "files": {
+      "libxinerama_1.1.4-2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxinerama/libxinerama_1.1.4-2.dsc",
+        "sha256": "02e4c8406fd1eae8abfe356894d95d610e2e612a761688ef5afe5e7c60d162e9"
+      },
+      "libxinerama_1.1.4.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxinerama/libxinerama_1.1.4.orig.tar.gz",
+        "sha256": "64de45e18cc76b8e703cb09b3c9d28bd16e3d05d5cd99f2d630de2d62c3acc18"
+      },
+      "libxinerama_1.1.4-2.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxinerama/libxinerama_1.1.4-2.diff.gz",
+        "sha256": "06ce6602862839ded43d914d7dd5e5bcd7d7a1477c775f5f47a6c20b1c9b52b6"
+      }
+    }
+  },
+  {
+    "source": "libxkbcommon",
+    "version": "0.10.0-1",
+    "directory": "libxkbcommon_0.10.0-1",
+    "files": {
+      "libxkbcommon_0.10.0-1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxkbcommon/libxkbcommon_0.10.0-1.dsc",
+        "sha256": "5f60bd2c91196acba229e2d5a932798c64a18efd83577512b4fd8cd4bcdf4afa"
+      },
+      "libxkbcommon_0.10.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxkbcommon/libxkbcommon_0.10.0.orig.tar.gz",
+        "sha256": "54b6f38a4ce77052d343e881aafece8e993f9bfc3db35a107e9bdca9b5b1a055"
+      },
+      "libxkbcommon_0.10.0-1.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxkbcommon/libxkbcommon_0.10.0-1.diff.gz",
+        "sha256": "8fd8e43b53ff47c240505bb0b44dbb11456a0234f69a4ae28975ed6fec6bdfd3"
+      }
+    }
+  },
+  {
+    "source": "libxml2",
+    "version": "2.9.10+dfsg-5ubuntu0.20.04.10",
+    "directory": "libxml2_2.9.10+dfsg-5ubuntu0.20.04.10",
+    "files": {
+      "libxml2_2.9.10+dfsg-5ubuntu0.20.04.10.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxml2/libxml2_2.9.10+dfsg-5ubuntu0.20.04.10.dsc",
+        "sha256": "f6bdb548b3e50216dc0721738ba8125277395d5de9e9c9900741fda82d3a7c88"
+      },
+      "libxml2_2.9.10+dfsg.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxml2/libxml2_2.9.10+dfsg.orig.tar.xz",
+        "sha256": "65ee7a2f5e100c64ddf7beb92297c9b2a30b994a76cd1fab67470cf22db6b7d0"
+      },
+      "libxml2_2.9.10+dfsg-5ubuntu0.20.04.10.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxml2/libxml2_2.9.10+dfsg-5ubuntu0.20.04.10.debian.tar.xz",
+        "sha256": "93996cc05c902fca661c0f4b5ccd2691e62cfda5e38b2556b68bafa51bf0b843"
+      }
+    }
+  },
+  {
+    "source": "libxrandr",
+    "version": "2:1.5.2-0ubuntu1",
+    "directory": "libxrandr_1.5.2-0ubuntu1",
+    "files": {
+      "libxrandr_1.5.2-0ubuntu1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxrandr/libxrandr_1.5.2-0ubuntu1.dsc",
+        "sha256": "6e7f5ee8e853de4b13196a222dc004db7d521563444500dbb0c82fb4edf98877"
+      },
+      "libxrandr_1.5.2.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxrandr/libxrandr_1.5.2.orig.tar.gz",
+        "sha256": "3f10813ab355e7a09f17e147d61b0ce090d898a5ea5b5519acd0ef68675dcf8e"
+      },
+      "libxrandr_1.5.2-0ubuntu1.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxrandr/libxrandr_1.5.2-0ubuntu1.diff.gz",
+        "sha256": "86d5c529dde1b4d9424c58957b817f78c891fe6d202a05e579e696ccbe0fce17"
+      }
+    }
+  },
+  {
+    "source": "libxrender",
+    "version": "1:0.9.10-1",
+    "directory": "libxrender_0.9.10-1",
+    "files": {
+      "libxrender_0.9.10-1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxrender/libxrender_0.9.10-1.dsc",
+        "sha256": "95d6471218b44f4e60c48cea60cfb4865bbe861530add23f6c859515bee92dbd"
+      },
+      "libxrender_0.9.10.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxrender/libxrender_0.9.10.orig.tar.gz",
+        "sha256": "770527cce42500790433df84ec3521e8bf095dfe5079454a92236494ab296adf"
+      },
+      "libxrender_0.9.10-1.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxrender/libxrender_0.9.10-1.diff.gz",
+        "sha256": "ff56a0a00119383adc5f1731e86155ae5c2de069e1d059a9da1d777917430588"
+      }
+    }
+  },
+  {
+    "source": "libxss",
+    "version": "1:1.2.3-1",
+    "directory": "libxss_1.2.3-1",
+    "files": {
+      "libxss_1.2.3-1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxss/libxss_1.2.3-1.dsc",
+        "sha256": "783dbcd49a0934d994693af676ee98734dad070ab2434a6afe831c2de0ecca1d"
+      },
+      "libxss_1.2.3.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxss/libxss_1.2.3.orig.tar.gz",
+        "sha256": "4f74e7e412144591d8e0616db27f433cfc9f45aae6669c6c4bb03e6bf9be809a"
+      },
+      "libxss_1.2.3.orig.tar.gz.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxss/libxss_1.2.3.orig.tar.gz.asc",
+        "sha256": "4e900524d56c8e7263365267efa91bb3671110c9eb28ccab58f70e2188f0b91b"
+      },
+      "libxss_1.2.3-1.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxss/libxss_1.2.3-1.diff.gz",
+        "sha256": "9d381b48f1377f27c506113e1f9b7d6ee286b856421f7f2b27017f01dccfef04"
+      }
+    }
+  },
+  {
+    "source": "libxv",
+    "version": "2:1.0.11-1",
+    "directory": "libxv_1.0.11-1",
+    "files": {
+      "libxv_1.0.11-1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxv/libxv_1.0.11-1.dsc",
+        "sha256": "7753e8d4496ec0d3f32417b03cfc8b344e2dff486e46f630158a6a52e4bd8542"
+      },
+      "libxv_1.0.11.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxv/libxv_1.0.11.orig.tar.gz",
+        "sha256": "c4112532889b210e21cf05f46f0f2f8354ff7e1b58061e12d7a76c95c0d47bb1"
+      },
+      "libxv_1.0.11-1.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxv/libxv_1.0.11-1.diff.gz",
+        "sha256": "529ed2bcbccc9340c9c7987e8c5ed933a0fa41d6e4e67ef71ce3925ac83d93b6"
+      }
+    }
+  },
+  {
+    "source": "libxxf86vm",
+    "version": "1:1.1.4-1build1",
+    "directory": "libxxf86vm_1.1.4-1build1",
+    "files": {
+      "libxxf86vm_1.1.4-1build1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxxf86vm/libxxf86vm_1.1.4-1build1.dsc",
+        "sha256": "ce09c08963029e55668fc69ec2ae963aa6301841968ebd544cbf8f74769988be"
+      },
+      "libxxf86vm_1.1.4.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxxf86vm/libxxf86vm_1.1.4.orig.tar.gz",
+        "sha256": "5108553c378a25688dcb57dca383664c36e293d60b1505815f67980ba9318a99"
+      },
+      "libxxf86vm_1.1.4-1build1.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxxf86vm/libxxf86vm_1.1.4-1build1.diff.gz",
+        "sha256": "8bfdacf91f781ddad0b2cc13cb00c3135383cbe07682571be09575d968b8bb95"
+      }
+    }
+  },
+  {
+    "source": "libzstd",
+    "version": "1.4.4+dfsg-3ubuntu0.1",
+    "directory": "libzstd_1.4.4+dfsg-3ubuntu0.1",
+    "files": {
+      "libzstd_1.4.4+dfsg-3ubuntu0.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libz/libzstd/libzstd_1.4.4+dfsg-3ubuntu0.1.dsc",
+        "sha256": "4063d12e511cc877586bcfcc3cbb20215f3360fb0c22e8ca61fa83f093127718"
+      },
+      "libzstd_1.4.4+dfsg.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libz/libzstd/libzstd_1.4.4+dfsg.orig.tar.xz",
+        "sha256": "be9f9bfd3f6816f21e1108869a9acad6efdc4882ed3f7a1f58ec752f67864890"
+      },
+      "libzstd_1.4.4+dfsg-3ubuntu0.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/libz/libzstd/libzstd_1.4.4+dfsg-3ubuntu0.1.debian.tar.xz",
+        "sha256": "73175f873b1f46bcf466577b5552e7e39c2d4404c42fd5795def9ca78bac06d3"
+      }
+    }
+  },
+  {
+    "source": "lilv",
+    "version": "0.24.6-1ubuntu0.1",
+    "directory": "lilv_0.24.6-1ubuntu0.1",
+    "files": {
+      "lilv_0.24.6-1ubuntu0.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/l/lilv/lilv_0.24.6-1ubuntu0.1.dsc",
+        "sha256": "361d99527d3dfbccf1e30ba83fc7baf444604817433b9be5c23243d55c130ebc"
+      },
+      "lilv_0.24.6.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/l/lilv/lilv_0.24.6.orig.tar.bz2",
+        "sha256": "5f544cf79656e0782a03a2cc7ab1d31a93f36d71d4187bd427ade8d7b55370dc"
+      },
+      "lilv_0.24.6-1ubuntu0.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/l/lilv/lilv_0.24.6-1ubuntu0.1.debian.tar.xz",
+        "sha256": "94aaa7c393ca647a5357dcf26aca413b9f0df065349fbabfdceafc8eadb11dee"
+      }
+    }
+  },
+  {
+    "source": "lua5.2",
+    "version": "5.2.4-1.1build3",
+    "directory": "lua5.2_5.2.4-1.1build3",
+    "files": {
+      "lua5.2_5.2.4-1.1build3.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/l/lua5.2/lua5.2_5.2.4-1.1build3.dsc",
+        "sha256": "19024377c24aac2936c4968fd54a4c76a108244a6c214fc6164aa76936754a17"
+      },
+      "lua5.2_5.2.4.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/l/lua5.2/lua5.2_5.2.4.orig.tar.gz",
+        "sha256": "86fb7e23cbbddfcd92684e5f8017ff41c9112251d1656dbece415a97fad171c0"
+      },
+      "lua5.2_5.2.4-1.1build3.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/l/lua5.2/lua5.2_5.2.4-1.1build3.debian.tar.xz",
+        "sha256": "6653ae45f083d73848b188c41fdc1a265cc830d1b4ba20060d18c818c0a50a7d"
+      }
+    }
+  },
+  {
+    "source": "lz4",
+    "version": "1.9.2-2ubuntu0.20.04.1",
+    "directory": "lz4_1.9.2-2ubuntu0.20.04.1",
+    "files": {
+      "lz4_1.9.2-2ubuntu0.20.04.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/l/lz4/lz4_1.9.2-2ubuntu0.20.04.1.dsc",
+        "sha256": "4ad95caebac45bd13cd72fc09d2a186358a24ce0f1825f504f2d16a64cc5968d"
+      },
+      "lz4_1.9.2.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/l/lz4/lz4_1.9.2.orig.tar.gz",
+        "sha256": "658ba6191fa44c92280d4aa2c271b0f4fbc0e34d249578dd05e50e76d0e5efcc"
+      },
+      "lz4_1.9.2-2ubuntu0.20.04.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/l/lz4/lz4_1.9.2-2ubuntu0.20.04.1.debian.tar.xz",
+        "sha256": "0272f9cb7a034ff4444370fee27cc6ebd2b76a8f9403f8173cdc7e1ca18be87e"
+      }
+    }
+  },
+  {
+    "source": "mesa",
+    "version": "21.2.6-0ubuntu0.1~20.04.2",
+    "directory": "mesa_21.2.6-0ubuntu0.1~20.04.2",
+    "files": {
+      "mesa_21.2.6-0ubuntu0.1~20.04.2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/m/mesa/mesa_21.2.6-0ubuntu0.1~20.04.2.dsc",
+        "sha256": "082e867f18a71ec64464fb45ca0fa45eb05148381df8b5173ce01ec64b402f37"
+      },
+      "mesa_21.2.6.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/m/mesa/mesa_21.2.6.orig.tar.gz",
+        "sha256": "3285f83e0215ce8b4129b228c02efea7d20645f03869f4fa973815c0af2851bd"
+      },
+      "mesa_21.2.6-0ubuntu0.1~20.04.2.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/m/mesa/mesa_21.2.6-0ubuntu0.1~20.04.2.diff.gz",
+        "sha256": "64f006104b615950cc50011110f577624aed9cf1c50f60a02046a9bef2a1655f"
+      }
+    }
+  },
+  {
+    "source": "mpg123",
+    "version": "1.25.13-1ubuntu0.2",
+    "directory": "mpg123_1.25.13-1ubuntu0.2",
+    "files": {
+      "mpg123_1.25.13-1ubuntu0.2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/m/mpg123/mpg123_1.25.13-1ubuntu0.2.dsc",
+        "sha256": "23263c952f58496d82e19983e14095f07dc1d3028803aa24da3a1ecd916c5102"
+      },
+      "mpg123_1.25.13.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/m/mpg123/mpg123_1.25.13.orig.tar.bz2",
+        "sha256": "90306848359c793fd43b9906e52201df18775742dc3c81c06ab67a806509890a"
+      },
+      "mpg123_1.25.13.orig.tar.bz2.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/m/mpg123/mpg123_1.25.13.orig.tar.bz2.asc",
+        "sha256": "86621d3e6f9c792d3d6f288175f284f20662520669c1faa308064416cb90465b"
+      },
+      "mpg123_1.25.13-1ubuntu0.2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/m/mpg123/mpg123_1.25.13-1ubuntu0.2.debian.tar.xz",
+        "sha256": "f95fd17713cc2a3bff16002d1a385ca0ef54c9888e8bc12ba7bfd67f041565fb"
+      }
+    }
+  },
+  {
+    "source": "mpv",
+    "version": "0.32.0-1ubuntu1",
+    "directory": "mpv_0.32.0-1ubuntu1",
+    "files": {
+      "mpv_0.32.0-1ubuntu1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/m/mpv/mpv_0.32.0-1ubuntu1.dsc",
+        "sha256": "e32ceee6a4a4da784032ef4229e1052c2987e484a740f1796d27739433a59a25"
+      },
+      "mpv_0.32.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/m/mpv/mpv_0.32.0.orig.tar.gz",
+        "sha256": "9163f64832226d22e24bbc4874ebd6ac02372cd717bef15c28a0aa858c5fe592"
+      },
+      "mpv_0.32.0-1ubuntu1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/m/mpv/mpv_0.32.0-1ubuntu1.debian.tar.xz",
+        "sha256": "4a88022d56c98bada616cd6f2b1c09c55296b6efb57c4599890a2336dbbbc7d7"
+      }
+    }
+  },
+  {
+    "source": "ncurses",
+    "version": "6.2-0ubuntu2.1",
+    "directory": "ncurses_6.2-0ubuntu2.1",
+    "files": {
+      "ncurses_6.2-0ubuntu2.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/n/ncurses/ncurses_6.2-0ubuntu2.1.dsc",
+        "sha256": "44245941b7bbbce0bbd0eb91ed4498071f249f5dee2ede0821446a0a5bc7a8f5"
+      },
+      "ncurses_6.2.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/n/ncurses/ncurses_6.2.orig.tar.gz",
+        "sha256": "30306e0c76e0f9f1f0de987cf1c82a5c21e1ce6568b9227f7da5b71cbea86c9d"
+      },
+      "ncurses_6.2-0ubuntu2.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/n/ncurses/ncurses_6.2-0ubuntu2.1.debian.tar.xz",
+        "sha256": "d2bd89264541f781486be54b79a97bcd9f552ae8507a3427c88c8aacb1f66f5c"
+      }
+    }
+  },
+  {
+    "source": "nettle",
+    "version": "3.5.1+really3.5.1-2ubuntu0.2",
+    "directory": "nettle_3.5.1+really3.5.1-2ubuntu0.2",
+    "files": {
+      "nettle_3.5.1+really3.5.1-2ubuntu0.2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/n/nettle/nettle_3.5.1+really3.5.1-2ubuntu0.2.dsc",
+        "sha256": "4f762c7249a256808435492922beffd469d0d4785d6aa499939d95750121b238"
+      },
+      "nettle_3.5.1+really3.5.1.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/n/nettle/nettle_3.5.1+really3.5.1.orig.tar.gz",
+        "sha256": "75cca1998761b02e16f2db56da52992aef622bf55a3b45ec538bc2eedadc9419"
+      },
+      "nettle_3.5.1+really3.5.1.orig.tar.gz.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/n/nettle/nettle_3.5.1+really3.5.1.orig.tar.gz.asc",
+        "sha256": "557116e471c7c4556148866b5cec056d6de5f26d080e5930154018be6a9d893e"
+      },
+      "nettle_3.5.1+really3.5.1-2ubuntu0.2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/n/nettle/nettle_3.5.1+really3.5.1-2ubuntu0.2.debian.tar.xz",
+        "sha256": "de4768b595c6912e95812554810bfdef11e58ffb7edf88909d4e6056f22a29e5"
+      }
+    }
+  },
+  {
+    "source": "nghttp2",
+    "version": "1.40.0-1ubuntu0.3",
+    "directory": "nghttp2_1.40.0-1ubuntu0.3",
+    "files": {
+      "nghttp2_1.40.0-1ubuntu0.3.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/n/nghttp2/nghttp2_1.40.0-1ubuntu0.3.dsc",
+        "sha256": "81d3d6d55d1f26f55814de98265d50dc20e93af668dd95c1a9739b9b9502aed7"
+      },
+      "nghttp2_1.40.0.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/n/nghttp2/nghttp2_1.40.0.orig.tar.bz2",
+        "sha256": "82758e13727945f2408d0612762e4655180b039f058d5ff40d055fa1497bd94f"
+      },
+      "nghttp2_1.40.0-1ubuntu0.3.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/n/nghttp2/nghttp2_1.40.0-1ubuntu0.3.debian.tar.xz",
+        "sha256": "e12fe7cb64f43ea9682c702b86bb693851ed0846cde02b1f542ccc63d156b3d1"
+      }
+    }
+  },
+  {
+    "source": "norm",
+    "version": "1.5.8+dfsg2-2build1",
+    "directory": "norm_1.5.8+dfsg2-2build1",
+    "files": {
+      "norm_1.5.8+dfsg2-2build1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/n/norm/norm_1.5.8+dfsg2-2build1.dsc",
+        "sha256": "e15736f0e68b1561c717a29428febc28bae6aac8f703d722138d0c79f518c7e3"
+      },
+      "norm_1.5.8+dfsg2.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/n/norm/norm_1.5.8+dfsg2.orig.tar.gz",
+        "sha256": "31cde2ef09da189c8ad168cd68c53119ce9e0e56e0de7e37c2e37c81f4c6347d"
+      },
+      "norm_1.5.8+dfsg2-2build1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/n/norm/norm_1.5.8+dfsg2-2build1.debian.tar.xz",
+        "sha256": "11b7bb0f5cde86eebe8cc6fb00ab32710c911e332267b6d992bff506654cb1a9"
+      }
+    }
+  },
+  {
+    "source": "ocl-icd",
+    "version": "2.2.11-1ubuntu1",
+    "directory": "ocl-icd_2.2.11-1ubuntu1",
+    "files": {
+      "ocl-icd_2.2.11-1ubuntu1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/ocl-icd/ocl-icd_2.2.11-1ubuntu1.dsc",
+        "sha256": "e786ea5edf5223f3ad32fa4b8d9a4455507b376e45342954ec5b36b21cb4904d"
+      },
+      "ocl-icd_2.2.11.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/ocl-icd/ocl-icd_2.2.11.orig.tar.gz",
+        "sha256": "02fa41da98ae2807e92742196831d320e3fc2f4cb1118d0061d9f51dda867730"
+      },
+      "ocl-icd_2.2.11-1ubuntu1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/ocl-icd/ocl-icd_2.2.11-1ubuntu1.debian.tar.xz",
+        "sha256": "2baece01c46beada400992cfcbe5b0facb822bae07bda5d98f1a7ad4d474415c"
+      }
+    }
+  },
+  {
+    "source": "openal-soft",
+    "version": "1:1.19.1-1",
+    "directory": "openal-soft_1.19.1-1",
+    "files": {
+      "openal-soft_1.19.1-1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/o/openal-soft/openal-soft_1.19.1-1.dsc",
+        "sha256": "1ba42d3f53a4b394d1c7077b1281dfd4c8d10b1435c889d7033cd90e468468f4"
+      },
+      "openal-soft_1.19.1.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/o/openal-soft/openal-soft_1.19.1.orig.tar.gz",
+        "sha256": "9f3536ab2bb7781dbafabc6a61e0b34b17edd16bd6c2eaf2ae71bc63078f98c7"
+      },
+      "openal-soft_1.19.1-1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/o/openal-soft/openal-soft_1.19.1-1.debian.tar.xz",
+        "sha256": "6bb1a5c6dbfdc02e5ff1d0eca00c7f2af43ca1be532424513cea20726ad48646"
+      }
+    }
+  },
+  {
+    "source": "openjpeg2",
+    "version": "2.3.1-1ubuntu4.20.04.4",
+    "directory": "openjpeg2_2.3.1-1ubuntu4.20.04.4",
+    "files": {
+      "openjpeg2_2.3.1-1ubuntu4.20.04.4.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openjpeg2/openjpeg2_2.3.1-1ubuntu4.20.04.4.dsc",
+        "sha256": "4a122aa2b33f2cde93b1199f20f301036d86472fc7d078f56113444cfc7b924f"
+      },
+      "openjpeg2_2.3.1.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openjpeg2/openjpeg2_2.3.1.orig.tar.xz",
+        "sha256": "69d39843a25f1a482e1b568fd042eb34837ffc0d708ab7717edeb52e592ecbeb"
+      },
+      "openjpeg2_2.3.1-1ubuntu4.20.04.4.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openjpeg2/openjpeg2_2.3.1-1ubuntu4.20.04.4.debian.tar.xz",
+        "sha256": "fbf59911e5dcd59132e690b5a8718290cc8df7e54f69d3c002a63d3d82591153"
+      }
+    }
+  },
+  {
+    "source": "openldap",
+    "version": "2.4.49+dfsg-2ubuntu1.10",
+    "directory": "openldap_2.4.49+dfsg-2ubuntu1.10",
+    "files": {
+      "openldap_2.4.49+dfsg-2ubuntu1.10.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openldap/openldap_2.4.49+dfsg-2ubuntu1.10.dsc",
+        "sha256": "14ddd1fc27587445757a0cc1b9e8c1786040ec417388973be785374b4664f37b"
+      },
+      "openldap_2.4.49+dfsg.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openldap/openldap_2.4.49+dfsg.orig.tar.gz",
+        "sha256": "240022395b438f327aa860a631c1d4eef9b17e63ec8965d3aca2aa983e6d81e6"
+      },
+      "openldap_2.4.49+dfsg-2ubuntu1.10.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openldap/openldap_2.4.49+dfsg-2ubuntu1.10.debian.tar.xz",
+        "sha256": "da6b9957eef4fe5e99e34eecfbbf144ff345326e04a1565227ae0bc162a3ef2d"
+      }
+    }
+  },
+  {
+    "source": "openssl",
+    "version": "1.1.1f-1ubuntu2.24",
+    "directory": "openssl_1.1.1f-1ubuntu2.24",
+    "files": {
+      "openssl_1.1.1f-1ubuntu2.24.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openssl/openssl_1.1.1f-1ubuntu2.24.dsc",
+        "sha256": "f9b93b532511ee24b3e0160c0c7549d3e3123c9e2d9c5c6da0e6de2f582eccd3"
+      },
+      "openssl_1.1.1f.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openssl/openssl_1.1.1f.orig.tar.gz",
+        "sha256": "186c6bfe6ecfba7a5b48c47f8a1673d0f3b0e5ba2e25602dd23b629975da3f35"
+      },
+      "openssl_1.1.1f-1ubuntu2.24.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/openssl/openssl_1.1.1f-1ubuntu2.24.debian.tar.xz",
+        "sha256": "66b1a31642710d386b6896e2e7bea0bd3138d94277c894f871ccaa52bad07c04"
+      }
+    }
+  },
+  {
+    "source": "opus",
+    "version": "1.3.1-0ubuntu1",
+    "directory": "opus_1.3.1-0ubuntu1",
+    "files": {
+      "opus_1.3.1-0ubuntu1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/opus/opus_1.3.1-0ubuntu1.dsc",
+        "sha256": "b95a1010640a307e474cc4229055682ef268b700895fd305170a118e66d04353"
+      },
+      "opus_1.3.1.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/opus/opus_1.3.1.orig.tar.gz",
+        "sha256": "65b58e1e25b2a114157014736a3d9dfeaad8d41be1c8179866f144a2fb44ff9d"
+      },
+      "opus_1.3.1-0ubuntu1.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/o/opus/opus_1.3.1-0ubuntu1.diff.gz",
+        "sha256": "292df4c7a83b25becb54792ba71be6bbe1bd0fb232e16ac4e69d39b6c6c26ca3"
+      }
+    }
+  },
+  {
+    "source": "p11-kit",
+    "version": "0.23.20-1ubuntu0.1",
+    "directory": "p11-kit_0.23.20-1ubuntu0.1",
+    "files": {
+      "p11-kit_0.23.20-1ubuntu0.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/p11-kit/p11-kit_0.23.20-1ubuntu0.1.dsc",
+        "sha256": "a06b390074ac4585ed49f5cf052f0b9837cfaba60e92c724d7b6253faf106403"
+      },
+      "p11-kit_0.23.20.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/p11-kit/p11-kit_0.23.20.orig.tar.xz",
+        "sha256": "14d86024c3dfd6b967d9bc0b4ec7b2973014fe7423481f4d230a1a63b8aa6104"
+      },
+      "p11-kit_0.23.20.orig.tar.xz.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/p11-kit/p11-kit_0.23.20.orig.tar.xz.asc",
+        "sha256": "6429a15c3c071629add6712ed75916df90043d47250edb9235d89ee197f613b8"
+      },
+      "p11-kit_0.23.20-1ubuntu0.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/p11-kit/p11-kit_0.23.20-1ubuntu0.1.debian.tar.xz",
+        "sha256": "03907f95da792377a4b6e26b5eb29e73f537d2bbf812caa5a39e4b2db0a8ba48"
+      }
+    }
+  },
+  {
+    "source": "pango1.0",
+    "version": "1.44.7-2ubuntu4",
+    "directory": "pango1.0_1.44.7-2ubuntu4",
+    "files": {
+      "pango1.0_1.44.7-2ubuntu4.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/pango1.0/pango1.0_1.44.7-2ubuntu4.dsc",
+        "sha256": "e7d7027628a38d12ee9e6f29f4f6d275757d9b1fdc9e55948194f233c55251fc"
+      },
+      "pango1.0_1.44.7.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/pango1.0/pango1.0_1.44.7.orig.tar.xz",
+        "sha256": "66a5b6cc13db73efed67b8e933584509f8ddb7b10a8a40c3850ca4a985ea1b1f"
+      },
+      "pango1.0_1.44.7-2ubuntu4.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/pango1.0/pango1.0_1.44.7-2ubuntu4.debian.tar.xz",
+        "sha256": "6f5f8c66299af90a94c4dbdfa146e840eec8bc2d183cd1fb42e8e7de6f335df5"
+      }
+    }
+  },
+  {
+    "source": "pcre2",
+    "version": "10.34-7ubuntu0.1",
+    "directory": "pcre2_10.34-7ubuntu0.1",
+    "files": {
+      "pcre2_10.34-7ubuntu0.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/pcre2/pcre2_10.34-7ubuntu0.1.dsc",
+        "sha256": "0656db93f7b0c3a36d726a1d613424c0b4271b9480230d52dcf4e4d5d836b578"
+      },
+      "pcre2_10.34.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/pcre2/pcre2_10.34.orig.tar.gz",
+        "sha256": "da6aba7ba2509e918e41f4f744a59fa41a2425c59a298a232e7fe85691e00379"
+      },
+      "pcre2_10.34-7ubuntu0.1.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/pcre2/pcre2_10.34-7ubuntu0.1.diff.gz",
+        "sha256": "561b5de2ceebb63d8916fdddfeb5dff5e9dac9eeb609d63d762930adb6e485bc"
+      }
+    }
+  },
+  {
+    "source": "pcre3",
+    "version": "2:8.39-12ubuntu0.1",
+    "directory": "pcre3_8.39-12ubuntu0.1",
+    "files": {
+      "pcre3_8.39-12ubuntu0.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/pcre3/pcre3_8.39-12ubuntu0.1.dsc",
+        "sha256": "7a762acfc0ca4e63d89c4864284b6d8a56651993ff45fc5389db7370531dc2b3"
+      },
+      "pcre3_8.39.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/pcre3/pcre3_8.39.orig.tar.bz2",
+        "sha256": "b858099f82483031ee02092711689e7245586ada49e534a06e678b8ea9549e8b"
+      },
+      "pcre3_8.39-12ubuntu0.1.debian.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/pcre3/pcre3_8.39-12ubuntu0.1.debian.tar.gz",
+        "sha256": "8263c7a0896b9deaf51b2a28adf2a187d4fe46eb1a44963c9d054a758117ccc6"
+      }
+    }
+  },
+  {
+    "source": "pixman",
+    "version": "0.38.4-0ubuntu2.1",
+    "directory": "pixman_0.38.4-0ubuntu2.1",
+    "files": {
+      "pixman_0.38.4-0ubuntu2.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/pixman/pixman_0.38.4-0ubuntu2.1.dsc",
+        "sha256": "e4fa9228345f663443e22c51b1e735ada57ff88c3dde1502669a72d73f099553"
+      },
+      "pixman_0.38.4.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/pixman/pixman_0.38.4.orig.tar.gz",
+        "sha256": "da66d6fd6e40aee70f7bd02e4f8f76fc3f006ec879d346bae6a723025cfbdde7"
+      },
+      "pixman_0.38.4-0ubuntu2.1.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/pixman/pixman_0.38.4-0ubuntu2.1.diff.gz",
+        "sha256": "49c177c93d0df0af3541db5a3c9781e4d2d3f93d2462fecfe8b2f16ea60b7df0"
+      }
+    }
+  },
+  {
+    "source": "pulseaudio",
+    "version": "1:13.99.1-1ubuntu3.13",
+    "directory": "pulseaudio_13.99.1-1ubuntu3.13",
+    "files": {
+      "pulseaudio_13.99.1-1ubuntu3.13.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/pulseaudio/pulseaudio_13.99.1-1ubuntu3.13.dsc",
+        "sha256": "fbd2cf4307adc13dad430733271c24e0e8a40a3e67416d247b6836a52b6c30e4"
+      },
+      "pulseaudio_13.99.1.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/pulseaudio/pulseaudio_13.99.1.orig.tar.xz",
+        "sha256": "e6a111cc078e6039bf657a3fd1f73dc804c8ee362ca03a0732dc5c38c13e0a0c"
+      },
+      "pulseaudio_13.99.1-1ubuntu3.13.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/p/pulseaudio/pulseaudio_13.99.1-1ubuntu3.13.debian.tar.xz",
+        "sha256": "eb15358aae4e54b6886992dd4e093797e76d22f41d4523b6889eac8ac4908c40"
+      }
+    }
+  },
+  {
+    "source": "rtmpdump",
+    "version": "2.4+20151223.gitfa8646d.1-2build1",
+    "directory": "rtmpdump_2.4+20151223.gitfa8646d.1-2build1",
+    "files": {
+      "rtmpdump_2.4+20151223.gitfa8646d.1-2build1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/r/rtmpdump/rtmpdump_2.4+20151223.gitfa8646d.1-2build1.dsc",
+        "sha256": "fd89213f2d41b00c212a411a945146c6b2e00fce1d1819a9ec380b0d91bd1077"
+      },
+      "rtmpdump_2.4+20151223.gitfa8646d.1.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/r/rtmpdump/rtmpdump_2.4+20151223.gitfa8646d.1.orig.tar.gz",
+        "sha256": "5c032f5c8cc2937eb55a81a94effdfed3b0a0304b6376147b86f951e225e3ab5"
+      },
+      "rtmpdump_2.4+20151223.gitfa8646d.1-2build1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/r/rtmpdump/rtmpdump_2.4+20151223.gitfa8646d.1-2build1.debian.tar.xz",
+        "sha256": "b256cc2aa96c9b99918052c4badfab0339ba95a852eab5ae37aa8b53c259efd2"
+      }
+    }
+  },
+  {
+    "source": "rubberband",
+    "version": "1.8.2-1build1",
+    "directory": "rubberband_1.8.2-1build1",
+    "files": {
+      "rubberband_1.8.2-1build1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/r/rubberband/rubberband_1.8.2-1build1.dsc",
+        "sha256": "078ea7ff612d1cc20135d4b2229e5845dc7ff2ce92555a34cbe0d8531cb3b10e"
+      },
+      "rubberband_1.8.2.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/r/rubberband/rubberband_1.8.2.orig.tar.bz2",
+        "sha256": "86bed06b7115b64441d32ae53634fcc0539a50b9b648ef87443f936782f6c3ca"
+      },
+      "rubberband_1.8.2-1build1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/r/rubberband/rubberband_1.8.2-1build1.debian.tar.xz",
+        "sha256": "d1c232d14fb6ceac8804d0de74e93b142d2e60b8c25949131f95ff5270885a41"
+      }
+    }
+  },
+  {
+    "source": "samba",
+    "version": "2:4.15.13+dfsg-0ubuntu0.20.04.8",
+    "directory": "samba_4.15.13+dfsg-0ubuntu0.20.04.8",
+    "files": {
+      "samba_4.15.13+dfsg-0ubuntu0.20.04.8.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/samba/samba_4.15.13+dfsg-0ubuntu0.20.04.8.dsc",
+        "sha256": "4ca5939e3bd699563fff913a4e774e279a2d334c8e0fdf6914644a6d04526f03"
+      },
+      "samba_4.15.13+dfsg.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/samba/samba_4.15.13+dfsg.orig.tar.xz",
+        "sha256": "5ba26d9351ce1291251acb7efe30781a42c2d75017b349b4e3c7e15726cbc3ab"
+      },
+      "samba_4.15.13+dfsg-0ubuntu0.20.04.8.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/samba/samba_4.15.13+dfsg-0ubuntu0.20.04.8.debian.tar.xz",
+        "sha256": "923f9696a664af40659cad3ebb7e89ddada80f6e9f775c03185559bcfa9252d1"
+      }
+    }
+  },
+  {
+    "source": "serd",
+    "version": "0.30.2-1",
+    "directory": "serd_0.30.2-1",
+    "files": {
+      "serd_0.30.2-1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/s/serd/serd_0.30.2-1.dsc",
+        "sha256": "389ecebd3ca416d9f16645a31d9d1e69ae7b7288b5dd132027fc9768f3dd85b1"
+      },
+      "serd_0.30.2.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/s/serd/serd_0.30.2.orig.tar.bz2",
+        "sha256": "9d3102701172804f823f2215ca3147c50eba992641f9fbe014272355f4937202"
+      },
+      "serd_0.30.2-1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/s/serd/serd_0.30.2-1.debian.tar.xz",
+        "sha256": "4382463bb2e194966868d16b6839e63dfe6c424fbe8edfdb246bf8c0afe14e6b"
+      }
+    }
+  },
+  {
+    "source": "shine",
+    "version": "3.1.1-2",
+    "directory": "shine_3.1.1-2",
+    "files": {
+      "shine_3.1.1-2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/s/shine/shine_3.1.1-2.dsc",
+        "sha256": "57792862005a2482a7c1ee94544dd30bdeeacbf8b4cad842ad741b65545e8a16"
+      },
+      "shine_3.1.1.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/s/shine/shine_3.1.1.orig.tar.gz",
+        "sha256": "565b87867d6f8e6616a236445d194e36f4daa9b4e7af823fcf5010af7610c49e"
+      },
+      "shine_3.1.1-2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/s/shine/shine_3.1.1-2.debian.tar.xz",
+        "sha256": "a9f669c5af27f11c0cca98c736decc49b056ccfe32893f85a6064161f36b1b5b"
+      }
+    }
+  },
+  {
+    "source": "slang2",
+    "version": "2.3.2-4",
+    "directory": "slang2_2.3.2-4",
+    "files": {
+      "slang2_2.3.2-4.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/slang2/slang2_2.3.2-4.dsc",
+        "sha256": "ea599dbb3a16618acdc2c11b7e7d140477478c9ebfd1d15f359daf623815eec9"
+      },
+      "slang2_2.3.2.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/slang2/slang2_2.3.2.orig.tar.xz",
+        "sha256": "18c99f4c5ad9710eb0fcd4c82f7c32427f94c9c93a5ba04a88318e521db2cadf"
+      },
+      "slang2_2.3.2-4.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/slang2/slang2_2.3.2-4.debian.tar.xz",
+        "sha256": "6c9f670b8a0000e6960aff0a6c817acb9dea31ac7ae356e9d841626fede518e4"
+      }
+    }
+  },
+  {
+    "source": "snappy",
+    "version": "1.1.8-1build1",
+    "directory": "snappy_1.1.8-1build1",
+    "files": {
+      "snappy_1.1.8-1build1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/snappy/snappy_1.1.8-1build1.dsc",
+        "sha256": "7fcb2d9b6b28da43d3db8e4f3b5907cdce080f3e05881bb8e55a3d0d07cd39fb"
+      },
+      "snappy_1.1.8.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/snappy/snappy_1.1.8.orig.tar.gz",
+        "sha256": "16b677f07832a612b0836178db7f374e414f94657c138e6993cbfc5dcc58651f"
+      },
+      "snappy_1.1.8-1build1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/snappy/snappy_1.1.8-1build1.debian.tar.xz",
+        "sha256": "715185588364cd9625bff4a0d3f508054ee04f88573e3adce55167ee6baf9fd2"
+      }
+    }
+  },
+  {
+    "source": "sndio",
+    "version": "1.5.0-3",
+    "directory": "sndio_1.5.0-3",
+    "files": {
+      "sndio_1.5.0-3.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/s/sndio/sndio_1.5.0-3.dsc",
+        "sha256": "e024ba6ddd4bcc81bf955689a55c454a8a031b729addaed6aa0bb05afc2ad3b1"
+      },
+      "sndio_1.5.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/s/sndio/sndio_1.5.0.orig.tar.gz",
+        "sha256": "12c70044749ad9cb7eaeb26c936816aa6b314fe4be71ef479d12272e4c5ad253"
+      },
+      "sndio_1.5.0-3.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/s/sndio/sndio_1.5.0-3.debian.tar.xz",
+        "sha256": "325417b7a391a106ede0d1f30cbc0e1bbbda56ef2713c7598a1436c1d92c7d03"
+      }
+    }
+  },
+  {
+    "source": "sord",
+    "version": "0.16.4-1",
+    "directory": "sord_0.16.4-1",
+    "files": {
+      "sord_0.16.4-1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/s/sord/sord_0.16.4-1.dsc",
+        "sha256": "17eeeb1e265fe490ccd1f35437424644ff6e55a315f97d56b1252bddb68fc532"
+      },
+      "sord_0.16.4.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/s/sord/sord_0.16.4.orig.tar.bz2",
+        "sha256": "b15998f4e7ad958201346009477d6696e90ee5d3e9aff25e7e9be074372690d7"
+      },
+      "sord_0.16.4-1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/s/sord/sord_0.16.4-1.debian.tar.xz",
+        "sha256": "0f9e5903950cd3010e8d0c3311a4c19413b49b43862f1264a57a4cd08e39d277"
+      }
+    }
+  },
+  {
+    "source": "speex",
+    "version": "1.2~rc1.2-1.1ubuntu1.20.04.1",
+    "directory": "speex_1.2~rc1.2-1.1ubuntu1.20.04.1",
+    "files": {
+      "speex_1.2~rc1.2-1.1ubuntu1.20.04.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/speex/speex_1.2~rc1.2-1.1ubuntu1.20.04.1.dsc",
+        "sha256": "c47c163e55d15b672d9a0a64e38d3ed9400ab3b0ce3c0e60da38bc466aeca042"
+      },
+      "speex_1.2~rc1.2.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/speex/speex_1.2~rc1.2.orig.tar.gz",
+        "sha256": "8320fb86a024dfe1b6a78a7d57bc2388e5f8cb7f2fa10c946db2704e1e5d2805"
+      },
+      "speex_1.2~rc1.2-1.1ubuntu1.20.04.1.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/speex/speex_1.2~rc1.2-1.1ubuntu1.20.04.1.diff.gz",
+        "sha256": "f41dfd826391b60cd8d8b9943aa12bde07b3f4e40139dedb479621dd21697e2d"
+      }
+    }
+  },
+  {
+    "source": "sqlite3",
+    "version": "3.31.1-4ubuntu0.7",
+    "directory": "sqlite3_3.31.1-4ubuntu0.7",
+    "files": {
+      "sqlite3_3.31.1-4ubuntu0.7.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/sqlite3/sqlite3_3.31.1-4ubuntu0.7.dsc",
+        "sha256": "4c657948212afa3afca0129ad6947545d143f1d57d808c10c08c2f0be9abda09"
+      },
+      "sqlite3_3.31.1.orig-www.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/sqlite3/sqlite3_3.31.1.orig-www.tar.xz",
+        "sha256": "cab01c285fad4eb08bd1e3659cde5a44e17e024badbe9ed01b2de9c625ed0831"
+      },
+      "sqlite3_3.31.1.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/sqlite3/sqlite3_3.31.1.orig.tar.xz",
+        "sha256": "dfa6eda312d391d33b7790b061f533d723dc5c30b60720ddd98c89a6fb29272f"
+      },
+      "sqlite3_3.31.1-4ubuntu0.7.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/sqlite3/sqlite3_3.31.1-4ubuntu0.7.debian.tar.xz",
+        "sha256": "188e04e894f79237799d381819a4734aeeaba64410844eb1c968e29bf07c8abb"
+      }
+    }
+  },
+  {
+    "source": "sratom",
+    "version": "0.6.4-1",
+    "directory": "sratom_0.6.4-1",
+    "files": {
+      "sratom_0.6.4-1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/s/sratom/sratom_0.6.4-1.dsc",
+        "sha256": "62a58eec187f9878db7da6b9da7ec2ed2dcb29b34f8f983c415637c82416bd64"
+      },
+      "sratom_0.6.4.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/s/sratom/sratom_0.6.4.orig.tar.bz2",
+        "sha256": "146c8f14b8902ac3c8fa8c2e0a014eb8a38fab60090c5adbfbff3e3b7c5c006e"
+      },
+      "sratom_0.6.4-1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/s/sratom/sratom_0.6.4-1.debian.tar.xz",
+        "sha256": "7c2aa9b8abc9ceb6343f86143526e6e405dc198f64e11a8196cdbbadc42833f7"
+      }
+    }
+  },
+  {
+    "source": "systemd",
+    "version": "245.4-4ubuntu3.24",
+    "directory": "systemd_245.4-4ubuntu3.24",
+    "files": {
+      "systemd_245.4-4ubuntu3.24.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/systemd/systemd_245.4-4ubuntu3.24.dsc",
+        "sha256": "52444c3f3700b09992dc05fc367ed2c44789bfc6c9ce2b152bdcff19534d9182"
+      },
+      "systemd_245.4.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/systemd/systemd_245.4.orig.tar.gz",
+        "sha256": "bd1c467045989ab986b29d003f17960ccb201bc923093db978b4cfb299ae8a63"
+      },
+      "systemd_245.4-4ubuntu3.24.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/s/systemd/systemd_245.4-4ubuntu3.24.debian.tar.xz",
+        "sha256": "61ec7bd9925fd45887ff0295c34b795d6be881521599ae51b634ebc10dadf882"
+      }
+    }
+  },
+  {
+    "source": "talloc",
+    "version": "2.3.3-0ubuntu0.20.04.1",
+    "directory": "talloc_2.3.3-0ubuntu0.20.04.1",
+    "files": {
+      "talloc_2.3.3-0ubuntu0.20.04.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/t/talloc/talloc_2.3.3-0ubuntu0.20.04.1.dsc",
+        "sha256": "050715af17bd6ee26db7b60014dd5fefd08f64ad337138aee96f8f54a2039431"
+      },
+      "talloc_2.3.3.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/t/talloc/talloc_2.3.3.orig.tar.gz",
+        "sha256": "6be95b2368bd0af1c4cd7a88146eb6ceea18e46c3ffc9330bf6262b40d1d8aaa"
+      },
+      "talloc_2.3.3-0ubuntu0.20.04.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/t/talloc/talloc_2.3.3-0ubuntu0.20.04.1.debian.tar.xz",
+        "sha256": "ae59e62ab6df600623519702690d4c962982bba7eea5b5c1d6f78f7048ade442"
+      }
+    }
+  },
+  {
+    "source": "tcp-wrappers",
+    "version": "7.6.q-30",
+    "directory": "tcp-wrappers_7.6.q-30",
+    "files": {
+      "tcp-wrappers_7.6.q-30.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/t/tcp-wrappers/tcp-wrappers_7.6.q-30.dsc",
+        "sha256": "b3096434ab68ae8a48cc78a1553e461867c8c29840053554b64fcce0e83c82e2"
+      },
+      "tcp-wrappers_7.6.q.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/t/tcp-wrappers/tcp-wrappers_7.6.q.orig.tar.gz",
+        "sha256": "9543d7adedf78a6de0b221ccbbd1952e08b5138717f4ade814039bb489a4315d"
+      },
+      "tcp-wrappers_7.6.q-30.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/t/tcp-wrappers/tcp-wrappers_7.6.q-30.debian.tar.xz",
+        "sha256": "71661be900202a909144ba1f49f7dceb83a619b88a11aca3b9d867934c0dbb36"
+      }
+    }
+  },
+  {
+    "source": "tdb",
+    "version": "1.4.5-0ubuntu0.20.04.1",
+    "directory": "tdb_1.4.5-0ubuntu0.20.04.1",
+    "files": {
+      "tdb_1.4.5-0ubuntu0.20.04.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/t/tdb/tdb_1.4.5-0ubuntu0.20.04.1.dsc",
+        "sha256": "0afd890abf4305fa2337c4f90808133a23ed8cf17395f0c6cf5d2daebcf19c29"
+      },
+      "tdb_1.4.5.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/t/tdb/tdb_1.4.5.orig.tar.gz",
+        "sha256": "bcfced884f7031080998b5c4b1c5dce57567055f79417f86dba40dcde99a0e41"
+      },
+      "tdb_1.4.5-0ubuntu0.20.04.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/t/tdb/tdb_1.4.5-0ubuntu0.20.04.1.debian.tar.xz",
+        "sha256": "589aeffe00d37a97c60eac3dc03ebe171970ddb980673ca1ae542a1d087e4276"
+      }
+    }
+  },
+  {
+    "source": "tevent",
+    "version": "0.11.0-0ubuntu0.20.04.1",
+    "directory": "tevent_0.11.0-0ubuntu0.20.04.1",
+    "files": {
+      "tevent_0.11.0-0ubuntu0.20.04.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/t/tevent/tevent_0.11.0-0ubuntu0.20.04.1.dsc",
+        "sha256": "78da33d08a2a656adcdafd2e401a44e52631c4766fe103ed7ebf03aa0eef1219"
+      },
+      "tevent_0.11.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/t/tevent/tevent_0.11.0.orig.tar.gz",
+        "sha256": "ee9a86c8e808aac2fe1e924eaa139ff7f0269d0e8e4fafa850ae5c7489bc82ba"
+      },
+      "tevent_0.11.0-0ubuntu0.20.04.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/t/tevent/tevent_0.11.0-0ubuntu0.20.04.1.debian.tar.xz",
+        "sha256": "a2b900777611f481031fb4dfce937d77f91e1d767f466755477ce918fcce9a22"
+      }
+    }
+  },
+  {
+    "source": "twolame",
+    "version": "0.4.0-2",
+    "directory": "twolame_0.4.0-2",
+    "files": {
+      "twolame_0.4.0-2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/t/twolame/twolame_0.4.0-2.dsc",
+        "sha256": "b5e662bbb076be28d1de5004ba6325b2df340eb7812d5071ba9d7f5d64faf7cc"
+      },
+      "twolame_0.4.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/t/twolame/twolame_0.4.0.orig.tar.gz",
+        "sha256": "cc35424f6019a88c6f52570b63e1baf50f62963a3eac52a03a800bb070d7c87d"
+      },
+      "twolame_0.4.0-2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/t/twolame/twolame_0.4.0-2.debian.tar.xz",
+        "sha256": "c11737831db6c13b0346b5d23d39ab40235ad09373d57356dd8b23263499d67a"
+      }
+    }
+  },
+  {
+    "source": "uchardet",
+    "version": "0.0.6-3build1",
+    "directory": "uchardet_0.0.6-3build1",
+    "files": {
+      "uchardet_0.0.6-3build1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/u/uchardet/uchardet_0.0.6-3build1.dsc",
+        "sha256": "1afee15ded22afb610d8e911437b1df657686595566524fa068c901ce63d1077"
+      },
+      "uchardet_0.0.6.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/u/uchardet/uchardet_0.0.6.orig.tar.xz",
+        "sha256": "8351328cdfbcb2432e63938721dd781eb8c11ebc56e3a89d0f84576b96002c61"
+      },
+      "uchardet_0.0.6-3build1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/u/uchardet/uchardet_0.0.6-3build1.debian.tar.xz",
+        "sha256": "d459240026ed4ca8191609e56c00e58560110a50a8ed847343f360a6f4a808db"
+      }
+    }
+  },
+  {
+    "source": "util-linux",
+    "version": "2.34-0.1ubuntu9.6",
+    "directory": "util-linux_2.34-0.1ubuntu9.6",
+    "files": {
+      "util-linux_2.34-0.1ubuntu9.6.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/u/util-linux/util-linux_2.34-0.1ubuntu9.6.dsc",
+        "sha256": "8a8bb7cc5b4d73cc076cd551798066e93de5e233b4a0faf76ad2952f50ad4bde"
+      },
+      "util-linux_2.34.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/u/util-linux/util-linux_2.34.orig.tar.xz",
+        "sha256": "743f9d0c7252b6db246b659c1e1ce0bd45d8d4508b4dfa427bbb4a3e9b9f62b5"
+      },
+      "util-linux_2.34-0.1ubuntu9.6.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/u/util-linux/util-linux_2.34-0.1ubuntu9.6.debian.tar.xz",
+        "sha256": "08b856e1a9be0a299aab47c07432cbda126e39f16c2c6fcdd3d4ceae3e0e7164"
+      }
+    }
+  },
+  {
+    "source": "wavpack",
+    "version": "5.2.0-1ubuntu0.1",
+    "directory": "wavpack_5.2.0-1ubuntu0.1",
+    "files": {
+      "wavpack_5.2.0-1ubuntu0.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/w/wavpack/wavpack_5.2.0-1ubuntu0.1.dsc",
+        "sha256": "2ae153b07ed810c9175d79467fff96fbd054195b0b8c79c253a697372a64d861"
+      },
+      "wavpack_5.2.0.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/w/wavpack/wavpack_5.2.0.orig.tar.bz2",
+        "sha256": "3c238cc4362523ac2432652af15861796fe7de9ae08f1ef7f3c690bad7494e18"
+      },
+      "wavpack_5.2.0-1ubuntu0.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/w/wavpack/wavpack_5.2.0-1ubuntu0.1.debian.tar.xz",
+        "sha256": "f56953c57389b31a40da05ac02d650d64e264684d49b4f1ec0efd7aa4f54a03d"
+      }
+    }
+  },
+  {
+    "source": "wayland",
+    "version": "1.18.0-1ubuntu0.1",
+    "directory": "wayland_1.18.0-1ubuntu0.1",
+    "files": {
+      "wayland_1.18.0-1ubuntu0.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/w/wayland/wayland_1.18.0-1ubuntu0.1.dsc",
+        "sha256": "bbb46451262a9fbe066608f6efb5e81122e0759fca3af197e0d8aac5882efd74"
+      },
+      "wayland_1.18.0.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/w/wayland/wayland_1.18.0.orig.tar.gz",
+        "sha256": "102d5556db1524a7737ab76e358b03e5b92a7718f1ac1520bf9686bfd09c8e4a"
+      },
+      "wayland_1.18.0-1ubuntu0.1.diff.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/w/wayland/wayland_1.18.0-1ubuntu0.1.diff.gz",
+        "sha256": "e266fc3fd58993d6299ebac771b06f06eff5f20d85d6c1101eda309cdbe42d98"
+      }
+    }
+  },
+  {
+    "source": "x264",
+    "version": "2:0.155.2917+git0a84d98-2",
+    "directory": "x264_0.155.2917+git0a84d98-2",
+    "files": {
+      "x264_0.155.2917+git0a84d98-2.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/x/x264/x264_0.155.2917+git0a84d98-2.dsc",
+        "sha256": "b296d3069efcbbf6a7a9c3a6bfd1ec99fa559ece8c5959158859e47e0092a393"
+      },
+      "x264_0.155.2917+git0a84d98.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/x/x264/x264_0.155.2917+git0a84d98.orig.tar.gz",
+        "sha256": "814e8d233a7a98a66b4c592bec60c531369bac453d679ba6c006bdcd2677e7e8"
+      },
+      "x264_0.155.2917+git0a84d98-2.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/x/x264/x264_0.155.2917+git0a84d98-2.debian.tar.xz",
+        "sha256": "9058a14889abcb6e28e1219ba3b5a78c00125f91877a1ecf3ac7d3aa352b19c3"
+      }
+    }
+  },
+  {
+    "source": "x265",
+    "version": "3.2.1-1build1",
+    "directory": "x265_3.2.1-1build1",
+    "files": {
+      "x265_3.2.1-1build1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/x/x265/x265_3.2.1-1build1.dsc",
+        "sha256": "4dc61864d62248c3f5d9d404ad5127434310b31f38c1cac9432150363a9e8d9f"
+      },
+      "x265_3.2.1.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/x/x265/x265_3.2.1.orig.tar.gz",
+        "sha256": "fb9badcf92364fd3567f8b5aa0e5e952aeea7a39a2b864387cec31e3b58cbbcc"
+      },
+      "x265_3.2.1-1build1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/x/x265/x265_3.2.1-1build1.debian.tar.xz",
+        "sha256": "cffcaac1a8202c9021e3999dc617d115fc5d4a8fb7810a3aff6d9e122dea2942"
+      }
+    }
+  },
+  {
+    "source": "xvidcore",
+    "version": "2:1.3.7-1",
+    "directory": "xvidcore_1.3.7-1",
+    "files": {
+      "xvidcore_1.3.7-1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/x/xvidcore/xvidcore_1.3.7-1.dsc",
+        "sha256": "163919a59468677ed948011371e93b7183d83d3b0e77bc84ac02fe27b1510548"
+      },
+      "xvidcore_1.3.7.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/x/xvidcore/xvidcore_1.3.7.orig.tar.bz2",
+        "sha256": "aeeaae952d4db395249839a3bd03841d6844843f5a4f84c271ff88f7aa1acff7"
+      },
+      "xvidcore_1.3.7-1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/x/xvidcore/xvidcore_1.3.7-1.debian.tar.xz",
+        "sha256": "0293cfb7f9c9036ffc40647ae81e98f12c880372eafbe58e22810032f9227338"
+      }
+    }
+  },
+  {
+    "source": "xz-utils",
+    "version": "5.2.4-1ubuntu1.1",
+    "directory": "xz-utils_5.2.4-1ubuntu1.1",
+    "files": {
+      "xz-utils_5.2.4-1ubuntu1.1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/x/xz-utils/xz-utils_5.2.4-1ubuntu1.1.dsc",
+        "sha256": "28880613517976f8e92639065349b41e59aea5356ebd4181874d74b9fb7c30c3"
+      },
+      "xz-utils_5.2.4.orig.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/x/xz-utils/xz-utils_5.2.4.orig.tar.xz",
+        "sha256": "9717ae363760dedf573dad241420c5fea86256b65bc21d2cf71b2b12f0544f4b"
+      },
+      "xz-utils_5.2.4.orig.tar.xz.asc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/x/xz-utils/xz-utils_5.2.4.orig.tar.xz.asc",
+        "sha256": "88290c1deeaf674ae2a4821f4373fe0e4cc2a94199eae6dcc26df1e70cc15303"
+      },
+      "xz-utils_5.2.4-1ubuntu1.1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/x/xz-utils/xz-utils_5.2.4-1ubuntu1.1.debian.tar.xz",
+        "sha256": "1613e455c76087d77ba2801b7c9776609c261015de8c335ce73c851cb5243abf"
+      }
+    }
+  },
+  {
+    "source": "zeromq3",
+    "version": "4.3.2-2ubuntu1",
+    "directory": "zeromq3_4.3.2-2ubuntu1",
+    "files": {
+      "zeromq3_4.3.2-2ubuntu1.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/z/zeromq3/zeromq3_4.3.2-2ubuntu1.dsc",
+        "sha256": "72f40e07d61a6733aefa8ad58f12ad9382bd355c7b3c58054a20595eac2f15c5"
+      },
+      "zeromq3_4.3.2.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/z/zeromq3/zeromq3_4.3.2.orig.tar.gz",
+        "sha256": "02ecc88466ae38cf2c8d79f09cfd2675ba299a439680b64ade733e26a349edeb"
+      },
+      "zeromq3_4.3.2-2ubuntu1.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/z/zeromq3/zeromq3_4.3.2-2ubuntu1.debian.tar.xz",
+        "sha256": "70cd7c1c1a83fd60405f30317c3416992fe1dfd39b26e2cfc61372cbf70f267c"
+      }
+    }
+  },
+  {
+    "source": "zlib",
+    "version": "1:1.2.11.dfsg-2ubuntu1.5",
+    "directory": "zlib_1.2.11.dfsg-2ubuntu1.5",
+    "files": {
+      "zlib_1.2.11.dfsg-2ubuntu1.5.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/z/zlib/zlib_1.2.11.dfsg-2ubuntu1.5.dsc",
+        "sha256": "406e60b3c9311249b151a4e784ed3e146413fdb686a129c628da91397bb751f7"
+      },
+      "zlib_1.2.11.dfsg.orig.tar.gz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/z/zlib/zlib_1.2.11.dfsg.orig.tar.gz",
+        "sha256": "80c481411a4fe8463aeb8270149a0e80bb9eaf7da44132b6e16f2b5af01bc899"
+      },
+      "zlib_1.2.11.dfsg-2ubuntu1.5.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/main/z/zlib/zlib_1.2.11.dfsg-2ubuntu1.5.debian.tar.xz",
+        "sha256": "09b9d80f1c3a02f7019a3991fedf7679a21092c57eaf8eb4bf58eee709b22ef9"
+      }
+    }
+  },
+  {
+    "source": "zvbi",
+    "version": "0.2.35-17",
+    "directory": "zvbi_0.2.35-17",
+    "files": {
+      "zvbi_0.2.35-17.dsc": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/z/zvbi/zvbi_0.2.35-17.dsc",
+        "sha256": "0f7b46b509461ca37b8ee53fa69aa6cf8f14c0f3120e6d5a48ce89f7ae953470"
+      },
+      "zvbi_0.2.35.orig.tar.bz2": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/z/zvbi/zvbi_0.2.35.orig.tar.bz2",
+        "sha256": "fc883c34111a487c4a783f91b1b2bb5610d8d8e58dcba80c7ab31e67e4765318"
+      },
+      "zvbi_0.2.35-17.debian.tar.xz": {
+        "url": "https://ports.ubuntu.com/ubuntu-ports/pool/universe/z/zvbi/zvbi_0.2.35-17.debian.tar.xz",
+        "sha256": "92e3aecc9ca185f82772223b2bdf6458f7cce288910c1ebb698d23bde28a828d"
+      }
+    }
+  }
+]

@@ -1,12 +1,12 @@
 # Windows 安装：原厂系统 → Wampy → ZX300 Remix
 
-安装器/指南版本 0.4.1，复用 v0.4.0 核心包。ZIP 内置 Python 3.14.10 和 ADB 37.0.3，不需要安装 Python、pip、Android SDK 或配置 PATH。**原厂 ZX300 不需要 Walkman One。**
+安装器/指南版本 0.4.2，复用 v0.4.0 核心包。完整离线 ZIP 内置 Python 3.14.10、ADB 37.0.3、完整应用与 ARM 运行库、Wampy 安装/卸载文件及 SCSI 工具，不需要安装 Python、pip、Android SDK 或配置 PATH。**原厂 ZX300 不需要 Walkman One。**
 
 目前默认路线分为上游 Wampy 引导与 Remix 安装两阶段；并非原厂状态下双击一次即可无人值守完成。`Install-Walkman-One.cmd` 是已经安装 Walkman One 的用户才使用的可选入口，不能在原厂上运行，也不要创建假 CFW 目录来绕过检查。干净原厂设备的全链路刷写仍待实测。
 
 ## 1. 下载、校验与备份
 
-Windows 10/11 x64（Intel/AMD）下载 [v0.4.1 Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.1) 的 `zx300-remix-windows-x64-0.4.1.zip`、`zx300-remix-core-0.4.0.zip` 和 SHA256SUMS。按同名条目验证 SHA256，完整解压 Windows 包到可写目录，并把 core 放在该目录。GitHub 自动生成的 Source code ZIP 不含内置环境。
+Windows 10/11 x64（Intel/AMD）下载 [v0.4.2 Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.2) 的 `zx300-remix-windows-x64-0.4.2.zip` 和 SHA256SUMS。按同名条目验证 SHA256，完整解压 Windows 包到可写目录；无需另下 core 或任何安装运行库。GitHub 自动生成的 Source code ZIP 不含内置环境。
 
 先按 [Wampy 备份说明](https://github.com/unknown321/wampy/blob/v1.14.1/BACKUP.md)保存自己的原厂分区和媒体备份；Remix 的入口备份不能替代它。电脑预留约 4 GB、播放器内部约 2 GB，保持供电与 USB 连接。
 
@@ -19,10 +19,10 @@ Windows 10/11 x64（Intel/AMD）下载 [v0.4.1 Release](https://github.com/kai-w
 ## 2. 准备原厂对应的文件
 
 ```powershell
-.\runtime\python\python.exe -I .\installer\first_install.py prepare --base stock --core .\zx300-remix-core-0.4.0.zip --out .\prepared
+.\runtime\python\python.exe -I .\installer\first_install.py prepare --base stock --out .\prepared
 ```
 
-该命令只在电脑下载并校验 stock / NW-ZX300 对应的 Wampy v1.14.1 安装/卸载包及 ARM 运行库，生成 `prepared/zx300-remix-full.zip`，不会刷播放器。保留整个 prepared 目录及校验表。
+该命令仅从 ZIP 内复制并校验 stock / NW-ZX300 对应的 Wampy v1.14.1 安装/卸载文件及预组装完整包，不访问网络，生成 `prepared/zx300-remix-full.zip`，不会刷播放器。保留整个 prepared 目录及校验表。
 
 ## 3. 在原厂系统安装 Wampy
 
@@ -67,14 +67,14 @@ Wampy 的 EXE 与 Remix 包内的 `Install-Walkman-One.cmd` 不是同一个安�
 
 - ZX300/ZX300A 已安装适配它的 Walkman One，并可正常开机、播放；原厂备份及匹配的 StockRevert 已保存在电脑上。
 - Windows 10/11 64 位 Intel/AMD 电脑；无需配置软件环境。本版不支持 Windows ARM64、32 位系统和 macOS。
-- 电脑可以联网下载后续应用包和固件依赖。Python/ADB 已在 ZIP 内，安装应用时仍需联网；这不是完整离线固件包。
+- 安装 ZIP 下载并校验完成后，准备及安装阶段不需互联网。在线音乐、视频及账号登录另需播放器联网。
 - ZX300 开启 USB 大容量存储，内部存储根目录有 MUSIC 和 CFW；不要同时连接其他 WALKMAN 或 ADB 手机。
 - 停止播放，电脑预留 4 GB，播放器内部预留 2 GB，保持 USB 和可靠供电。
 - USB 报告必须是 `0x23000004`、`0x23000006` 或 `0x23000007`。若某个 Walkman One 变体报告伪装的 WM1 型号，本版会拒绝，不会猜型号或提供强刷选项。恢复阶段还会再次检查实际启动参数和 Walkman One 标记。
 
 ### 运行
 
-下载 [内置环境的 Windows 安装包](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.1) 中的 **zx300-remix-windows-x64-0.4.1.zip**，核对 SHA256SUMS 后完整解压到本地可写目录，双击根目录的 **Install-Walkman-One.cmd**。不要选择 GitHub 自动生成的 Source code ZIP，不要只复制 CMD 或在压缩包内直接双击运行。
+下载 [内置环境的 Windows 安装包](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.2) 中的 **zx300-remix-windows-x64-0.4.2.zip**，核对 SHA256SUMS 后完整解压到本地可写目录，双击根目录的 **Install-Walkman-One.cmd**。不要选择 GitHub 自动生成的 Source code ZIP，不要只复制 CMD 或在压缩包内直接双击运行。
 
 允许 Windows 管理员授权，提供已完成的原厂备份文件夹；安装计划列出识别到的设备和操作，确认时输入 `INSTALL`。随后无需单独运行 Wampy EXE，也不需要正常流程下进入 Wampy 菜单开启 ADB。末尾会自动重启一次以激活 Remix。
 
@@ -86,7 +86,7 @@ Wampy 的 EXE 与 Remix 包内的 `Install-Walkman-One.cmd` 不是同一个安�
 .\Install-Walkman-One.cmd -SelfTest
 ```
 
-高级用法：只读预检（会下载/准备电脑上的文件，但不会写播放器）：
+高级用法：只读预检（会校验/准备电脑上的本地文件，但不会写播放器）：
 
 ```sh
 runtime\python\python.exe -I installer\bundled_entry.py --stock-backup D:\MyZX300Backup
@@ -98,13 +98,13 @@ runtime\python\python.exe -I installer\bundled_entry.py --stock-backup D:\MyZX30
 runtime\python\python.exe -I installer\bundled_entry.py --stock-backup D:\MyZX300Backup --apply
 ```
 
-`--drive E:` 可指定内部存储；仍要通过 SCSI 型号和序列号检查。`--core PATH` 可复用已下载的 v0.4.0 core，SHA256 必须匹配。其余依赖首次联网下载，之后复用缓存。直接运行以上高级命令时请使用管理员终端；普通用户使用双击入口即可。
+`--drive E:` 可指定内部存储；仍要通过 SCSI 型号和序列号检查。`--core PATH` 可复用已下载的 v0.4.0 core，SHA256 必须匹配。完整 ZIP 内含全部安装依赖；缺文件或损坏直接停止，不会联网补下载。直接运行以上高级命令时请使用管理员终端；普通用户使用双击入口即可。
 
 **USB 驱动与 ADB 程序不同**：本包内置 ADB 程序和配套 DLL，没有加入未经签名的驱动，也不会修改 Windows 驱动签名策略。干净 Windows 的 ZX300 ADB 驱动识别仍待实机验证；若固件启动正常但 Windows 未识别 ADB，安装会超时停止并保留事务，不能称为所有电脑上零干预可用。不要反复刷固件解决驱动问题。
 
 ### 程序自动做什么
 
-1. 下载并校验固定的 core、运行库、Walkman One 配套 Wampy v1.14.1 UPG/卸载包、Rockbox SCSI 工具。
+1. 校验内置的完整应用/运行库、Walkman One 配套 Wampy v1.14.1 UPG/卸载包、Rockbox SCSI 工具。
 2. 检查内部卷、物理型号和 USB 序列号，拒绝已有 Remix、旧 UPG 或来源不明的 userdata 文件。
 3. 传入原版 UPG 和本项目的小型外置安装脚本，读回校验并刷新磁盘写缓存，记录事务后才触发上游升级。
 4. 外置脚本再次核对型号和固件哈希，保存安装前 boot 镜像；从原 UPG 中取出并校验原 Wampy 安装脚本，继续执行上游安装流程。
@@ -120,7 +120,7 @@ Wampy 上游升级器本身不是本项目的原子事务；它的外置脚本�
 
 保留整个 `zx300-setup` 文件夹，尤其 `setup-state.json`、`remix-backup`、`bootstrap-backup`。里面有设备标识和私有备份，不要上传 GitHub。
 
-- 下载失败：再次运行同一入口，已校验的下载可复用。
+- 旧版下载失败（例如 WinError 10054）：完整解压新版到新目录，保留原 `zx300-setup`、备份与日志。使用高级入口的 `--work-dir "旧目录/zx300-setup"` 指向原事务，不能删事务后重刷。新版缺文件或哈希失败时重新解压同一个已验证的完整 ZIP。
 - 升级指令已发出或结果不确定：再次运行只等待 ADB，**不会再次触发刷写**。不要删事务记录来强行重刷。
 - 上传文件途中失败且尚未触发升级：程序拒绝覆盖残留文件；核对事务与文件来源后再清理，不能任意覆盖其他 UPG。
 - Sony 正常启动但 ADB 超时：这是失败恢复路径，可手动在 Wampy Debug 开 ADB 并重启，再运行同一入口继续。

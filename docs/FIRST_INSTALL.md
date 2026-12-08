@@ -1,6 +1,6 @@
 # 首次安装：原厂 ZX300 → ZX300 Remix
 
-版本：安装器/指南 0.4.1，核心包 0.4.0（验证限制见 [发布说明](RELEASE_0.4.1.md)）。这是两阶段首次安装方案：上游 Wampy 提供启动环境，本项目安装完整应用层。**不是 Sony 签名整机固件，也不是双击一次即可完成的官方升级包。**
+版本：安装器/指南 0.4.2，核心包 0.4.0（验证限制见 [发布说明](RELEASE_0.4.2.md)）。这是两阶段首次安装方案：上游 Wampy 提供启动环境，本项目安装完整应用层。**不是 Sony 签名整机固件，也不是双击一次即可完成的官方升级包。**
 
 ## 支持边界
 
@@ -16,17 +16,17 @@
 
 推荐首次引导使用 Windows；后续 Remix 安装支持 Windows/macOS/Linux。CLI 使用 Python 3.10+ 和 ADB；Windows 发布包内置二者，按 [Windows 原厂安装流程](ONE_CLICK.md)使用，无需另装或配置 PATH。Mac App 同样内置运行环境，但须先在 Windows/Linux 完成 Wampy 引导。播放器至少预留约 2 GB 内部空间，电脑至少 4 GB 空间，保持可靠供电。
 
-从 [v0.4.1 Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.1)（附同一份 v0.4.0 core） 下载工具包、core 包及 SHA256SUMS，核对校验值后解压工具包：
+从 [v0.4.2 Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.2)下载所用平台的完整离线 ZIP 及 SHA256SUMS，核对校验值后解压工具包：
 
 ```sh
-python3 installer/first_install.py prepare --base stock --core zx300-remix-core-0.4.0.zip --out prepared
+python3 installer/first_install.py prepare --base stock --out prepared
 ```
 
 已经使用 Walkman One 的设备改用 `--base walkman-one`。不要把 stock 和 Walkman One 的引导/卸载包混用。
 
-prepare 下载固定哈希的 Wampy 安装器及配套卸载包，并从 Canonical 的固定 Ubuntu 包中取出所需 ARM 库；不运行 deb 安装脚本，不修改电脑系统。得到 `prepared/zx300-remix-full.zip` 后，后续安装无需联网下载组件。保留整个 prepared 文件夹及校验表。首次准备需要一些时间；已校验的下载可以复用。
+prepare 只校验、复制内置的 Wampy 安装/卸载文件与完整应用包。ARM 运行库由发布构建提前组装，安装时不下载 deb，也不运行 deb 安装脚本。得到 `prepared/zx300-remix-full.zip` 后，后续安装无需联网下载组件。保留整个 prepared 文件夹及校验表。安装包缺文件或校验失败时立即停止，不会悄悄联网补齐。GitHub Source code ZIP 不含这些依赖。
 
-公开 core 包包含完整原生服务、Sony 网易云界面、PAN、AstraPod、字库、wiliwili 程序和资源。Ubuntu 运行库在使用者电脑上组装，Sony 驱动仍使用自己设备上的版本。没有预填任何用户账号或手机地址。
+公开 core 包包含完整原生服务、Sony 网易云界面、PAN、AstraPod、字库、wiliwili 程序和资源。Ubuntu 运行库已随平台安装包内置，Sony 驱动仍使用自己设备上的版本。没有预填任何用户账号或手机地址。
 
 ## 2. 原厂状态先备份
 
@@ -44,7 +44,7 @@ prepare 下载固定哈希的 Wampy 安装器及配套卸载包，并从 Canonic
 - Linux/SCSI 路径：原厂选择 `nw-zx300.tar.gz`，已有 Walkman One 才选 `walkmanOne.tar.gz`。UPG 放在内部存储根目录，按上游对应机型流程触发安装；仅复制文件不会完成安装。
 - macOS 用户可在 Windows 完成此阶段，再回 macOS 运行第二阶段。
 
-本项目没有重打包 Sony 固件；上述引导由上游安装器执行，会修改引导环境，其风险和恢复流程以该上游说明为准。
+本项目原样附带上游 Wampy 引导包，不包含其他播放器的 Sony 系统镜像；上述引导由上游安装器执行，会修改引导环境，其风险和恢复流程以该上游说明为准。
 
 安装完成、Sony 数据库创建结束后，拨动 HOLD 开关打开 Wampy，再解除 HOLD。在 Wampy 的 `Settings → Misc → Debug → Start ADB daemon (next boot)` 打开 ADB，正常重启，USB 连接且关闭大容量存储。运行 `adb devices`，显式填写播放器序列号，避免操作同时连接的手机。
 

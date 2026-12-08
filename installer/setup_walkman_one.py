@@ -8,6 +8,7 @@ from pathlib import Path
 import argparse, ctypes, gzip, hashlib, importlib.util, io, json, os, re, shutil
 import subprocess, sys, tarfile, time
 from first_install.archive import download, inspect, file_sha, assemble, prepare_cached
+from first_install import offline
 from first_install.layout import MODEL_IDS
 from remix import require
 HERE=Path(__file__).resolve().parent
@@ -79,9 +80,13 @@ def overlay(destination):
 
 def prepare(out,core):
  cache=out/'downloads';cache.mkdir(exist_ok=True)
- core=Path(core) if core else download(CORE['url'],CORE['sha256'],cache)
- require(file_sha(core)==CORE['sha256'],'This bootstrap requires the pinned core package for this release')
- target=prepare_cached(core,out,cache)
+ if offline.enabled():
+  if core:require(file_sha(core)==CORE['sha256'],'Core does not match this release')
+  target=offline.prepare_full(out,CORE['sha256'])
+ else:
+  core=Path(core) if core else download(CORE['url'],CORE['sha256'],cache)
+  require(file_sha(core)==CORE['sha256'],'This bootstrap requires the pinned core package for this release')
+  target=prepare_cached(core,out,cache)
  lock=json.loads((HERE/'first_install/bootstrap.lock.json').read_text())['walkman-one']
  for role in ['install','uninstall']:
   s=lock[role];src=download(s['url'],s['sha256'],cache)

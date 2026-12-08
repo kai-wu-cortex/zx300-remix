@@ -21,6 +21,8 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Package verification failed' }
         & "$env:SystemRoot\System32\cmd.exe" /d /c 'Install-Walkman-One.cmd -SelfTest < NUL'
         if ($LASTEXITCODE -ne 0) { throw 'Double-click entry/runtime self-test failed with isolated PATH' }
+        & .\runtime\python\python.exe -I .\installer\offline_self_test.py
+        if ($LASTEXITCODE -ne 0) { throw 'Offline preparation attempted network or failed' }
         $dll = Join-Path $root 'runtime\adb\AdbWinApi.dll'
         $original = [IO.File]::ReadAllBytes($dll)
         [IO.File]::WriteAllBytes($dll, [byte[]]@(0, 1, 2))

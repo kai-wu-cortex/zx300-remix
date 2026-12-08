@@ -51,7 +51,7 @@ final class InstallerModel: ObservableObject {
         panel.canChooseDirectories = true; panel.canChooseFiles = false
         panel.allowsMultipleSelection = false; panel.canCreateDirectories = !stock
         panel.prompt = "选择文件夹"
-        panel.message = stock ? "选择已保存的原厂备份。程序不能代替完整原厂备份。" : "选择保存下载、安装记录与恢复备份的工作目录。恢复时请选择原来的目录。"
+        panel.message = stock ? "选择已保存的原厂备份。程序不能代替完整原厂备份。" : "选择保存离线安装包、安装记录与恢复备份的工作目录。恢复时请选择原来的目录。"
         if panel.runModal() == .OK, let url = panel.url {
             if stock { stockPath = url.path; UserDefaults.standard.set(stockPath, forKey: "stockPath") }
             else { workPath = url.path; UserDefaults.standard.set(workPath, forKey: "workPath"); deviceState = "unknown"; serial = ""; model = "请重新检查设备"; packageReady = false }
@@ -172,7 +172,7 @@ struct InstallerView: View {
                     VStack(alignment: .leading, spacing: 3) { Text("ZX300").font(.title2.bold()); Text("REMIX INSTALLER").font(.system(size: 9, weight: .semibold)).tracking(1.4).foregroundStyle(.secondary) }
                 }.padding(.top, 26)
                 VStack(spacing: 7) {
-                    nav("install", "安装", "arrow.down.circle")
+                    nav("install", "安装", "shippingbox")
                     nav("recovery", "备份与恢复", "clock.arrow.circlepath")
                     nav("logs", "运行日志", "terminal")
                 }
@@ -181,7 +181,7 @@ struct InstallerView: View {
                     Label("macOS 原生安装器", systemImage: "desktopcomputer").font(.caption)
                     Text("内置 Python 与 ADB\n无需配置命令行环境").font(.caption).foregroundStyle(.secondary).lineSpacing(4)
                     Divider()
-                    Text("0.4.1 · 安装流程修订").font(.caption2).foregroundStyle(.secondary)
+                    Text("0.4.2 · 完整离线安装").font(.caption2).foregroundStyle(.secondary)
                 }.padding(.bottom, 20)
             }.padding(.horizontal, 22).frame(width: 190).background(Color(nsColor: .windowBackgroundColor))
             Divider()
@@ -267,9 +267,9 @@ struct InstallerView: View {
                 Text("02   备份与安装文件").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 folder("原厂备份", path: m.stockPath, stock: true)
                 Divider()
-                folder("下载、日志与恢复备份", path: m.workPath, stock: false)
+                folder("安装包、日志与恢复备份", path: m.workPath, stock: false)
                 HStack {
-                    Label(m.packageReady ? "安装包已校验" : "首次安装需要联网下载组件", systemImage: m.packageReady ? "checkmark.circle" : "arrow.down.circle").font(.caption).foregroundStyle(.secondary)
+                    Label(m.packageReady ? "安装包已校验" : "完整组件已内置，可断网准备安装", systemImage: m.packageReady ? "checkmark.circle" : "shippingbox").font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button("准备安装包") { m.run("prepare") }.disabled(m.busy)
                 }

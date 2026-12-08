@@ -1,3 +1,11 @@
+# v0.4.2 离线安装验证（2026-12-08）
+
+58 项安装器测试通过，新增缺失/损坏依赖禁止联网回退、路径拒绝和旧事务包字节保留测试。实际 Windows ZIP 解压后，使用空下载缓存、禁止 HTTP/socket/外部命令完成 stock、Walkman One 和 Mac 后端的准备流程；完整包逐文件校验通过（912 个文件）。Wampy Windows 安装器源码确认所需 UPG 和 SCSI 工具内嵌，不需运行时下载。
+
+运行库 206 个二进制包对应的 158 份 Debian 源码包已按 `.dsc` SHA256 获取校验；Wampy v1.14.1 及递归子模块源码随发布提供。平台构建、实际内置 Python 测试和最终附件哈希见 Release 的 VALIDATION.json。本次不接触设备，不宣称重新验证刷机或解决播放器重启。
+
+---
+
 # v0.4.1 安装流程修订验证（2026-12-08）
 
 Wampy v1.14.1 官方支持表确认 ZX300 支持 stock；本仓库原有 bootstrap.lock.json 已分别锁定 stock 的 nw-zx300.tar.gz 与 Walkman One 的 walkmanOne.tar.gz。此次不放宽机型、厂商接口、Wampy 或 CFW 保护检查。

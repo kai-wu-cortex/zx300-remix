@@ -3,6 +3,7 @@
 from pathlib import Path
 import argparse,hashlib,io,json,os,re,shlex,subprocess,sys,tarfile,tempfile,time,zipfile
 from first_install.archive import inspect,assemble,download,file_sha
+from first_install import offline
 from first_install.layout import MODEL_IDS,HASHES,ROOTS,SYSTEM_FILES,ORIGINALS,WAMPY,APPCFG,WAMPY_SHA256,RADIO_MD5
 from first_install.transaction import script
 from remix import Device,B,require
@@ -128,7 +129,16 @@ def prepare(base,core,out,cache):
  for role in ['install','uninstall','windows']:
   spec=lock[base][role];p=download(spec['url'],spec['sha256'],cache)
   shutil.copy2(p,out/spec['name'])
- full=assemble(core,out/'zx300-remix-full.zip',cache)
+ if offline.enabled():
+  from setup_walkman_one import CORE
+  if core:require(file_sha(core)==CORE['sha256'],'Core does not match this release')
+  prepared=offline.prepare_full(out,CORE['sha256'])
+  full=out/'zx300-remix-full.zip'
+  if full.exists():require(inspect(full)==inspect(prepared),'Existing prepared payload differs; preserve it for recovery')
+  else:shutil.copyfile(prepared,full)
+ else:
+  require(core is not None,'Source checkout needs --core; use the offline release ZIP for installation without downloads')
+  full=assemble(core,out/'zx300-remix-full.zip',cache)
  (out/'SHA256SUMS').write_text(''.join(file_sha(p)+'  '+p.name+'\n' for p in sorted(out.iterdir()) if p.is_file() and p.name!='SHA256SUMS'))
  print('Prepared complete payload:',full)
  print('Selected base:',base,'; stock ZX300 does not require Walkman One.')
@@ -137,7 +147,7 @@ def prepare(base,core,out,cache):
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--serial',default=os.getenv('ZX300_SERIAL'));p.add_argument('--adb',default='adb')
  sub=p.add_subparsers(dest='action',required=True)
- a=sub.add_parser('prepare');a.add_argument('--base',choices=['stock','walkman-one'],required=True,help='stock: factory Sony ZX300 (recommended); walkman-one: only if already installed');a.add_argument('--core',type=Path,required=True);a.add_argument('--out',type=Path,required=True);a.add_argument('--cache',type=Path,default=Path.home()/'.cache/zx300-remix')
+ a=sub.add_parser('prepare');a.add_argument('--base',choices=['stock','walkman-one'],required=True,help='stock: factory Sony ZX300 (recommended); walkman-one: only if already installed');a.add_argument('--core',type=Path,help='Only required for a source checkout; release ZIP includes the complete payload');a.add_argument('--out',type=Path,required=True);a.add_argument('--cache',type=Path,default=Path.home()/'.cache/zx300-remix')
  sub.add_parser('doctor')
  a=sub.add_parser('install');a.add_argument('bundle',type=Path);a.add_argument('--backup-dir',type=Path,required=True);a.add_argument('--apply',action='store_true')
  a=sub.add_parser('rollback');a.add_argument('--backup-dir',type=Path,required=True);a.add_argument('--apply',action='store_true')

@@ -1,0 +1,135 @@
+[
+  {
+    "repo": "unknown321/wampy",
+    "ref": "v1.14.1",
+    "tree": "af5b6ae40fb297d82544e7ce6e9772e5cc2827a3",
+    "file": "wampy-v1.14.1.tar.gz",
+    "sha256": "dc5436366505c122bbca2d21c6a54a0f03ad55ae78d44c0b176641c70a094cb9"
+  },
+  {
+    "repo": "madler/zlib",
+    "ref": "0f51fb4933fc9ce18199cb2554dacea8033e7fd3",
+    "tree": "0f51fb4933fc9ce18199cb2554dacea8033e7fd3",
+    "file": "wampy_libs_zlib-0f51fb4933fc9ce18199cb2554dacea8033e7fd3.tar.gz",
+    "sha256": "76b0b0e9d717fd7ddb2f0fc9ab5efbe9265f5a70fa8b59c084215e60ed8a27f1"
+  },
+  {
+    "repo": "ImageMagick/ImageMagick",
+    "ref": "a2d96f40e707ba54b57e7d98c3277d3ea6611ace",
+    "tree": "a2d96f40e707ba54b57e7d98c3277d3ea6611ace",
+    "file": "wampy_libs_ImageMagick-a2d96f40e707ba54b57e7d98c3277d3ea6611ace.tar.gz",
+    "sha256": "b0e4188a2245a0996a07f0d7cd8e3fdd64251afa4eb60eef7fd44e42248f59fc"
+  },
+  {
+    "repo": "g-truc/glm",
+    "ref": "45008b225e28eb700fa0f7d3ff69b7c1db94fadf",
+    "tree": "45008b225e28eb700fa0f7d3ff69b7c1db94fadf",
+    "file": "wampy_libs_glm-45008b225e28eb700fa0f7d3ff69b7c1db94fadf.tar.gz",
+    "sha256": "38e9523d4312b7cce2a5b7780a0e9f1b2716ef0af884872278c3ec6872dd4693"
+  },
+  {
+    "repo": "libjpeg-turbo/libjpeg-turbo",
+    "ref": "7fa4b5b762c9a99b46b0b7838f5fd55071b92ea5",
+    "tree": "7fa4b5b762c9a99b46b0b7838f5fd55071b92ea5",
+    "file": "wampy_libs_libjpeg-turbo-7fa4b5b762c9a99b46b0b7838f5fd55071b92ea5.tar.gz",
+    "sha256": "ab2d1905484d8a4b2e5719b7dbda14ec51ff93a78d1c3c896ae732248a288318"
+  },
+  {
+    "repo": "metayeti/mINI",
+    "ref": "a5ebe269831cf7ede1a016fbfabbc2b6d7b44ec6",
+    "tree": "a5ebe269831cf7ede1a016fbfabbc2b6d7b44ec6",
+    "file": "wampy_libs_mINI-a5ebe269831cf7ede1a016fbfabbc2b6d7b44ec6.tar.gz",
+    "sha256": "4b13a357b9885b441a83e4c30511eabc45cbd4f174ed96699e0f9e656d0838a4"
+  },
+  {
+    "repo": "protocolbuffers/protobuf",
+    "ref": "f0dc78d7e6e331b8c6bb2d5283e06aa26883ca7c",
+    "tree": "f0dc78d7e6e331b8c6bb2d5283e06aa26883ca7c",
+    "file": "wampy_libs_protobuf-f0dc78d7e6e331b8c6bb2d5283e06aa26883ca7c.tar.gz",
+    "sha256": "d594b561fb41bf243233d8f411c7f2b7d913e5c9c1be4ca439baf7e48384c893"
+  },
+  {
+    "repo": "google/benchmark",
+    "ref": "5b7683f49e1e9223cf9927b24f6fd3d6bd82e3f8",
+    "tree": "5b7683f49e1e9223cf9927b24f6fd3d6bd82e3f8",
+    "file": "wampy_libs_protobuf_third_party_benchmark-5b7683f49e1e9223cf9927b24f6fd3d6bd82e3f8.tar.gz",
+    "sha256": "5dc92703f811f94e2aa63bdab07ab749f28a094befa6cdfd5fe177f947590a48"
+  },
+  {
+    "repo": "google/googletest",
+    "ref": "5ec7f0c4a113e2f18ac2c6cc7df51ad6afc24081",
+    "tree": "5ec7f0c4a113e2f18ac2c6cc7df51ad6afc24081",
+    "file": "wampy_libs_protobuf_third_party_googletest-5ec7f0c4a113e2f18ac2c6cc7df51ad6afc24081.tar.gz",
+    "sha256": "0e2f36e8e403c125fd0ab02171bdb786d3b6b3875b6ccf3b2eb7969be8faecd0"
+  },
+  {
+    "repo": "ocornut/imgui",
+    "ref": "cb16568fca5297512ff6a8f3b877f461c4323fbe",
+    "tree": "cb16568fca5297512ff6a8f3b877f461c4323fbe",
+    "file": "wampy_libs_imgui-cb16568fca5297512ff6a8f3b877f461c4323fbe.tar.gz",
+    "sha256": "eaa13620bb25be961703ac03eced904c81be150af486ffc37f3f8dfffc423d55"
+  },
+  {
+    "repo": "glfw/glfw",
+    "ref": "b35641f4a3c62aa86a0b3c983d163bc0fe36026d",
+    "tree": "b35641f4a3c62aa86a0b3c983d163bc0fe36026d",
+    "file": "wampy_libs_glfw-b35641f4a3c62aa86a0b3c983d163bc0fe36026d.tar.gz",
+    "sha256": "a183c1e033328e253b64e95bbec038b45c3d371afb0065f5ae9355de149d466d"
+  },
+  {
+    "repo": "unknown321/cassetteunpacker",
+    "ref": "701b7d15b4a212617fc21ef57e058de721ee190b",
+    "tree": "701b7d15b4a212617fc21ef57e058de721ee190b",
+    "file": "wampy_cassette_cassetteunpacker-701b7d15b4a212617fc21ef57e058de721ee190b.tar.gz",
+    "sha256": "b75f862f71d468c5fc1047180bb99a4ba2802aae82abf0bc631dbf0c0a688dc0"
+  },
+  {
+    "repo": "unknown321/nw-installer",
+    "ref": "a032942e622f0d61b026e21c2379fcb618dcdbea",
+    "tree": "a032942e622f0d61b026e21c2379fcb618dcdbea",
+    "file": "wampy_nw-installer-a032942e622f0d61b026e21c2379fcb618dcdbea.tar.gz",
+    "sha256": "29d79b84b11d7867e8b217f60715420b83262f26496a3e53cecf0359fd72da48"
+  },
+  {
+    "repo": "unknown321/mtkheader",
+    "ref": "d6e2f6cf523e3c5aa6675a2bf59da83c269dd4b5",
+    "tree": "d6e2f6cf523e3c5aa6675a2bf59da83c269dd4b5",
+    "file": "wampy_nw-installer_tools_mtkheader-d6e2f6cf523e3c5aa6675a2bf59da83c269dd4b5.tar.gz",
+    "sha256": "7d0f1e8f5490391018b3909a1cfaa2054a2bfd2d41b9a01eeab9f88f6a140bb6"
+  },
+  {
+    "repo": "unknown321/cpiostrip",
+    "ref": "eb1db8876bd3ef80cfda56f1efb5add2adcb4c98",
+    "tree": "eb1db8876bd3ef80cfda56f1efb5add2adcb4c98",
+    "file": "wampy_nw-installer_tools_cpiostrip-eb1db8876bd3ef80cfda56f1efb5add2adcb4c98.tar.gz",
+    "sha256": "38a7bd2c888bb651102abffc1573723b3d6c92ab2e5f5ff40f2d9a3a8ca30921"
+  },
+  {
+    "repo": "zhangboyang/llusbdac",
+    "ref": "eeb31d53310c9cbf159f84a18de493cd2c31fcfc",
+    "tree": "eeb31d53310c9cbf159f84a18de493cd2c31fcfc",
+    "file": "wampy_libs_llusbdac-eeb31d53310c9cbf159f84a18de493cd2c31fcfc.tar.gz",
+    "sha256": "335ba100d9cb9ec6f4f986d8f1d9558a4734bf817d4ca56b0c4d66e4ddddaa8c"
+  },
+  {
+    "repo": "sqlite/sqlite",
+    "ref": "2c76360a10e252b89c8087f3e761f25d45e4e49e",
+    "tree": "2c76360a10e252b89c8087f3e761f25d45e4e49e",
+    "file": "wampy_libs_sqlite-2c76360a10e252b89c8087f3e761f25d45e4e49e.tar.gz",
+    "sha256": "dd38ce3fcd01d3c8beb55b61e4cc87627d045931a09fcf676f1764d6a846ae3b"
+  },
+  {
+    "repo": "epezent/implot",
+    "ref": "47522f47054d33178e7defa780042bd2a06b09f9",
+    "tree": "47522f47054d33178e7defa780042bd2a06b09f9",
+    "file": "wampy_libs_implot-47522f47054d33178e7defa780042bd2a06b09f9.tar.gz",
+    "sha256": "843dd5bd4122e5bd85e382c31634df8f5ad0c218939ff0631527ef2527618862"
+  },
+  {
+    "repo": "ocornut/imgui",
+    "ref": "2860d7ba05667be5e2e51cf27d658352884800b8",
+    "tree": "2860d7ba05667be5e2e51cf27d658352884800b8",
+    "file": "wampy_vtewasm_imgui-2860d7ba05667be5e2e51cf27d658352884800b8.tar.gz",
+    "sha256": "30c29ba4cc76557edf249a6875ef579691cdcfe8d2ef57178f5521a41b11a617"
+  }
+]

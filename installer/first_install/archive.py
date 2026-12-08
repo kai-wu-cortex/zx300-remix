@@ -11,6 +11,8 @@ def file_sha(path):
   for b in iter(lambda:f.read(1024*1024),b''):h.update(b)
  return h.hexdigest()
 def download(url,digest,cache):
+ from . import offline
+ if offline.enabled():return offline.dependency(digest)
  if not url.startswith('https://'):raise ValueError('HTTPS required')
  p=Path(cache)/digest;p.parent.mkdir(parents=True,exist_ok=True)
  if p.is_file() and file_sha(p)==digest:return p

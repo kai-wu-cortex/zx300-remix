@@ -1,6 +1,6 @@
 # macOS 图形化安装器
 
-版本：0.4.1（复用 v0.4.0 核心包），SwiftUI 原生 App，macOS 13 或更新，通用二进制支持 Apple Silicon / Intel。App 内置 Python 3.14.10 和 ADB 37.0.3，无需 Homebrew、Python、Android SDK 或命令行配置。后续应用组件需要联网下载。
+版本：0.4.2（复用 v0.4.0 核心包），SwiftUI 原生 App，macOS 13 或更新，通用二进制支持 Apple Silicon / Intel。App 内置 Python 3.14.10 和 ADB 37.0.3，无需 Homebrew、Python、Android SDK 或命令行配置。完整应用、ARM 运行库与 Wampy 配套文件均已内置，安装准备不需要联网。
 
 ## 支持边界：请先读这一段
 
@@ -12,10 +12,10 @@
 
 ## 使用
 
-1. 下载 Release 的 `zx300-remix-macos-universal-0.4.1.zip` 并解压，将 **ZX300 Remix Installer.app** 放入“应用程序”或自己的可写目录。
+1. 下载 Release 的 `zx300-remix-macos-universal-0.4.2.zip` 并解压，将 **ZX300 Remix Installer.app** 放入“应用程序”或自己的可写目录。
 2. 打开 App。连接播放器，暂停音频、开启 ADB 并关闭大容量存储，然后点“检查设备”。多台 ADB 设备、错误机型、固件接口不匹配都会停止。
 3. 选择已经保存的原厂备份文件夹。程序只能检查目录非空，不能证明原厂分区备份完整或一定可恢复。
-4. 选择工作目录，或保留默认的 `~/Library/Application Support/ZX300 Remix/Installer`。“准备安装包”可以提前联网下载和校验；安装时也会自动准备。
+4. 选择工作目录，或保留默认的 `~/Library/Application Support/ZX300 Remix/Installer`。“准备安装包”从 App 内复制并校验完整离线包；安装时也会自动准备。
 5. 检查通过后，“安装 Remix”才可点击。确认后自动备份、安装、正常重启并验证启动服务。写入时不要断线或强制退出。
 6. 完成后在播放器上人工确认触控、声音、网络与视频。启动标记检查不等于所有功能实测通过。
 
@@ -25,7 +25,7 @@
 
 工作目录包含 `mac-session.json`、`remix-backup`、`downloads` 和 `logs`。这是私有数据，不要整目录上传。安装不会写 App 包自身，因此可以从应用程序目录运行。
 
-- 下载中断：再次准备会复用校验正确的下载。
+- 旧版下载中断：安装新版 App 后选回原工作目录，保留日志、备份及会话记录。新版只读内置文件，不会继续下载依赖。
 - 写入中断：记录保留为 installing；不会当成新安装再次执行。请检查备份并使用恢复入口；若备份尚未生成，请保留日志排查。
 - 重启指令返回不确定：记录先保存为 activation-requested，重新连接后点“继续启动检查”，只检查，不重复发重启。
 - 回退：选择原来的工作目录，检查同一台设备，再点“检查备份并恢复”。程序同时校验机上与电脑备份、恢复 Sony/Wampy 入口并重启。账号和媒体缓存保留。

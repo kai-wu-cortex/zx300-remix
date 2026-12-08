@@ -12,6 +12,7 @@ import ssl
 import subprocess
 import sys
 import zipfile
+from first_install.archive import file_sha
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,7 +25,7 @@ def verify(root):
         if name.startswith('/') or any(x in name for x in ('\\', ':')) or any(p in ('', '.', '..') for p in name.split('/')):
             raise ValueError('Unsafe package path')
         path = root / name
-        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        if not path.is_file() or file_sha(path) != digest:
             raise ValueError('Missing or corrupt package file: ' + name)
     return manifest
 
