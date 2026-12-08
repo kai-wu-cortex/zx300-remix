@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / 'installer'))
 from first_install.archive import download, file_sha
 sys.path.insert(0, str(ROOT / 'scripts'))
 from offline_payload import stage_offline
-VERSION = '0.4.2'
+VERSION = '0.5.7'
 APP_NAME = 'ZX300 Remix Installer.app'
 
 
@@ -67,7 +67,7 @@ def build(out, cache, archive=True):
     for name in filter(None, tracked):
         if name in ['README.md', 'Agent_Install_Gudie.md', 'LICENSE'] or name.startswith(('installer/', 'docs/', 'LICENSES/')):
             p = resources / name; p.parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(ROOT / name, p)
-    for name in ['installer/macos_backend.py', 'docs/MACOS.md']:
+    for name in ['installer/macos_backend.py', 'installer/first_install/services.py', 'installer/device_text.py', 'docs/MACOS.md']:
         if not (resources / name).is_file(): raise ValueError('Add new source files to git before packaging: ' + name)
     stage_offline(resources)
     info = {'CFBundleExecutable': 'ZX300Installer', 'CFBundleIdentifier': 'org.zx300remix.installer', 'CFBundleName': 'ZX300 Remix Installer', 'CFBundleDisplayName': 'ZX300 Remix 安装器', 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': VERSION, 'CFBundleVersion': '1', 'LSMinimumSystemVersion': '13.0', 'NSPrincipalClass': 'NSApplication', 'NSHighResolutionCapable': True, 'CFBundleDevelopmentRegion': 'zh_CN', 'NSHumanReadableCopyright': 'ZX300 Remix contributors. Experimental community installer.'}
