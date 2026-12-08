@@ -35,7 +35,7 @@ struct native_job {pid_t pid;char kind[24],arg[300],out[160],err[160];};
 static struct {
  bool output_resume,transport_lost;uint64_t output_deadline,reconnect_deadline,reconnect_after;unsigned start_seek,reconnect_attempt,reconnect_position;
  bool download_recovering;uint64_t download_retry_at,download_deadline;unsigned download_attempt;
- bool active,paused,hold,waiting,ended,liked,stream_failed,offline,offline_only,clearing;bool key_down[KEY_MAX+1];uint64_t heartbeat;
+ bool buffering,active,paused,hold,waiting,ended,liked,stream_failed,offline,offline_only,clearing;bool key_down[KEY_MAX+1];uint64_t heartbeat;
  struct native_job jobs[5],stream,prefetch;
  char thumb_id[24];unsigned thumb_revision;uint64_t thumb_started;
  char prefetch_path[512],prefetch_id[24],prefetch_cached_id[24];unsigned prefetch_received,prefetch_total;int prefetch_status;bool prefetch_failed;pid_t player;int player_in,player_out,volume,index;
@@ -128,6 +128,7 @@ static void native_wake(bool hold){
 }
 /* A route handoff replaces only the decoder. Keep song, download and position. */
 static void native_stop_decoder(void){
+ native.buffering=false;
  native_wake(false);native_player_command("stop\n");native_cancel_timeout(&native.player,400);
  if(native.player_in>=0)close(native.player_in);if(native.player_out>=0)close(native.player_out);
  native.player_in=native.player_out=-1;native.player_used=0;
@@ -137,7 +138,7 @@ static void native_stop_audio(void){
  native.output_resume=false;native.start_seek=0;native.transport_lost=false;native.reconnect_deadline=native.reconnect_after=0;native.reconnect_attempt=0;
  native_save_audio(native.stream_path,native_song(),0);
  native_stop_decoder();native_cancel(&native.stream.pid);
- native.waiting=false;native.paused=false;native.received=native.total=0;native.stream_failed=false;
+ native.buffering=false;native.waiting=false;native.paused=false;native.received=native.total=0;native.stream_failed=false;
  if(native.offline)native.stream_path[0]=0;else native_remove_stream(native.stream_path);native.offline=false;
 }
 static void native_suspend_output(void){
@@ -365,13 +366,14 @@ static void native_tick(void){
  if(native.player_out>=0){char c;while(read(native.player_out,&c,1)==1){if(c=='\n'){
   native.player_line[native.player_used]=0;native.player_used=0;cJSON*j=cJSON_Parse(native.player_line);
   if(j){cJSON*v=cJSON_GetObjectItem(j,"elapsed");if(cJSON_IsNumber(v)){native.elapsed=v->valueint;if(native.reconnect_deadline&&native.elapsed>native.reconnect_position+3000){native.reconnect_deadline=native.reconnect_after=0;native.reconnect_attempt=0;}}
+   cJSON*buffer=cJSON_GetObjectItem(j,"buffering");if(cJSON_IsBool(buffer))native.buffering=cJSON_IsTrue(buffer);
    if(cJSON_IsTrue(cJSON_GetObjectItem(j,"transportError")))native.transport_lost=true;
    if(nint(j,"sourceRate")>0){native.source_rate=nint(j,"sourceRate");native.source_bits=nint(j,"sourceBits");native.source_channels=nint(j,"sourceChannels");native.output_bits=nint(j,"outputBits");}
    if(cJSON_IsTrue(cJSON_GetObjectItem(j,"cacheError")))native.stream_failed=true;
    if(cJSON_IsTrue(cJSON_GetObjectItem(j,"ended"))){native.ended=true;if(cJSON_IsTrue(cJSON_GetObjectItem(j,"error")))snprintf(native.message,sizeof(native.message),native.download_recovering?"下载暂时中断，正在自动重试…":native.stream_failed?"歌曲下载中断，进度已保留，请联网后继续":"音频输出失败，请返回后重试");}cJSON_Delete(j);
   }
  }else if(native.player_used<sizeof(native.player_line)-1)native.player_line[native.player_used++]=c;}}
- if(native.player){int status;pid_t p=waitpid(native.player,&status,WNOHANG);if(p){native.player=0;if(native.player_in>=0)close(native.player_in);if(native.player_out>=0)close(native.player_out);native.player_in=native.player_out=-1;
+ if(native.player){int status;pid_t p=waitpid(native.player,&status,WNOHANG);if(p){native.player=0;native.buffering=false;if(native.player_in>=0)close(native.player_in);if(native.player_out>=0)close(native.player_out);native.player_in=native.player_out=-1;
   if(native.stream_failed){native.transport_lost=false;native.start_seek=native.elapsed;native.ended=false;}
   else if(native.transport_lost)native_reconnect_audio();
   else if(p>0&&WIFEXITED(status)&&!WEXITSTATUS(status)&&native.ended&&native.index+1<cJSON_GetArraySize(native.queue))native_play(native.index+1);
@@ -384,7 +386,17 @@ static bool native_prefetch_due(unsigned elapsed,int duration){
  unsigned lead=(unsigned)duration/4;if(lead>30000)lead=30000;
  return (unsigned)duration-elapsed<=lead;
 }
+/* Reserve at least the final 10 seconds (or the whole shorter tail) for
+ * current playback before sharing bandwidth with the next source. */
+static bool native_prefetch_buffered(int status,unsigned received,unsigned total,unsigned elapsed,int duration){
+ if(status==1)return true;if(status!=0||!total||duration<=0||elapsed>=(unsigned)duration)return false;
+ unsigned reserve=(unsigned)duration-elapsed;if(reserve>10000)reserve=10000;
+ uint64_t horizon=(uint64_t)received*(unsigned)duration/total;
+ uint64_t consumed=(uint64_t)total*elapsed/(unsigned)duration;
+ return received>consumed&&received-consumed>=256u*1024u&&horizon>=elapsed+reserve;
+}
 static void native_prefetch_tick(void){
+ if(native.buffering){if(*native.prefetch_id)native_drop_prefetch();return;}
  cJSON*next=cJSON_GetArrayItem(native.queue,native.index+1);const char*id=nstr(next,"id");
  if(*native.prefetch_id && strcmp(native.prefetch_id,id))native_drop_prefetch();
  if(*native.prefetch_id){
@@ -397,7 +409,8 @@ static void native_prefetch_tick(void){
  }
  if(native.offline_only||native_bluetooth()||(*native.prefetch_cached_id&&!strcmp(id,native.prefetch_cached_id)))return;
  if(!native.active||!native.player||native.paused||!native_id(id)||!native_prefetch_due(native.elapsed,nint(native_song(),"duration")))return;
- if(native_stream_progress(native.stream_path,&native.received,&native.total)!=1)return;
+ int stream_status=native_stream_progress(native.stream_path,&native.received,&native.total);
+ if(!native_prefetch_buffered(stream_status,native.received,native.total,native.elapsed,nint(native_song(),"duration")))return;
  char cached_next[512];if(cache_matches(id,native_quality())&&cache_ready(id,cached_next,sizeof(cached_next))){snprintf(native.prefetch_cached_id,sizeof(native.prefetch_cached_id),"%s",id);return;}
  snprintf(native.prefetch_id,sizeof(native.prefetch_id),"%s",id);native.prefetch_status=-2;
  native.prefetch_failed=!native_start_stream(&native.prefetch,native.prefetch_path,sizeof(native.prefetch_path),id,"prefetch");
@@ -427,7 +440,7 @@ static cJSON*native_state(void){
  cJSON *p=cJSON_AddObjectToObject(j,"player");cJSON *song=native_song();if(song)cJSON_AddItemToObject(p,"song",cJSON_Duplicate(song,true));
  cJSON_AddBoolToObject(p,"offline",native.offline);cJSON_AddBoolToObject(p,"offlineOnly",native.offline_only);
  cJSON_AddNumberToObject(p,"elapsed",native.elapsed);cJSON_AddNumberToObject(p,"volume",native.volume);cJSON_AddBoolToObject(p,"paused",native.paused);
- cJSON_AddBoolToObject(p,"running",native.player!=0);cJSON_AddBoolToObject(p,"waiting",native.waiting||native.output_resume||native.download_recovering);cJSON_AddBoolToObject(p,"liked",native.liked);
+ cJSON_AddBoolToObject(p,"running",native.player!=0);cJSON_AddBoolToObject(p,"waiting",native.waiting||native.output_resume||native.download_recovering||native.buffering);cJSON_AddBoolToObject(p,"liked",native.liked);
  cJSON_AddNumberToObject(p,"received",native.received);cJSON_AddNumberToObject(p,"total",native.total);cJSON_AddNumberToObject(p,"index",native.index);
  cJSON *cache=cJSON_AddObjectToObject(j,"cache");bool next=*native.prefetch_id!=0&&!native.download_recovering&&!native.stream_failed;
  unsigned received=next?native.prefetch_received:native.received,total=next?native.prefetch_total:native.total;

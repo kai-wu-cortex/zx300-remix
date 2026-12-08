@@ -5,6 +5,11 @@ static char test_quality_path[160];
 #undef main
 int main(void){
  snprintf(test_quality_path,sizeof(test_quality_path),"/tmp/zx-quality-test-%ld",(long)getpid());unlink(test_quality_path);
+ assert(native_prefetch_due(210000,240000));assert(!native_prefetch_due(200000,240000));
+ assert(native_prefetch_buffered(1,100,100,210000,240000));
+ assert(native_prefetch_buffered(0,9500000,10000000,210000,240000));
+ assert(!native_prefetch_buffered(0,8800000,10000000,210000,240000));
+ assert(!native_prefetch_buffered(-1,10000000,10000000,210000,240000));
  int result=existing_service_main();assert(!result);native.queue=NULL;native.active=true;
  assert(!strcmp(native_quality(),"default"));
  for(unsigned i=0;i<9;i++){

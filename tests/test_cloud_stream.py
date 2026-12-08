@@ -28,9 +28,9 @@ int main(int argc,char **argv){
  assert(!strcmp(line,"66570 200000 0\n"));
  assert(publish_stream(200000,1));assert(publish_stream(0,-1));
  stream_announced=0;stream_flac=1;
- assert(publish_stream(66570,0));assert(!stream_announced);
- assert(publish_stream(200000,0));assert(!stream_announced);
- assert(publish_stream(0,-1));assert(!stream_announced);
+ assert(publish_stream(66570,0));assert(stream_announced);
+ assert(publish_stream(200000,0));assert(stream_announced);
+ assert(publish_stream(0,-1));assert(stream_announced);
  assert(publish_stream(200000,1));assert(stream_announced);
  fclose(f);return 0;
 }

@@ -16,7 +16,7 @@ jobs:
           python-version: '3.12'
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y qtdeclarative5-dev-tools qml-module-qttest qml-module-qtquick2 qml-module-qtquick-window2 fonts-noto-cjk xvfb libcurl4-openssl-dev libmbedtls-dev libasound2-dev
+          sudo apt-get install -y qtdeclarative5-dev-tools qml-module-qttest qml-module-qtquick2 qml-module-qtquick-window2 fonts-noto-cjk xvfb libcurl4-openssl-dev libmbedtls-dev libasound2-dev flac
       - run: |
           python scripts/prepare_audio_test_deps.py
           python -m unittest discover -s tests -p test_headphone_name.py -v
@@ -24,6 +24,7 @@ jobs:
           python -m unittest discover -s tests -p test_pan_reconnect.py -v
           python -m unittest discover -s tests -p test_cloud_quality.py -v
           python -m unittest discover -s tests -p test_quality_cache.py -v
+          python -m unittest discover -s tests -p test_flac_stream.py -v
           # The other stream test belongs to the separate Astrapod source tree.
           python -m unittest discover -s tests -p test_cloud_stream.py -k publication -v
           python -m unittest discover -s tests -p test_cloud_resume.py -v

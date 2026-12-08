@@ -114,6 +114,23 @@ Rectangle {
   if(q.requested!=="default"&&q.level&&q.level!=="unknown"&&q.requested!==q.level)text+="\n服务返回的音质与所选不同";
   return text;
  }
+ // Badge follows returned source quality, never the saved request preference.
+ function sourceBadgeStyle(){
+  var q=sessionData.sourceQuality||{},level=q.level;
+  var styles={
+   standard:{label:"标准音质",top:"#4b4d54",bottom:"#303139",edge:"#777a84",ink:"#e4e5e9",tier:0},
+   exhigh:{label:"极高音质",top:"#686e7a",bottom:"#353943",edge:"#bec5d1",ink:"#f1f4f9",tier:1},
+   lossless:{label:"无损音质",top:"#675b44",bottom:"#393329",edge:"#c7b084",ink:"#f1dfb9",tier:2},
+   hires:{label:"Hi-Res",top:"#887046",bottom:"#44351e",edge:"#e1bf78",ink:"#ffe7af",tier:3},
+   jyeffect:{label:"高清环绕声",top:"#88644c",bottom:"#422d24",edge:"#e1b28d",ink:"#ffe1c8",tier:4},
+   sky:{label:"沉浸环绕声",top:"#655e76",bottom:"#302b40",edge:"#cdb8e2",ink:"#f0e2ff",tier:5},
+   jymaster:{label:"超清母带",top:"#494139",bottom:"#1e1c1a",edge:"#e6c789",ink:"#ffe4a5",tier:6},
+   vivid:{label:"臻音全景声",top:"#eee7dc",bottom:"#afa6c0",edge:"#fff2cf",ink:"#392e49",tier:7}
+  };
+  if(styles[level])return styles[level];
+  return {label:q.format?q.format.toUpperCase()+" 音源":"音源待确认",top:"#414149",bottom:"#2b2b33",edge:"#676771",ink:"#bdbdc7",tier:0};
+ }
+ property var sourceBadge:sourceBadgeStyle()
  function headphoneStatus(){
   var s=sessionData.panAudioStatus;
   return s==="streaming"?"正在播放":s==="ready"?"已连接":s==="pairing"?"正在配对…":s==="connecting"||s==="configuring"||s==="reconnecting"?"正在连接…":s==="waiting-network"?"等待手机热点":"尚未连接";
@@ -330,7 +347,7 @@ Rectangle {
   var vr=typeof s.volumeRevision==="number"?s.volumeRevision:0;
   if(volumeSeen>=0&&vr!==volumeSeen&&s.active)showVolume(s.player.volume);
   volumeSeen=vr;syncSharedNetwork(s);sessionData=s;if(cacheFetchPending&&!s.busy&&!pending&&(page==="cache-settings"||(page==="list"&&listing==="cached")))fetchCache();if(s.active)ensureArt();if(s.active&&accountAfterConnect&&s.network==="connected"&&!s.busy&&!pending&&page!=="login"){accountAfterConnect=false;action("account");}if(!s.active){visible=false;return;}
-  if(requestedQuality&&s.quality===requestedQuality){requestedQuality="";showToast("已保存"+qualityName(s.quality)+" · 下次取流生效");}
+  if(requestedQuality&&s.quality===requestedQuality){requestedQuality="";showToast("已保存"+qualityName(s.quality)+" · 下次播放生效");}
   var message=s.message&&s.message!=="正在连接音源…"&&s.message!=="正在缓冲"?s.message:"";
   if(message)notice=message;else if(notice===backendNotice)notice="";backendNotice=message;
   if(s.lyricRevision!==lyricSeen){lyricSeen=s.lyricRevision;parseLyrics(s.lyrics||"");}
@@ -556,7 +573,7 @@ Rectangle {
   }
   Flickable {objectName:"CloudQualityPage";visible:page==="source-quality";anchors.fill:parent;contentHeight:qualityColumn.height+24;clip:true;boundsBehavior:Flickable.StopAtBounds
    Column {id:qualityColumn;width:432;spacing:16
-    Text {width:432;font.family:app.uiFont;font.pixelSize:18;color:secondary;wrapMode:Text.Wrap;text:"网易云音源 · 使用当前登录账号。可用音质取决于歌曲及会员权限，切换后下次取流生效。"}
+    Text {width:432;font.family:app.uiFont;font.pixelSize:18;color:secondary;wrapMode:Text.Wrap;text:"网易云音源 · 使用当前登录账号。可用音质取决于歌曲及会员权限，切换后下次播放生效。"}
     Rectangle {width:432;height:qualityModes.height;radius:18;color:"#34323c"
      Column {id:qualityModes;width:432
       Repeater {model:app.qualityOptions
@@ -572,7 +589,7 @@ Rectangle {
      }
     }
     Text {objectName:"CloudActualQuality";width:432;font.family:app.uiFont;font.pixelSize:20;color:primary;wrapMode:Text.Wrap;text:sourceQualityText()}
-    Text {width:432;font.family:app.uiFont;font.pixelSize:18;color:secondary;wrapMode:Text.Wrap;lineHeight:1.3;text:"无损音源先完整下载并校验，再开始播放。缓存按所选音质匹配；离线曲库仍播放已有文件。\n蓝牙会转换为 48 kHz / 16 bit，并经蓝牙编码传输；多声道音源混合为立体声，不代表耳机端获得无损或全景声输出。"}
+    Text {width:432;font.family:app.uiFont;font.pixelSize:18;color:secondary;wrapMode:Text.Wrap;lineHeight:1.3;text:"所有音质均支持边下载边播放，临近结束提前加载下一首。网络较慢时会缓冲等待；完整下载校验通过后保留缓存。离线曲库仍播放已有文件。\n蓝牙会转换为 48 kHz / 16 bit，并经蓝牙编码传输；多声道音源混合为立体声，不代表耳机端获得无损或全景声输出。"}
    }
   }
   Flickable {objectName:"CloudAudioPage";visible:page==="audio-output";anchors.fill:parent;contentHeight:audioColumn.height+24;clip:true;boundsBehavior:Flickable.StopAtBounds
@@ -661,6 +678,15 @@ Rectangle {
    MouseArea {objectName:"CloudPlayerSeek";x:0;y:-18;width:412;height:44;onClicked:action("seek","",{value:Math.round(Math.max(0,Math.min(1,mouse.x/width))*song.duration)})}
    Text {font.family:app.uiFont;y:23;text:time(player.elapsed);color:"#ccffffff";font.pixelSize:18}
    Text {font.family:app.uiFont;y:23;width:412;text:"−"+time(Math.max(0,song.duration-(player.elapsed||0)));horizontalAlignment:Text.AlignRight;color:"#ccffffff";font.pixelSize:18}
+   Rectangle {objectName:"CloudSourceBadge";x:122;y:20;width:168;height:30;radius:8
+    property int tier:app.sourceBadge.tier
+    border.width:1;border.color:app.sourceBadge.edge
+    gradient:Gradient {GradientStop {position:0;color:app.sourceBadge.top}GradientStop {position:1;color:app.sourceBadge.bottom}}
+    Accessible.role:Accessible.StaticText;Accessible.name:"实际音源："+app.sourceBadge.label
+    Rectangle {x:3;y:3;width:162;height:24;radius:5;color:"transparent";border.width:1;border.color:app.sourceBadge.edge;opacity:0.32;visible:parent.tier>=3}
+    Rectangle {x:14;y:12;width:6;height:6;rotation:45;color:app.sourceBadge.ink;opacity:parent.tier>=2?0.95:0.45}
+    Text {objectName:"CloudSourceBadgeText";x:28;y:0;width:126;height:30;verticalAlignment:Text.AlignVCenter;horizontalAlignment:Text.AlignHCenter;font.family:app.uiFont;font.pixelSize:18;font.bold:true;color:app.sourceBadge.ink;text:app.sourceBadge.label}
+   }
    Repeater {model:["heart","previous",(player.running||player.waiting)&&!player.paused?"pause":"play","next","queue"]
     Item {x:index*83-1;y:66;width:80;height:72
      Loader {anchors.centerIn:parent;width:index===0||index===4?27:44;height:44;sourceComponent:glyph;property string symbol:modelData;property color ink:index===0||index===4?"#bfffffff":"white"}

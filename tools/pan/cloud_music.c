@@ -75,7 +75,7 @@ static int publish_stream(size_t available, int status) {
     int ok=fprintf(f,"%zu %zu %d\n",available,stream_total,status)>0;
     if(fclose(f))ok=0;
     if(!ok||rename(tmp,stream_state)){unlink(tmp);return 0;}
-    if(!stream_announced && status>=0 && (!stream_flac||status==1) && ((stream_ready_at && available>=stream_ready_at) || available==stream_total)) {
+    if(!stream_announced && status>=0 && ((stream_ready_at && available>=stream_ready_at) || available==stream_total)) {
         const char *name=strrchr(stream_path,'/');
         printf("/CloudMusic/%s\n",name+1);fflush(stdout);stream_announced=1;
     }
