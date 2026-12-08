@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT. Never expose sparse reservation as audio.
  * Requires dr_flac types, available(), and monotonic clock_ms(). */
 struct flac_input {
- int fd;uint64_t pos,size;const char*path;
+ int fd;uint64_t pos,size,refill;const char*path;
  int (*pump)(void*);void*context;void (*buffer_event)(void*,bool);
  bool failed,interrupted,buffering;
 };
@@ -9,12 +9,15 @@ static void flac_buffering(struct flac_input*i,bool value){
  if(i->buffering!=value){i->buffering=value;if(i->buffer_event)i->buffer_event(i->context,value);}
 }
 static int flac_wait(struct flac_input*i,uint64_t needed,bool verified){
- uint64_t deadline=clock_ms()+120000;unsigned long previous=0;
+ uint64_t deadline=clock_ms()+120000,target=needed;unsigned long previous=0;bool waiting=false;
  for(;;){
   if(i->pump&&!i->pump(i->context)){i->interrupted=true;return 0;}
   unsigned long received=0,total=0;int state=available(i->path,&received,&total);
   if(state<0||total!=i->size||needed>total){i->failed=true;return 0;}
-  if(received>=needed&&(!verified||state==1)){flac_buffering(i,false);return 1;}
+  /* After an underrun, build a useful lead rather than resume every tiny read.
+   * This is a disk availability threshold, never an allocation of refill bytes. */
+  if(!verified&&!waiting&&received<needed){target=needed+(i->refill<i->size-needed?i->refill:i->size-needed);waiting=true;}
+  if(received>=target&&(!verified||state==1)){flac_buffering(i,false);return 1;}
   if(state==1){i->failed=true;return 0;}
   if(received!=previous){previous=received;deadline=clock_ms()+120000;}
   if(clock_ms()>=deadline){i->failed=true;return 0;}

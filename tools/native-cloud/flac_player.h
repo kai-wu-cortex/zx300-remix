@@ -45,6 +45,15 @@ static int play_flac(int fd,const char*path){
  controls.opening=true;drflac*f=drflac_open(flac_read,flac_seek,flac_tell,&input,NULL);controls.opening=false;
  if(!f||f->channels<1||f->channels>8||f->sampleRate<8000||f->sampleRate>192000||f->bitsPerSample>32){if(f)drflac_close(f);puts("{\"formatError\":true}");return 1;}
  unsigned rate=f->sampleRate,channels=f->channels,bits=f->bitsPerSample;uint64_t samples=0,last=0,seek_frame=(uint64_t)initial_seek*f->sampleRate/1000;int failed=0;
+ /* Approximately six seconds of compressed audio, bounded even for malformed
+  * duration metadata. Audio stays on disk; decoded blocks remain 512 frames. */
+ input.refill=f->totalPCMFrameCount?input.size*rate*6/f->totalPCMFrameCount:262144;
+ if(input.refill<262144)input.refill=262144;if(input.refill>4194304)input.refill=4194304;
+ uint64_t lead=input.refill;input.refill=0;
+ if(!initial_seek&&!flac_wait(&input,lead<input.size?lead:input.size,false)){
+  if(!controls.seek_pending){drflac_close(f);return !stopping;}
+ }
+ input.refill=lead;
  int32_t decoded[512*8],stereo[512*2];int16_t wire[3072*2];struct pcm_resampler rs={0};struct flac_filter filter;flac_filter_init(&filter,rate);
  while(!stopping){
   flac_commands(&controls);

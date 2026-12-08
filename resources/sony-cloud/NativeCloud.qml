@@ -115,22 +115,38 @@ Rectangle {
   return text;
  }
  // Badge follows returned source quality, never the saved request preference.
- function sourceBadgeStyle(){
-  var q=sessionData.sourceQuality||{},level=q.level;
+ function sourceBadgeStyle(quality){
+  var q=quality===undefined?(sessionData.sourceQuality||{}):(quality||{}),level=q.level;
   var styles={
-   standard:{label:"标准音质",top:"#4b4d54",bottom:"#303139",edge:"#777a84",ink:"#e4e5e9",tier:0},
-   exhigh:{label:"极高音质",top:"#686e7a",bottom:"#353943",edge:"#bec5d1",ink:"#f1f4f9",tier:1},
-   lossless:{label:"无损音质",top:"#675b44",bottom:"#393329",edge:"#c7b084",ink:"#f1dfb9",tier:2},
-   hires:{label:"Hi-Res",top:"#887046",bottom:"#44351e",edge:"#e1bf78",ink:"#ffe7af",tier:3},
-   jyeffect:{label:"高清环绕声",top:"#88644c",bottom:"#422d24",edge:"#e1b28d",ink:"#ffe1c8",tier:4},
-   sky:{label:"沉浸环绕声",top:"#655e76",bottom:"#302b40",edge:"#cdb8e2",ink:"#f0e2ff",tier:5},
-   jymaster:{label:"超清母带",top:"#494139",bottom:"#1e1c1a",edge:"#e6c789",ink:"#ffe4a5",tier:6},
-   vivid:{label:"臻音全景声",top:"#eee7dc",bottom:"#afa6c0",edge:"#fff2cf",ink:"#392e49",tier:7}
+   standard:{label:"标准音质",top:"#33353a",bottom:"#292b30",edge:"#72767d",ink:"#c9ccd1",tier:0},
+   exhigh:{label:"极高音质",top:"#454a52",bottom:"#30343b",edge:"#a5adb9",ink:"#e2e7ef",tier:1},
+   lossless:{label:"无损音质",top:"#49453c",bottom:"#302e29",edge:"#b9aa8d",ink:"#e9dcc3",tier:2},
+   hires:{label:"Hi-Res",top:"#574c36",bottom:"#332d22",edge:"#d5b87e",ink:"#f0d49d",tier:3},
+   jyeffect:{label:"高清环绕声",top:"#51423a",bottom:"#322a26",edge:"#c59f86",ink:"#edd0ba",tier:4},
+   sky:{label:"沉浸环绕声",top:"#464354",bottom:"#2c2936",edge:"#b5a6cd",ink:"#e1d6f2",tier:5},
+   jymaster:{label:"超清母带",top:"#3c382f",bottom:"#20201f",edge:"#e0c58f",ink:"#f5dfaf",tier:6},
+   vivid:{label:"臻音全景声",top:"#ece8e1",bottom:"#c9c7d0",edge:"#fff2d5",ink:"#443c50",tier:7}
   };
   if(styles[level])return styles[level];
   return {label:q.format?q.format.toUpperCase()+" 音源":"音源待确认",top:"#414149",bottom:"#2b2b33",edge:"#676771",ink:"#bdbdc7",tier:0};
  }
  property var sourceBadge:sourceBadgeStyle()
+ // One quiet, compact badge for playback and saved songs. No font icon dependency.
+ Component {id:qualityBadge
+  Rectangle {property var design:parent.badgeStyle;width:132;height:24;radius:12
+   gradient:Gradient {GradientStop {position:0;color:design.top}GradientStop {position:1;color:design.bottom}}
+   border.width:1
+   // Colors in the style table are strings; resolve through a typed property.
+   property color rim:design.edge
+   border.color:Qt.rgba(rim.r,rim.g,rim.b,0.55)
+   Accessible.role:Accessible.StaticText;Accessible.name:"实际音源："+design.label
+   Rectangle {x:12;y:1;width:108;height:1;color:design.ink;opacity:design.tier>=3?0.24:0.10}
+   Item {objectName:parent.parent.objectName+"Icon";x:12;y:6;width:14;height:12
+    Repeater {model:[4,8,12,8,4];Rectangle {x:index*3;y:(12-modelData)/2;width:1.5;height:modelData;radius:0.75;color:design.ink;opacity:index===2?1:0.78}}
+   }
+   Text {objectName:parent.parent.objectName+"Text";x:32;y:0;width:88;height:24;verticalAlignment:Text.AlignVCenter;horizontalAlignment:Text.AlignHCenter;font.family:app.uiFont;font.pixelSize:14;font.bold:true;color:design.ink;text:design.label}
+  }
+ }
  function headphoneStatus(){
   var s=sessionData.panAudioStatus;
   return s==="streaming"?"正在播放":s==="ready"?"已连接":s==="pairing"?"正在配对…":s==="connecting"||s==="configuring"||s==="reconnecting"?"正在连接…":s==="waiting-network"?"等待手机热点":"尚未连接";
@@ -524,7 +540,7 @@ Rectangle {
      Text {width:432;font.family:app.uiFont;font.pixelSize:17;color:secondary;text:scanBusy?"正在搜索时，热点会暂时断开":"Sony 已配对耳机不会自动导入实验模式"}
     }
    }
-   delegate:Rectangle {width:results.width;height:app.coverList?132:92;color:rowHit.pressed?"#30ffffff":"#0cffffff"
+   delegate:Rectangle {width:results.width;height:app.coverList?132:listing==="cached"?112:92;color:rowHit.pressed?"#30ffffff":"#0cffffff"
     Item {x:app.coverList?-10:8;y:app.coverList?(index===0?8:-18):17;width:app.coverList?170:56;height:width;rotation:app.coverList?(index%2?-7:5):0
      Rectangle {anchors.fill:parent;radius:5;color:"#28ffffff"}
      Loader {anchors.centerIn:parent;width:30;height:30;sourceComponent:glyph;property string symbol:(page==="network"||page==="headphones")?"bluetooth":"music";property color ink:secondary}
@@ -532,6 +548,7 @@ Rectangle {
     }
     Text {font.family:app.uiFont;x:app.coverList?230:80;y:app.coverList?38:17;width:app.coverList?230:272;text:modelData.name;textFormat:Text.PlainText;color:primary;font.pixelSize:app.coverList?22:23;font.bold:app.coverList||modelData.id===song.id;elide:Text.ElideRight}
     Text {font.family:app.uiFont;x:app.coverList?230:80;y:app.coverList?76:54;width:app.coverList?230:272;text:modelData.artist;color:secondary;font.pixelSize:18;elide:Text.ElideRight}
+    Loader {objectName:"CloudCachedBadge"+index;visible:listing==="cached";active:visible;x:app.coverList?230:80;y:app.coverList?102:80;width:132;height:24;sourceComponent:qualityBadge;property var badgeStyle:app.sourceBadgeStyle(modelData.quality||{})}
     Rectangle {x:app.coverList?172:80;y:parent.height-1;width:parent.width-x;height:1;color:line}
     MouseArea {id:rowHit;objectName:"CloudTrackRow"+index;anchors.fill:parent;enabled:(page!=="headphones"&&page!=="network")||(!pending&&!sessionData.busy&&!scanBusy);onClicked:{if((page==="network"||page==="headphones"))action(page==="headphones"?"select-headphone":"select-phone",modelData.id);else if(page==="queue"){action("play","",{queue:rows,index:index,offline:player.offlineOnly===true});go("player","正在播放");}else playAt(index);}onPressAndHold:{if(listing!=="playlists"&&page!=="network"&&page!=="headphones"){selectedSong=modelData;modal=true;}}}
    }
@@ -678,15 +695,7 @@ Rectangle {
    MouseArea {objectName:"CloudPlayerSeek";x:0;y:-18;width:412;height:44;onClicked:action("seek","",{value:Math.round(Math.max(0,Math.min(1,mouse.x/width))*song.duration)})}
    Text {font.family:app.uiFont;y:23;text:time(player.elapsed);color:"#ccffffff";font.pixelSize:18}
    Text {font.family:app.uiFont;y:23;width:412;text:"−"+time(Math.max(0,song.duration-(player.elapsed||0)));horizontalAlignment:Text.AlignRight;color:"#ccffffff";font.pixelSize:18}
-   Rectangle {objectName:"CloudSourceBadge";x:122;y:20;width:168;height:30;radius:8
-    property int tier:app.sourceBadge.tier
-    border.width:1;border.color:app.sourceBadge.edge
-    gradient:Gradient {GradientStop {position:0;color:app.sourceBadge.top}GradientStop {position:1;color:app.sourceBadge.bottom}}
-    Accessible.role:Accessible.StaticText;Accessible.name:"实际音源："+app.sourceBadge.label
-    Rectangle {x:3;y:3;width:162;height:24;radius:5;color:"transparent";border.width:1;border.color:app.sourceBadge.edge;opacity:0.32;visible:parent.tier>=3}
-    Rectangle {x:14;y:12;width:6;height:6;rotation:45;color:app.sourceBadge.ink;opacity:parent.tier>=2?0.95:0.45}
-    Text {objectName:"CloudSourceBadgeText";x:28;y:0;width:126;height:30;verticalAlignment:Text.AlignVCenter;horizontalAlignment:Text.AlignHCenter;font.family:app.uiFont;font.pixelSize:18;font.bold:true;color:app.sourceBadge.ink;text:app.sourceBadge.label}
-   }
+   Loader {objectName:"CloudSourceBadge";x:140;y:23;width:132;height:24;sourceComponent:qualityBadge;property var badgeStyle:app.sourceBadge;property int tier:badgeStyle.tier}
    Repeater {model:["heart","previous",(player.running||player.waiting)&&!player.paused?"pause":"play","next","queue"]
     Item {x:index*83-1;y:66;width:80;height:72
      Loader {anchors.centerIn:parent;width:index===0||index===4?27:44;height:44;sourceComponent:glyph;property string symbol:modelData;property color ink:index===0||index===4?"#bfffffff":"white"}

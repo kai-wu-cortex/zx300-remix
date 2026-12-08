@@ -82,7 +82,16 @@ static int publish_stream(size_t available, int status) {
     return 1;
 }
 struct sink { char *data; size_t size, max; FILE *file; mbedtls_md5_context *md5;
-    size_t resume_at; long http_status; bool range_ok, retryable; };
+    size_t resume_at,published; uint64_t published_ms; long http_status; bool range_ok, retryable; };
+/* Coalesce small TLS callbacks into disk-backed chunks. The decoder only sees
+ * flushed bytes; no whole-song RAM allocation or parallel CDN connections. */
+static int flush_stream(struct sink *s) {
+    struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);
+    uint64_t now=(uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;
+    if(s->size!=s->max && s->size-s->published<65536 && now-s->published_ms<250)return 1;
+    if(fflush(s->file)||!publish_stream(s->size,0))return 0;
+    s->published=s->size;s->published_ms=now;return 1;
+}
 static const char *err = "request_failed";
 /* Validate the response before appending any CDN bytes to a live stream.
  * A server ignoring Range must never concatenate a second MP3 header. */
@@ -118,7 +127,7 @@ static size_t receive(void *data, size_t n, size_t m, void *ctx) {
     }
     s->size+=bytes;
     if(stream_mode && s->file && s->md5 &&
-       (fflush(s->file)||!publish_stream(s->size,0))) {err="stream_publish_failed";return 0;}
+       !flush_stream(s)) {err="stream_publish_failed";return 0;}
     return bytes;
 }
 static int account_ready(void) {
@@ -204,7 +213,9 @@ static int fetch_audio(const char *url,struct sink *s) {
     unsigned attempts=stream_flac?32:5;
     for(unsigned attempt=0;attempt<attempts&&!cancelled;attempt++) {
         clock_gettime(CLOCK_MONOTONIC,&t);long left=deadline-t.tv_sec;if(left<=0)break;
-        if(fetch(url,s,left>60?60:left))return 1;
+        /* Healthy downloads may exceed a minute. Only stalled transfers should
+         * reconnect; retain the bounded overall deadline and low-speed guard. */
+        if(fetch(url,s,left))return 1;
         if(!s->retryable||s->size>=s->max||attempt+1==attempts)return 0;
         fprintf(stderr,"audio_download_retry attempt=%u received=%zu total=%zu\n",attempt+1,s->size,s->max);
         /* Keep the published prefix playable during reconnect; same inode and
@@ -363,7 +374,10 @@ static int cache_song(const char *id) {
     }
     int fd=stream_mode?open(part,O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW,0600):mkstemp(part);
     if (fd<0) { err="cache_open_failed"; goto done; }
-    if(stream_mode && (!quality_metadata(part,song)||ftruncate(fd,stream_total)||!publish_stream(0,0))) {close(fd);goto done;}
+    /* Native FLAC reads length from verified state. Grow it with received data
+     * instead of zero-filling a large FAT file before the first network byte.
+     * Legacy MP3 readers still require the reserved logical file size. */
+    if(stream_mode && (!quality_metadata(part,song)||(!stream_flac&&ftruncate(fd,stream_total))||!publish_stream(0,0))) {close(fd);goto done;}
     f=fdopen(fd,"wb"); if (!f) { close(fd); goto done; }
     mbedtls_md5_starts(&md5);
     struct sink body={.max=(size_t)size->valuedouble,.file=f,.md5=&md5};

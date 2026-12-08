@@ -1,9 +1,9 @@
 name: Cloud audio and Bluetooth checks
 on:
   push:
-    paths: ['resources/sony-cloud/**', 'tools/native-cloud/**', 'tools/pan/**', 'tests/test_pan*.py', 'tests/test_headphone_name.py', 'tests/test_cloud_quality.py', 'tests/test_quality_cache.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
+    paths: ['resources/sony-cloud/**', 'tools/native-cloud/**', 'tools/pan/**', 'tests/test_pan*.py', 'tests/test_headphone_name.py', 'tests/test_cloud_quality.py', 'tests/test_cloud_stream.py', 'tests/test_cloud_resume.py', 'tests/test_cloud_publish.py', 'tests/test_flac_stream.py', 'tests/test_quality_cache.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
   pull_request:
-    paths: ['resources/sony-cloud/**', 'tools/native-cloud/**', 'tools/pan/**', 'tests/test_pan*.py', 'tests/test_headphone_name.py', 'tests/test_cloud_quality.py', 'tests/test_quality_cache.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
+    paths: ['resources/sony-cloud/**', 'tools/native-cloud/**', 'tools/pan/**', 'tests/test_pan*.py', 'tests/test_headphone_name.py', 'tests/test_cloud_quality.py', 'tests/test_cloud_stream.py', 'tests/test_cloud_resume.py', 'tests/test_cloud_publish.py', 'tests/test_flac_stream.py', 'tests/test_quality_cache.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
 permissions:
   contents: read
 jobs:
@@ -28,6 +28,7 @@ jobs:
           # The other stream test belongs to the separate Astrapod source tree.
           python -m unittest discover -s tests -p test_cloud_stream.py -k publication -v
           python -m unittest discover -s tests -p test_cloud_resume.py -v
+          python -m unittest discover -s tests -p test_cloud_publish.py -v
       - name: Native status and playback regression
         run: |
           cc -std=c11 -O1 -Wall -Wextra -Wno-misleading-indentation -Ibuild/audio-test-deps tools/native-cloud/test_service.c build/audio-test-deps/cJSON.c build/audio-test-deps/qrcodegen.c -lm -lrt -o build/test-service
