@@ -37,7 +37,7 @@ internal sealed class InstallerForm : Form {
     TextBox work; Label device, deviceDetail, status, instructions, percent; ProgressBar progress;
     CheckBox confirmed,stockConfirmed,forceStock,skipBackup; Button start,probe,backup,resume,verify,rollback,revert,choose,cancel,reportButton;
     TextBox logView; Panel logPanel; readonly List<Button> buttons=new List<Button>(); readonly List<Label> stepLabels=new List<Label>();
-    Process child; bool busy,cancellable; string kind="disconnected",mode="none",deviceKey="",revertDir=""; StreamWriter log;
+    Process child; bool busy,cancellable,auditIncomplete; string kind="disconnected",mode="none",deviceKey="",revertDir=""; StreamWriter log;
     public InstallerForm(bool demo) {
         preview=demo;Text="ZX300 Remix · Windows 安装向导";Name="ZX300Installer";
         Font=new Font(Environment.OSVersion.Platform==PlatformID.Win32NT?"Microsoft YaHei UI":"WenQuanYi Micro Hei",9F);BackColor=Color.FromArgb(244,247,249);ForeColor=ink;
@@ -54,7 +54,7 @@ internal sealed class InstallerForm : Form {
     void Build() {
         var side=new Panel{Dock=DockStyle.Left,Width=224,BackColor=ink,Padding=new Padding(26,28,20,24)};Controls.Add(side);
         var brand=TextLabel("ZX300\nREMIX",24,Color.White,true);brand.Bounds=new Rectangle(26,25,174,96);side.Controls.Add(brand);
-        var version=TextLabel("WINDOWS 安装向导\n0.5.4 · 完整离线",9,Color.FromArgb(152,180,185));version.Bounds=new Rectangle(28,124,170,55);side.Controls.Add(version);
+        var version=TextLabel("WINDOWS 安装向导\n0.5.5 · 完整离线",9,Color.FromArgb(152,180,185));version.Bounds=new Rectangle(28,124,170,55);side.Controls.Add(version);
         string[] steps={"01  识别设备与固件","02  备份当前系统","03  安装 Wampy / ADB","04  安装 Remix","05  重启与启动检查"};
         for(int i=0;i<steps.Length;i++){var l=TextLabel(steps[i],10,i==0?Color.FromArgb(116,228,193):Color.FromArgb(203,214,220),i==0);l.Bounds=new Rectangle(26,224+i*54,180,45);side.Controls.Add(l);stepLabels.Add(l);}
         var hint=TextLabel("无需输入命令\n\n备份和安装记录始终保留。\n需要按键或重连时，\n向导会显示具体操作。",9,Color.FromArgb(164,184,193));hint.Bounds=new Rectangle(26,542,180,170);side.Controls.Add(hint);
@@ -141,9 +141,9 @@ internal sealed class InstallerForm : Form {
             File.WriteAllText(request,json.Serialize(new{action=action,work=workspace,confirmed=confirmed.Checked,driver_consent=confirmed.Checked,stock_confirmed=stockConfirmed.Checked,force_stock=forceStock.Checked,skip_system_backup=skipBackup.Checked,skip_backup_ack=skipBackup.Checked&&action=="install",uninstall_ack=action=="uninstall-stock"}),new UTF8Encoding(false));
             log=new StreamWriter(Path.Combine(logs,stamp+".jsonl"),false,new UTF8Encoding(false));log.AutoFlush=true;
             var info=new ProcessStartInfo(Path.Combine(root,"runtime","python","python.exe"),"-I -B -X utf8 -u "+Quote(Path.Combine(root,"installer","windows_backend.py"))+" --request "+Quote(request)){WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
-            child=new Process{StartInfo=info,EnableRaisingEvents=true};busy=true;cancellable=false;UpdateButtons();progress.Style=ProgressBarStyle.Marquee;
+            child=new Process{StartInfo=info,EnableRaisingEvents=true};auditIncomplete=false;busy=true;cancellable=false;UpdateButtons();progress.Style=ProgressBarStyle.Marquee;
             child.OutputDataReceived+=(s,e)=>{if(e.Data!=null)QueueLine(e.Data);};child.ErrorDataReceived+=(s,e)=>{if(e.Data!=null)QueueLine(json.Serialize(new{kind="log",message=e.Data}));};
-            child.Exited+=(s,e)=>Task.Run(()=>{child.WaitForExit();int exit=child.ExitCode;BeginInvoke((Action)(()=>{busy=false;cancellable=false;progress.Style=ProgressBarStyle.Continuous;if(exit!=0&&status.Text!="操作已停止"){status.Text="已停止，请保留备份和记录";instructions.Text="查看下方日志了解原因。不要删除工作目录后重新刷机。";logPanel.Visible=true;}if(log!=null){log.Dispose();log=null;}UpdateButtons();}));});
+            child.Exited+=(s,e)=>Task.Run(()=>{child.WaitForExit();int exit=child.ExitCode;BeginInvoke((Action)(()=>{busy=false;cancellable=false;progress.Style=ProgressBarStyle.Continuous;if(exit!=0&&!auditIncomplete&&status.Text!="操作已停止"){status.Text="已停止，请保留备份和记录";instructions.Text="查看下方日志了解原因。不要删除工作目录后重新刷机。";logPanel.Visible=true;}if(log!=null){log.Dispose();log=null;}UpdateButtons();}));});
             if(!child.Start())throw new IOException("无法启动内置 Python");child.BeginOutputReadLine();child.BeginErrorReadLine();
         }catch(Exception ex){busy=false;if(log!=null){log.Dispose();log=null;}UpdateButtons();MessageBox.Show(this,ex.Message,"无法启动安装任务",MessageBoxButtons.OK,MessageBoxIcon.Error);}
     }
@@ -155,6 +155,7 @@ internal sealed class InstallerForm : Form {
         try{var e=json.Deserialize<Dictionary<string,object>>(line);string type=Value(e,"kind");
             if(type=="device"){string nextKey=Value(e,"mode")+":"+Value(e,"identity");if(nextKey!=deviceKey){stockConfirmed.Checked=false;forceStock.Checked=false;skipBackup.Checked=false;}deviceKey=nextKey;mode=Value(e,"mode");kind=Value(e,"kind_name",Value(e,"firmware"));device.Text=Value(e,"model","ZX300")+" · "+Value(e,"identity");deviceDetail.Text=Value(e,"detail");revertDir=Value(e,"revert_dir");UpdateButtons();}
             if(type=="phase"||type=="progress"){status.Text=Value(e,"title");string detail=Value(e,"detail");if(detail.Length>0)instructions.Text=detail;object raw;if(e.TryGetValue("progress",out raw)){double v=Convert.ToDouble(raw);progress.Style=ProgressBarStyle.Continuous;progress.Value=Math.Max(0,Math.Min(1000,(int)(v*1000)));percent.Text=((int)(v*100))+"% · 日志和备份保存在工作目录";}if(e.ContainsKey("cancellable")){cancellable=Convert.ToBoolean(e["cancellable"]);UpdateButtons();}}
+            if(type=="audit-incomplete"){auditIncomplete=true;status.Text="组件核验未通过";instructions.Text=Value(e,"message");AppendLog(Value(e,"message")+"\r\n"+Value(e,"detail"));logPanel.Visible=true;}
             if(type=="error"){status.Text="操作已停止";instructions.Text=Value(e,"message");AppendLog(Value(e,"message")+"\r\n"+Value(e,"detail"));logPanel.Visible=true;}
             if(type=="complete"){progress.Style=ProgressBarStyle.Continuous;if(Value(e,"action")!="uninstall-stock")progress.Value=1000;if(Value(e,"action")=="probe"){status.Text=kind=="installed"?"已有 Remix，进入维护检查":"设备检测完成";if(kind=="installed")instructions.Text="选择原工作目录并点击“检查已有 Remix”。可完整核验组件、查看备份和回退条件；不会再次执行首次安装。";}}
             if(type=="log")AppendLog(Value(e,"message"));
@@ -180,6 +181,7 @@ internal sealed class InstallerForm : Form {
             if(start.Enabled||verify.Enabled||verify.Text!="确认原厂启动"||resume.Text!="继续卸载流程")throw new Exception("Uninstall journal must keep recovery controls and block fresh installation");
             stockConfirmed.Checked=true;UpdateButtons();if(!verify.Enabled)throw new Exception("Factory confirmation requires both acknowledgements");
         } finally {work.Text=previous;Directory.Delete(tmp,true);}
+        HandleLine("{\"kind\":\"audit-incomplete\",\"message\":\"fixture\"}");if(!auditIncomplete||status.Text!="组件核验未通过")throw new Exception("Partial audit must not be shown as success");auditIncomplete=false;logPanel.Visible=false;
         forceStock.Checked=false;skipBackup.Checked=false;Demo();
     }
 }

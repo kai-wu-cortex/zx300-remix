@@ -35,7 +35,7 @@ def file_digest(d,path):
 def compare_payload(d,manifest,progress):
     files=manifest['files'];names=sorted(files)
     require(all(allowed(n) and re.fullmatch('[0-9a-f]{64}',files[n]['sha256']) for n in names),'发布清单路径或校验值无效。')
-    result={'expected':len(names),'matched':0,'missing':[],'different':[],'unchecked':[], 'complete':False}
+    result={'expected':len(names),'matched':0,'missing':[],'different':[],'unchecked':[], 'complete':False, 'failure':None}
     d.shell_timeout=120
     for offset in range(0,len(names),16):
         group=names[offset:offset+16]
@@ -44,12 +44,16 @@ def compare_payload(d,manifest,progress):
         try:
             rows=d.shell(command).splitlines();actual={}
             for row in rows:
+                # Legacy ADB/PTY transport can insert blank or whitespace-only lines.
+                # Ignore only those lines; every nonempty record is still mandatory and strict.
+                if not row.strip():continue
                 parts=row.split()
                 require(len(parts)==2 and parts[1].startswith('/') and parts[1][1:] in group and parts[1][1:] not in actual,'设备校验结果不完整或重复。')
                 require(parts[0]=='MISSING' or re.fullmatch('[0-9a-f]{64}',parts[0]),'设备校验结果格式无效。')
                 actual[parts[1][1:]]=parts[0]
             require(set(actual)==set(group),'未收到全部组件的校验结果。')
-        except (ValueError,OSError,subprocess.SubprocessError):
+        except (ValueError,OSError,subprocess.SubprocessError) as exc:
+            result['failure']={'kind':'invalid-response' if isinstance(exc,ValueError) else 'transport-error','batch_start':offset,'batch_count':len(group)}
             result['unchecked']=names[offset:];break
         for n in group:
             if actual[n]=='MISSING':result['missing'].append(n)

@@ -27,6 +27,10 @@ W1_PLAYER = firmware.W1_PLAYER
 STREAM = sys.stdout
 
 
+class AuditIncomplete(ValueError):
+    """The read-only report is saved, but public component verification did not pass."""
+
+
 def event(kind, **values):
     STREAM.write(json.dumps(dict(kind=kind, **values), ensure_ascii=True) + '\n'); STREAM.flush()
 
@@ -446,7 +450,9 @@ def check_existing(work):
     maintenance.write_report(work,report,save)
     for item in findings:event('log',message=item)
     detail=str(payload['matched'])+'/'+str(payload['expected'])+' 个组件一致。'+('已保存完整报告，点击“查看检查报告”。' if not findings else '另有 '+str(len(findings))+' 项待核对，点击“查看检查报告”。')+'本次未安装或重启。'
-    phase('已有 Remix 检查完成',1,detail)
+    if not payload['complete']:
+        raise AuditIncomplete(detail+' 组件核验未通过；报告已保留，本次未修改播放器。')
+    phase('已有 Remix 组件核验通过',1,detail)
 
 
 def rollback_check(work):
@@ -494,6 +500,8 @@ def main():
         bundled_entry.verify(ROOT)
         request=json.loads(a.request.read_text(encoding='utf-8-sig'))
         with contextlib.redirect_stdout(LogWriter()): run(request)
+    except AuditIncomplete as exc:
+        event('audit-incomplete',message=str(exc),detail='查看工作目录内的检查报告；未核验项不能视为通过。');sys.exit(2)
     except Exception as exc:
         event('error',message=str(exc),detail='操作已停止。保留工作目录、日志与备份，不要删除事务后重新刷机。');sys.exit(1)
 
