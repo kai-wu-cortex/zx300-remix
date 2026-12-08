@@ -260,7 +260,7 @@ Rectangle {
   if(pending||sessionData.busy||scanBusy)return;
   if(page!=="headphones")go("headphones","选择实验耳机");
   rows=[];notice="";scanError="";total=0;listing="";accountAfterConnect=false;networkReturnPending=false;
-  if(sessionData.audioOutput==="wired"||sessionData.audioOutput==="balanced")startHeadphoneScan();
+  if(sessionData.audioOutput==="wired"||sessionData.audioOutput==="balanced"||sessionData.audioOutput==="pan-bluetooth")startHeadphoneScan();
   else{audioScanPending=true;scanState="preparing";action("audio-output","wired");}
  }
  function startHeadphoneScan(){audioScanPending=false;scanState="scanning";action("scan-headphones");}

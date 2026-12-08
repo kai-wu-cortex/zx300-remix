@@ -3,6 +3,21 @@ from pathlib import Path
 import subprocess,tempfile,unittest
 ROOT=Path(__file__).resolve().parents[1]
 class Reconnect(unittest.TestCase):
+ def test_changing_experimental_headphone_resumes_network(self):
+  with tempfile.TemporaryDirectory() as td:
+   p=Path(td);base=p/'bin';state=p/'state';run=p/'run'
+   for d in (base,state,run):d.mkdir()
+   (base/'ca.pem').touch()
+   bb=p/'busybox';bb.write_text('#!/bin/sh\nexec "$@"\n');bb.chmod(0o700)
+   (base/'networkctl.sh').write_text('#!/bin/sh\necho "$1" >> "'+(p/'calls').as_posix()+'"\n')
+   ctl=(ROOT/'tools/pan/networkctl.sh').read_text().replace('/system/xbin/busybox',bb.as_posix()).replace('/system/vendor/rockbox-zx300/network',base.as_posix()).replace('/data/rockbox-zx300/network',state.as_posix()).replace('/tmp/zx300-pan-r22',run.as_posix()).replace('/contents/.astrapod-zx300/cloud',(p/'cloud').as_posix())
+   script=p/'driver.sh';script.write_text(ctl)
+   (state/'pan-audio').touch();(state/'headphone').write_text('00:11:22:33:44:55')
+   (run/'scan.log').write_text('device=00:11:22:33:44:66 name=New headphones\n')
+   result=subprocess.run(['sh',script.as_posix(),'select-headphone','00:11:22:33:44:66'],capture_output=True,text=True)
+   self.assertEqual(result.returncode,0,result.stderr)
+   self.assertEqual((p/'calls').read_text().splitlines(),['suspend','resume'])
+   self.assertEqual((state/'headphone-info').read_text().splitlines(),['00:11:22:33:44:66','New headphones'])
  def test_pairing_failure_does_not_retry(self):
   s=(ROOT/'tools/pan/network_service.sh').read_text()
   loop=s[s.rindex('retry_delay=2\nwhile'):]
