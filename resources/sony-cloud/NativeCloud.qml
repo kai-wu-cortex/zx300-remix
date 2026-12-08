@@ -133,18 +133,33 @@ Rectangle {
  property var sourceBadge:sourceBadgeStyle()
  // Shared text-only badge with a tonal rim in the source quality's color.
  Component {id:qualityBadge
-  Rectangle {property var design:parent.badgeStyle;width:88;height:24;radius:5
+  Item {id:badgeShell;property var design:parent.badgeStyle;width:88;height:24
    property color ink:design.ink
    property bool premium:design.tier>=3
    property bool master:design.tier>=6
-   gradient:Gradient {
-    GradientStop {position:0;color:Qt.lighter(ink,master?1.24:premium?1.12:1.0)}
-    GradientStop {position:0.24;color:ink}
-    GradientStop {position:0.62;color:Qt.darker(ink,master?2.5:premium?2.0:1.6)}
-    GradientStop {position:1;color:Qt.darker(ink,master?1.08:premium?1.22:1.4)}
+   onDesignChanged:badgeSurface.requestPaint()
+   // Paint only the rim and translucent fill; no opaque rectangle underneath.
+   Canvas {id:badgeSurface;anchors.fill:parent
+    onPaint:{
+     var c=getContext("2d"),w=width,h=height;
+     c.clearRect(0,0,w,h);c.beginPath();c.moveTo(5,0.5);c.lineTo(w-5,0.5);
+     c.quadraticCurveTo(w-0.5,0.5,w-0.5,5);c.lineTo(w-0.5,h-5);
+     c.quadraticCurveTo(w-0.5,h-0.5,w-5,h-0.5);c.lineTo(5,h-0.5);
+     c.quadraticCurveTo(0.5,h-0.5,0.5,h-5);c.lineTo(0.5,5);c.quadraticCurveTo(0.5,0.5,5,0.5);c.closePath();
+     c.fillStyle=Qt.rgba(41/255,42/255,47/255,0.76);c.fill();
+     var g=c.createLinearGradient(0,0,0,h);
+     g.addColorStop(0,Qt.lighter(badgeShell.ink,badgeShell.master?1.24:badgeShell.premium?1.12:1.0));
+     g.addColorStop(0.24,badgeShell.ink);
+     g.addColorStop(0.62,Qt.darker(badgeShell.ink,badgeShell.master?2.5:badgeShell.premium?2.0:1.6));
+     g.addColorStop(1,Qt.darker(badgeShell.ink,badgeShell.master?1.08:badgeShell.premium?1.22:1.4));
+     c.strokeStyle=g;c.lineWidth=1;c.stroke();
+    }
    }
-   Rectangle {x:1;y:1;width:parent.width-2;height:parent.height-2;radius:4;color:"#292a2f"}
    Accessible.role:Accessible.StaticText;Accessible.name:"实际音源："+design.label
+   // Static, low-opacity halo keeps Qt 5 compatibility without a blur shader.
+   Repeater {model:[[-1.5,0],[1.5,0],[0,-1.5],[0,1.5],[-1,-1],[1,-1],[-1,1],[1,1]]
+    Text {x:6+modelData[0];y:modelData[1];width:76;height:24;verticalAlignment:Text.AlignVCenter;horizontalAlignment:Text.AlignHCenter;font.family:app.uiFont;font.pixelSize:14;font.bold:true;color:badgeShell.ink;opacity:badgeShell.master?0.085:badgeShell.premium?0.07:0.05;text:badgeShell.design.label}
+   }
    Text {objectName:parent.parent.objectName+"Text";x:6;y:0;width:76;height:24;verticalAlignment:Text.AlignVCenter;horizontalAlignment:Text.AlignHCenter;font.family:app.uiFont;font.pixelSize:14;font.bold:true;color:design.ink;text:design.label}
   }
  }
