@@ -4,7 +4,7 @@
 
 本指南供 Codex、Claude Code、Cursor Agent、OpenCode、GitHub Copilot Agent 等具有本地终端或桌面操作能力的 Agent 使用，不依赖某一种 harness 的专有 API。目标是让 Agent 完成环境检查、下载校验、安装、启动验证和必要的恢复，并在需要实体操作时准确交接给用户。
 
-**这是实验性首次安装流程。干净原厂设备的完整安装尚未完成端到端实机验证。** 本文不能把不支持的环境变成“一键可用”：原厂分区备份、Wampy 引导、部分驱动与设备操作仍有人工步骤。默认使用原厂系统，不要求安装 Walkman One；Mac 目前不能独立完成 Wampy 的 USB 大容量存储引导。
+**这是实验性首次安装流程。干净原厂设备的完整安装尚未完成端到端实机验证。** 本文不能把不支持的环境变成“一键可用”：Windows GUI 已整合备份、Wampy 和 ADB；实体备份按键与系统驱动授权仍需用户操作。默认使用原厂系统，不要求安装 Walkman One；Mac 目前不能独立完成 Wampy 的 USB 大容量存储引导。
 
 ## 1. 用户如何交给 Agent
 
@@ -102,7 +102,7 @@ Windows GUI 已整合本节流程，直接看第 6 节。GUI 校验系统区域�
 2. 记录备份路径、所用工具和验证结果。Remix 安装器只能检查指定目录非空，不能证明分区完整或一定可恢复；一个临时文本文件不能当成有效备份。引导时保存的 boot 镜像也不能代替完整原厂备份。
 3. 默认原厂路线：按 `prepare --base stock` 准备固定的 Wampy v1.14.1。Windows Wampy EXE 选择 NW-ZX300，是否安装 Walkman One 选择 **No**；内部卷名保持 WALKMAN，按上游说明等待两次重启。Linux 使用 `nw-zx300.tar.gz` 中的 UPG 与对应 SCSI 流程。依据：[官方支持表](https://github.com/unknown321/wampy/blob/v1.14.1/README.md#device-support)、[安装说明](https://github.com/unknown321/wampy/blob/v1.14.1/INSTALL.md)。
 4. 只有实际已经安装 Walkman One 才使用 `--base walkman-one` 及其配套 Wampy；不要要求原厂用户多刷一层固件。两种 Wampy UPG/卸载包不可混用。
-5. 安装完成且 Sony 数据库创建结束后，拨动 HOLD 打开 Wampy，再解除 HOLD。进入 `Settings → Misc → Debug → Start ADB daemon (next boot)`，启用后正常重启并关闭大容量存储。只点开启、没有重启，不代表 ADB 已生效。可选 W1 自动入口才代办这一步。
+5. 安装完成且 Sony 数据库创建结束后，拨动 HOLD 打开 Wampy，再解除 HOLD。进入 `Settings → Misc → Debug → Start ADB daemon (next boot)`，启用后正常重启并关闭大容量存储。只点开启、没有重启，不代表 ADB 已生效。Windows v0.5.0 GUI 也会自动完成这一步。
 
 若下载模式、USB 驱动、UAC 或手机配对需要人在设备上操作，说明具体动作并等待实际结果。没有所需工具或原厂备份时，先完成电脑侧下载和校验，给出下一步；不要尝试未知分区命令或借用另一台机器的镜像/NVP。
 
@@ -237,6 +237,6 @@ Windows 可选 W1 自动路线的备份目录应替换为 `zx300-setup/remix-bac
 
 ## 11. 维护与版本说明
 
-本指南随 v0.4.2 的 Windows、macOS 和 CLI 工具包分发，明确复用已锁定 SHA256 的 v0.4.0 core。旧版发布附件不覆盖。正式发布不代表偶发重启已解决，安装前阅读 [发布说明](docs/RELEASE_0.4.2.md)。
+本指南随 Windows v0.5.0 GUI 分发；Mac 和 CLI 仍使用 v0.4.2 完整包，均复用已锁定 SHA256 的 v0.4.0 core。旧版发布附件不覆盖。正式发布不代表偶发重启已解决，安装前阅读 [发布说明](docs/RELEASE_0.4.2.md)。
 
 后续版本必须同时核对 Release、`installer/setup_walkman_one.py` 的核心包固定值、`installer/first_install/bootstrap.lock.json`、命令参数和验证记录，再更新本指南。不要只替换文档版本号或使用 GitHub `latest` 自动选择未知兼容性的包。
