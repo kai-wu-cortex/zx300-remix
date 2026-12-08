@@ -35,7 +35,7 @@ with tarfile.open(a.out,'w:gz',compresslevel=6) as dst:
  dst.add(a.build_workspace/'build/downloads/alsa-lib-1.0.19.tar.bz2',arcname='dependencies/alsa-lib-1.0.19.tar.bz2')
  for f in (a.native/'relink').iterdir():
   if f.is_file():dst.add(f,arcname='relink/'+f.name)
- readme=b'''ZX300 Remix 0.4.0 corresponding source and relink kit
+ readme=b'''ZX300 Remix 0.4.1 corresponding source and relink kit
 
 astrapod-source and wiliwili-source are the application trees used by the ARM
 build, with recursive wiliwili submodules. zx300-remix contains current glue,

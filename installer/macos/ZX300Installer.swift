@@ -181,7 +181,7 @@ struct InstallerView: View {
                     Label("macOS 原生安装器", systemImage: "desktopcomputer").font(.caption)
                     Text("内置 Python 与 ADB\n无需配置命令行环境").font(.caption).foregroundStyle(.secondary).lineSpacing(4)
                     Divider()
-                    Text("0.4.0 · 社区正式发布").font(.caption2).foregroundStyle(.secondary)
+                    Text("0.4.1 · 安装流程修订").font(.caption2).foregroundStyle(.secondary)
                 }.padding(.bottom, 20)
             }.padding(.horizontal, 22).frame(width: 190).background(Color(nsColor: .windowBackgroundColor))
             Divider()
@@ -259,7 +259,7 @@ struct InstallerView: View {
                 Text(m.detail).font(.callout).foregroundStyle(.secondary).lineSpacing(4)
                 if !m.serial.isEmpty { Text("USB · \(m.serial)").font(.caption.monospaced()).foregroundStyle(.secondary) }
                 Divider()
-                Text("首次使用要求：Walkman One + Wampy v1.14.1，已开启 USB ADB。Mac 当前不能从仅有 Walkman One 的大容量存储模式直接完成首次引导。")
+                Text("首次使用要求：原厂系统安装 Wampy v1.14.1 并开启 USB ADB，无需 Walkman One。Mac 暂不能从无 Wampy/ADB 的大容量存储模式直接完成首次引导。")
                     .font(.caption).foregroundStyle(.secondary).lineSpacing(3)
                 Link("查看首次引导说明 ↗", destination: URL(string: "https://github.com/kai-wu-cortex/zx300-remix/blob/codex/initial-release/docs/MACOS.md")!).font(.caption)
             }
@@ -303,7 +303,7 @@ struct InstallerView: View {
             }
             Panel {
                 Label("恢复到安装 Remix 之前", systemImage: "clock.arrow.circlepath").font(.headline)
-                Text("校验电脑和播放器上的备份，恢复原入口并重启。保留媒体、账号与缓存；不会卸载 Walkman One 或 Wampy。").font(.callout).foregroundStyle(.secondary).lineSpacing(3)
+                Text("校验电脑和播放器上的备份，恢复原入口并重启。保留媒体、账号与缓存；不会卸载 Wampy，也不会还原已有的第三方基础固件。").font(.callout).foregroundStyle(.secondary).lineSpacing(3)
                 Button("检查备份并恢复…", role: .destructive) { confirmation = "rollback" }.disabled(m.busy || m.serial.isEmpty)
             }
         }

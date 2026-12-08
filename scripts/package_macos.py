@@ -9,7 +9,7 @@ import argparse, hashlib, json, os, plistlib, posixpath, shutil, subprocess, sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'installer'))
 from first_install.archive import download, file_sha
-VERSION = '0.4.0'
+VERSION = '0.4.1'
 APP_NAME = 'ZX300 Remix Installer.app'
 
 
@@ -67,7 +67,7 @@ def build(out, cache, archive=True):
             p = resources / name; p.parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(ROOT / name, p)
     for name in ['installer/macos_backend.py', 'docs/MACOS.md']:
         if not (resources / name).is_file(): raise ValueError('Add new source files to git before packaging: ' + name)
-    info = {'CFBundleExecutable': 'ZX300Installer', 'CFBundleIdentifier': 'org.zx300remix.installer', 'CFBundleName': 'ZX300 Remix Installer', 'CFBundleDisplayName': 'ZX300 Remix 安装器', 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '0.4.0', 'CFBundleVersion': '1', 'LSMinimumSystemVersion': '13.0', 'NSPrincipalClass': 'NSApplication', 'NSHighResolutionCapable': True, 'CFBundleDevelopmentRegion': 'zh_CN', 'NSHumanReadableCopyright': 'ZX300 Remix contributors. Experimental community installer.'}
+    info = {'CFBundleExecutable': 'ZX300Installer', 'CFBundleIdentifier': 'org.zx300remix.installer', 'CFBundleName': 'ZX300 Remix Installer', 'CFBundleDisplayName': 'ZX300 Remix 安装器', 'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '0.4.1', 'CFBundleVersion': '1', 'LSMinimumSystemVersion': '13.0', 'NSPrincipalClass': 'NSApplication', 'NSHighResolutionCapable': True, 'CFBundleDevelopmentRegion': 'zh_CN', 'NSHumanReadableCopyright': 'ZX300 Remix contributors. Experimental community installer.'}
     (app / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
     info['CFBundleIconFile'] = 'AppIcon'
     (app / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))

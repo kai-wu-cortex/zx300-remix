@@ -1,4 +1,6 @@
-# 安装与回退
+# 历史 v0.1 增量 UI 更新与回退
+
+当前完整首次安装请看 [FIRST_INSTALL.md](FIRST_INSTALL.md)：默认原厂系统 → Wampy v1.14.1 → Remix，不要求 Walkman One。下文只描述旧 v0.1 UI 更新器，不用于安装全部功能。
 
 ## 当前交付范围
 

@@ -1,3 +1,13 @@
+# v0.4.1 安装流程修订验证（2026-12-08）
+
+Wampy v1.14.1 官方支持表确认 ZX300 支持 stock；本仓库原有 bootstrap.lock.json 已分别锁定 stock 的 nw-zx300.tar.gz 与 Walkman One 的 walkmanOne.tar.gz。此次不放宽机型、厂商接口、Wampy 或 CFW 保护检查。
+
+安装器 51 项回归通过。Windows 原厂操作改为包内 Python/ADB 的分阶段流程；Walkman One 专用自动引导入口保留。Mac 仅修正前提提示。新安装器复用原 v0.4.0 core，运行程序和核心哈希不变；本次没有在设备上安装或重启。包构建、stock prepare 和平台自检详情见 Release 的 VALIDATION.json。
+
+下列 v0.4.0 是先前运行组件的验证记录，不应表述为本次重新执行的硬件测试。
+
+---
+
 # v0.4.0 发布验证（2026-12-08）
 
 - 安装器：51 项本地单元测试通过，覆盖包拒绝、备份、事务回退和独立运行环境。

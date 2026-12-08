@@ -1,10 +1,10 @@
 # 首次安装：原厂 ZX300 → ZX300 Remix
 
-版本：0.4.0（社区正式 Release；验证限制见 [发布说明](RELEASE_0.4.0.md)）。这是两阶段首次安装方案：上游 Wampy 提供启动环境，本项目安装完整应用层。**不是 Sony 签名整机固件，也不是双击一次即可完成的官方升级包。**
+版本：安装器/指南 0.4.1，核心包 0.4.0（验证限制见 [发布说明](RELEASE_0.4.1.md)）。这是两阶段首次安装方案：上游 Wampy 提供启动环境，本项目安装完整应用层。**不是 Sony 签名整机固件，也不是双击一次即可完成的官方升级包。**
 
 ## 支持边界
 
-对外统一指引采用 **备份 → Walkman One（ZX300 版）→ Wampy v1.14.1（Walkman One 配套版）→ 开启 ADB → Remix**，见 [Walkman One 安装指引](WALKMAN_ONE.md)。仅安装 Walkman One 还不满足当前脚本依赖。下文保留原厂固件作为替代路径，包类型必须与实际基础固件匹配。
+默认路线：**备份 → 原厂 Sony 系统 → Wampy v1.14.1（stock / NW-ZX300）→ 开启 ADB 并重启 → ZX300 Remix**。Walkman One 不是前提，原厂用户不需要为 Remix 刷第三方基础固件。Wampy v1.14.1 的[官方支持表](https://github.com/unknown321/wampy/blob/v1.14.1/README.md#device-support)明确列出 ZX300 支持 Stock 与 WalkmanOne；已有 Walkman One 的用户见[可选路线](WALKMAN_ONE.md)。
 
 - 接受 ZX300A `0x23000004`、ZX300 `0x23000006` / `0x23000007` 的物理型号 ID。
 - 原厂基线按 Sony 2.02 + Wampy **v1.14.1** 准备。Walkman One 用户选择对应引导包；不需要为了 Remix 特意先装 Walkman One。
@@ -14,9 +14,9 @@
 
 ## 1. 准备完整离线包
 
-电脑安装 Python 3.10+、ADB（Android platform-tools）。推荐首次引导使用 Windows；第二阶段 Python 安装器支持 Windows/macOS/Linux。播放器至少预留约 2 GB 内部空间，电脑至少 4 GB 空间，保持可靠供电。
+推荐首次引导使用 Windows；后续 Remix 安装支持 Windows/macOS/Linux。CLI 使用 Python 3.10+ 和 ADB；Windows 发布包内置二者，按 [Windows 原厂安装流程](ONE_CLICK.md)使用，无需另装或配置 PATH。Mac App 同样内置运行环境，但须先在 Windows/Linux 完成 Wampy 引导。播放器至少预留约 2 GB 内部空间，电脑至少 4 GB 空间，保持可靠供电。
 
-从同一 [Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.0) 下载工具包、core 包及 SHA256SUMS，核对校验值后解压工具包：
+从 [v0.4.1 Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.1)（附同一份 v0.4.0 core） 下载工具包、core 包及 SHA256SUMS，核对校验值后解压工具包：
 
 ```sh
 python3 installer/first_install.py prepare --base stock --core zx300-remix-core-0.4.0.zip --out prepared
@@ -40,15 +40,15 @@ prepare 下载固定哈希的 Wampy 安装器及配套卸载包，并从 Canonic
 
 阅读 [上游安装说明](https://github.com/unknown321/wampy/blob/master/INSTALL.md)，使用 prepared 中的 v1.14.1 文件：
 
-- Windows：运行 Wampy EXE，选择 ZX300 及实际基础固件类型，按上游流程完成。
-- Linux/SCSI 路径：使用匹配的 `nw-zx300.tar.gz` 或 `walkmanOne.tar.gz` 中的 UPG，严格按上游对应机型的流程操作。
+- Windows：内部存储卷名保持 `WALKMAN`，开启 USB 大容量存储。运行 prepared 中的 Wampy EXE，选择 **NW-ZX300**；在 “Do you have Walkman One installed?” 页面，原厂系统选 **No**，确实已安装 Walkman One 才选 Yes。按安装器提示完成，中途会重启两次。
+- Linux/SCSI 路径：原厂选择 `nw-zx300.tar.gz`，已有 Walkman One 才选 `walkmanOne.tar.gz`。UPG 放在内部存储根目录，按上游对应机型流程触发安装；仅复制文件不会完成安装。
 - macOS 用户可在 Windows 完成此阶段，再回 macOS 运行第二阶段。
 
 本项目没有重打包 Sony 固件；上述引导由上游安装器执行，会修改引导环境，其风险和恢复流程以该上游说明为准。
 
-安装后，在 Wampy 的 `Settings → Misc → Debug → Start ADB daemon (next boot)` 打开 ADB，正常重启，USB 连接且关闭大容量存储。运行 `adb devices`，显式填写播放器序列号，避免操作同时连接的手机。
+安装完成、Sony 数据库创建结束后，拨动 HOLD 开关打开 Wampy，再解除 HOLD。在 Wampy 的 `Settings → Misc → Debug → Start ADB daemon (next boot)` 打开 ADB，正常重启，USB 连接且关闭大容量存储。运行 `adb devices`，显式填写播放器序列号，避免操作同时连接的手机。
 
-Walkman One 兼容和返回原厂说明见 [官方 ZX300 页面](https://www.mrwalkman.com/p/walkman-one-zx300series.html)。不要拿其他机型或其他 CFW 的 StockRevert 混刷。
+仅限已有 Walkman One 的用户：兼容和返回原厂说明见 [官方 ZX300 页面](https://www.mrwalkman.com/p/walkman-one-zx300series.html)。不要拿其他机型或其他 CFW 的 StockRevert 混刷。
 
 ## 4. 检查并安装完整 Remix
 

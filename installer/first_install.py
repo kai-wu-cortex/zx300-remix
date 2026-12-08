@@ -131,12 +131,13 @@ def prepare(base,core,out,cache):
  full=assemble(core,out/'zx300-remix-full.zip',cache)
  (out/'SHA256SUMS').write_text(''.join(file_sha(p)+'  '+p.name+'\n' for p in sorted(out.iterdir()) if p.is_file() and p.name!='SHA256SUMS'))
  print('Prepared complete payload:',full)
- print('First back up stock device with WBRt; install Wampy v1.14.1 for the selected firmware, enable ADB, then run first_install.py install. See docs/FIRST_INSTALL.md.')
+ print('Selected base:',base,'; stock ZX300 does not require Walkman One.')
+ print('Back up first; install Wampy v1.14.1 for this base, enable ADB and reboot, then run first_install.py install. See docs/FIRST_INSTALL.md.')
 
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--serial',default=os.getenv('ZX300_SERIAL'));p.add_argument('--adb',default='adb')
  sub=p.add_subparsers(dest='action',required=True)
- a=sub.add_parser('prepare');a.add_argument('--base',choices=['stock','walkman-one'],required=True);a.add_argument('--core',type=Path,required=True);a.add_argument('--out',type=Path,required=True);a.add_argument('--cache',type=Path,default=Path.home()/'.cache/zx300-remix')
+ a=sub.add_parser('prepare');a.add_argument('--base',choices=['stock','walkman-one'],required=True,help='stock: factory Sony ZX300 (recommended); walkman-one: only if already installed');a.add_argument('--core',type=Path,required=True);a.add_argument('--out',type=Path,required=True);a.add_argument('--cache',type=Path,default=Path.home()/'.cache/zx300-remix')
  sub.add_parser('doctor')
  a=sub.add_parser('install');a.add_argument('bundle',type=Path);a.add_argument('--backup-dir',type=Path,required=True);a.add_argument('--apply',action='store_true')
  a=sub.add_parser('rollback');a.add_argument('--backup-dir',type=Path,required=True);a.add_argument('--apply',action='store_true')

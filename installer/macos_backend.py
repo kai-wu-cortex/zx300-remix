@@ -79,7 +79,7 @@ def probe(adb, work):
     rows = subprocess.check_output([adb, 'devices'], text=True, timeout=15).splitlines()[1:]
     online = [r.split()[0] for r in rows if len(r.split()) == 2 and r.split()[1] == 'device']
     if not online:
-        event('device', state='bootstrap-required', model='', serial='', detail='没有可用的 USB ADB。仅安装 Walkman One 时，需要先在 Windows/Linux 完成 Wampy 引导；已有 Wampy 请开启 ADB、重启并关闭大容量存储。')
+        event('device', state='bootstrap-required', model='', serial='', detail='没有可用的 USB ADB。原厂系统无需 Walkman One：请先在 Windows/Linux 安装对应 Wampy v1.14.1；已有 Wampy 请开启 ADB、正常重启并关闭大容量存储。')
         return
     require(len(online) == 1, '检测到多台 ADB 设备，请断开其他手机或播放器后重新检查。')
     d = device(adb, online[0])
