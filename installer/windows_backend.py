@@ -141,26 +141,48 @@ def read_adb(serial):
     ids = re.findall(r'(?:^|\s)icx_pm_helper.icx_modelid=(0x[0-9a-fA-F]+)(?=\s|$)', line)
     require(len(ids)==1 and ids[0] in shared.MODEL_IDS, '连接的 ADB 设备不是受支持的物理 ZX300。')
     require(d.shell(shared.full.B+' id -u')=='0', 'ADB 已连接，但没有 Wampy 所需 root 权限。')
-    markers = d.shell("for p in /opt2/stock/conf_bk /system/vendor/unknown321/bin/wampy /data/zx300-remix-first/complete; do if test -f \"$p\"; then echo \"$p\"; fi; done")
+    markers = d.shell("for p in /opt2/stock/conf_bk /system/vendor/unknown321/bin/wampy /data/zx300-remix-first/complete /data/zx300-remix-first/rolled-back /data/zx300-remix-first /system/vendor/rockbox-zx300 /system/vendor/sony/lib/libzx300_display_r7.so; do if test -e \"$p\"; then echo \"$p\"; fi; done").splitlines()
     md5 = d.shell(shared.full.B+' md5sum /system/vendor/sony/bin/HgrmMediaPlayerApp').split()[0]
+    installed = any(p in markers for p in ('/data/zx300-remix-first', '/data/zx300-remix-first/complete', '/system/vendor/rockbox-zx300', '/system/vendor/sony/lib/libzx300_display_r7.so'))
+    install_state = ('rolled-back' if '/data/zx300-remix-first/rolled-back' in markers else
+                     'managed' if '/data/zx300-remix-first/complete' in markers else
+                     'incomplete' if '/data/zx300-remix-first' in markers else 'legacy' if installed else '')
     kind = classify(stock_marker='/opt2/stock/conf_bk' in markers, player_md5=md5,
-                    wampy='/system/vendor/unknown321/bin/wampy' in markers, remix='/data/zx300-remix-first/complete' in markers)
+                    wampy='/system/vendor/unknown321/bin/wampy' in markers, remix=installed)
     return {'mode': 'adb', 'serial': serial, 'identity': serial, 'model_id': ids[0], 'model': shared.MODEL_IDS[ids[0]],
-            'kind': kind, 'revision': 'Sony executable hash checked', 'revert_dir': ''}
+            'kind': kind, 'install_state': install_state, 'revision': 'Sony executable hash checked', 'revert_dir': ''}
 
 
 def detect():
-    rows = cmd([adb(), 'devices']).splitlines()[1:]
-    connected = [r.split() for r in rows if len(r.split()) >= 2]
-    require(len(connected) <= 1, '请断开其他手机或 ADB 设备，只连接一台 ZX300。')
+    phase('正在检测 USB ADB', .05, '只读取连接状态，不会开始安装或重启。')
+    adb_problem = ''
+    try: rows = cmd([adb(), 'devices']).splitlines()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        rows = []; adb_problem = 'ADB 暂不可用，已改用存储接口检测。'
+    connected = [r.split() for r in rows if len(r.split()) >= 2 and r.split()[1] in ('device','offline','unauthorized','recovery','sideload')]
+    require(len(connected) <= 1, '检测到多台 ADB 设备，请断开其他手机或播放器后重新检测。未选择任何设备。')
+    if connected and connected[0][1] == 'device':
+        phase('通过 ADB 核对 ZX300 与现有安装', .15)
+        value = read_adb(connected[0][0])
+        # ADB is independently bound to the physical model and its explicit serial.
+        # Never assume that a MUSIC volume belongs to it, or write via that volume.
+        try: value['storage_volumes_present'] = bool(volumes())
+        except (OSError, ValueError): value['storage_volumes_present'] = False
+        return value
     roots = volumes()
-    require(len(roots) <= 1, '检测到多个 MUSIC 存储卷，请只连接一台播放器并取下读卡器。')
-    require(not (connected and roots), '同时出现存储与 ADB 设备，无法确认对应关系，请只保留一台设备的一种 USB 模式。')
-    if connected:
-        require(connected[0][1]=='device', 'ADB 尚未就绪，请完成播放器上的授权或关闭大容量存储。')
-        return read_adb(connected[0][0])
-    if roots: return read_volume(roots[0])
-    return {'kind': 'disconnected', 'model': '未连接', 'mode': 'none'}
+    candidates = []
+    for root in roots:
+        try: candidates.append(read_volume(root))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            event('log', message='一个 MUSIC 卷未通过 ZX300 型号或序列号识别，未选择该卷。')
+    require(len(candidates) <= 1, '检测到多个有效 ZX300 存储接口，无法唯一选择。请只保留一台播放器的内部存储。')
+    if candidates:
+        value = candidates[0]
+        value['connection_note'] = adb_problem or ('ADB 尚未就绪；本次只通过已核实的存储接口检测。' if connected else '')
+        return value
+    require(not connected, 'ADB 处于 '+(connected[0][1] if connected else '')+' 状态。请重新连接 USB 或完成授权；未执行安装。')
+    require(not roots, '发现 MUSIC 存储卷，但未读到受支持的 ZX300 型号和序列号。请连接内部存储、允许管理员权限后重新检测。')
+    return {'kind': 'disconnected', 'model': '未连接', 'mode': 'none', 'connection_note': adb_problem}
 
 
 def show_device(value):
@@ -168,12 +190,17 @@ def show_device(value):
              'stock': '已通过 Sony 原厂程序哈希检查。', 'wampy-ready': '原厂 + Wampy / root ADB 已就绪，可直接备份安装 Remix。',
              'walkman-one': '检测到 Walkman One。请先使用与当前固件匹配的 StockRevert 恢复原厂，再重新检测。',
              'walkman-one-markers': '检测到 CFW 标记或残留，不能认定为原厂。请按对应 StockRevert 说明恢复后重新检测，不要删除标记绕过。',
-             'installed': '此设备已有 Remix。可验证或使用原安装记录回退，不会覆盖安装。',
+             'installed': '已识别现有 Remix。点击“检查已有 Remix”，或选择原工作目录继续未完成的安装 / 回退；不需要重新刷 Wampy。',
              'unknown': 'USB 信息不足以确认固件。若播放器系统信息为官方 2.02，可勾选原厂确认和“强制按官方 2.02 继续”；机型和机上程序哈希仍会校验。',
              'disconnected': '连接 ZX300 并开启 USB 大容量存储；已有 Wampy/ADB 时请关闭大容量存储。'}
     fields = dict(value); fields['firmware'] = fields.pop('kind')
     detail = texts[value['kind']]
     if value.get('mode')=='storage': detail += ' USB revision：'+(value.get('revision') or '未返回')+'（不等于系统固件版本）。'
+    if value.get('storage_volumes_present'):
+        detail += ' ADB 与存储卷同时可见：已选定 ZX300 ADB，不使用或猜测存储卷归属。'
+    if value.get('install_state') == 'legacy': detail += ' 检测到早期开发版，无正式安装回执；可检查，不会当成干净原厂覆盖。'
+    if value.get('install_state') in ('incomplete','rolled-back'): detail += ' 检测到未完成 / 已回退事务，请保留并选择原安装目录。'
+    if value.get('connection_note'): detail += ' '+value['connection_note']
     event('device', **fields, detail=detail)
 
 
@@ -342,6 +369,7 @@ def install(work,request,resume=False):
     skip=backup_policy(request)
     d=detect();show_device(d);ensure_stock(d,request.get('stock_confirmed'),request.get('force_stock'))
     if d.get('mode')=='adb':
+        shared.full.storage_ready(shared.full.FullDevice(d['serial'],str(adb())))
         shared.full.check(shared.full.FullDevice(d['serial'],str(adb())))
     backupdir=None
     if skip:
@@ -364,6 +392,32 @@ def install(work,request,resume=False):
         state['stage']='installed';save(adbstate,state);finish_adb(work,state,dev)
 
 
+def check_existing(work):
+    value = detect(); show_device(value)
+    require(value.get('mode') == 'adb', '检查已有 Remix 需要可用的 root ADB；可以与大容量存储同时开启。')
+    require(value.get('kind') == 'installed', '未检测到已有 Remix，请重新检测并选择首次安装。')
+    dev = shared.full.FullDevice(value['serial'], str(adb())); dev.shell_timeout = 15
+    phase('正在检查已有 Remix', .4, '只读检查入口和进程，不重刷 Wampy、不停止播放、不修改账号。')
+    findings = []
+    try: shared.full.check(dev, False)
+    except (ValueError, OSError, subprocess.SubprocessError): findings.append('固件接口或系统挂载状态不符合当前发布版基线；不能直接覆盖。')
+    for path in ('/system/vendor/rockbox-zx300/launcher', '/system/vendor/rockbox-zx300/sony-cloud-body.js', '/system/vendor/rockbox-zx300/network/cloud-player'):
+        if dev.shell('if test -s '+path+'; then echo present; else echo missing; fi') != 'present':
+            findings.append('缺少应用组件：'+path)
+    status = dev.shell('for p in /tmp/zx300-launcher.pid /tmp/zx300-wiliwili/pid; do if test -s "$p"; then read n < "$p"; case "$n" in '+"''|*[!0-9]*) ;; *) if kill -0 \"$n\" 2>/dev/null; then echo \"$p\"; fi;; esac; fi; done").splitlines()
+    if '/tmp/zx300-launcher.pid' not in status: findings.append('Remix 启动器当前未运行；存储共享或启动阶段可能暂停应用。')
+    if '/tmp/zx300-wiliwili/pid' not in status: findings.append('wiliwili 控制进程当前未运行。')
+    report = {'schema':1, 'checked_at':time.strftime('%Y-%m-%dT%H:%M:%S'),
+              'model':value['model'], 'device_sha256':hashlib.sha256(value['serial'].encode()).hexdigest(),
+              'install_state':value.get('install_state',''), 'storage_volumes_present':value.get('storage_volumes_present',False),
+              'findings':findings, 'read_only':True}
+    save(work/'existing-remix-check.json',report)
+    for item in findings: event('log',message=item)
+    detail = '检查报告已保存。'+('发现 '+str(len(findings))+' 项需要处理，请查看日志并保留原安装记录。' if findings else '已识别组件和启动进程。')
+    if value.get('install_state') == 'legacy': detail += ' 早期开发版没有正式安装回执，不支持通用覆盖重装。'
+    phase('已有 Remix 检查完成', 1, detail)
+
+
 def rollback(work,request):
     require(request.get('confirmed'), '请确认要恢复安装前的配置。')
     d=detect();require(d.get('mode')=='adb','回退需要同一台 ZX300 的 root ADB。')
@@ -382,6 +436,7 @@ def run(request):
             require(request.get('confirmed'),'请先确认备份和设备操作。');d=detect();show_device(d);backup(work,d,request.get('driver_consent'))
         elif action in ('install','resume'): install(work,request,action=='resume')
         elif action=='rollback': rollback(work,request)
+        elif action=='inspect-existing': check_existing(work)
         elif action=='verify':
             d=detect();require(d.get('mode')=='adb','启动验证需要 ADB。')
             dev=shared.full.FullDevice(d['serial'],str(adb()));shared.full.check(dev,False);shared.wait_activation(dev,120);phase('启动检查通过',1,'检查不代替耳机实听和触控测试。')

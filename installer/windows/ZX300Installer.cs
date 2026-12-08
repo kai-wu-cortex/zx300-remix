@@ -54,7 +54,7 @@ internal sealed class InstallerForm : Form {
     void Build() {
         var side=new Panel{Dock=DockStyle.Left,Width=224,BackColor=ink,Padding=new Padding(26,28,20,24)};Controls.Add(side);
         var brand=TextLabel("ZX300\nREMIX",24,Color.White,true);brand.Bounds=new Rectangle(26,25,174,96);side.Controls.Add(brand);
-        var version=TextLabel("WINDOWS 安装向导\n0.5.1 · 完整离线",9,Color.FromArgb(152,180,185));version.Bounds=new Rectangle(28,124,170,55);side.Controls.Add(version);
+        var version=TextLabel("WINDOWS 安装向导\n0.5.2 · 完整离线",9,Color.FromArgb(152,180,185));version.Bounds=new Rectangle(28,124,170,55);side.Controls.Add(version);
         string[] steps={"01  识别设备与固件","02  备份当前系统","03  安装 Wampy / ADB","04  安装 Remix","05  重启与启动检查"};
         for(int i=0;i<steps.Length;i++){var l=TextLabel(steps[i],10,i==0?Color.FromArgb(116,228,193):Color.FromArgb(203,214,220),i==0);l.Bounds=new Rectangle(26,224+i*54,180,45);side.Controls.Add(l);}
         var hint=TextLabel("无需输入命令\n\n备份和安装记录始终保留。\n需要按键或重连时，\n向导会显示具体操作。",9,Color.FromArgb(164,184,193));hint.Bounds=new Rectangle(26,542,180,170);side.Controls.Add(hint);
@@ -67,10 +67,10 @@ internal sealed class InstallerForm : Form {
         choose=ActionButton("选择目录",ChooseFolder);choose.Dock=DockStyle.Fill;choose.Height=30;folder.Controls.Add(choose,1,1);body.Controls.Add(folder,0,1);
         var card=new Panel{Dock=DockStyle.Fill,BackColor=Color.White,Padding=new Padding(16,12,16,10),Margin=new Padding(0,4,0,8)};
         device=TextLabel("正在检测 ZX300…",15,ink,true);device.Dock=DockStyle.Top;device.Height=34;card.Controls.Add(device);
-        deviceDetail=TextLabel("只读取设备信息，不会开始刷写。",10,muted);deviceDetail.Dock=DockStyle.Fill;deviceDetail.Padding=new Padding(0,4,0,0);card.Controls.Add(deviceDetail);deviceDetail.BringToFront();body.Controls.Add(card,0,2);
+        deviceDetail=TextLabel("只读取设备信息，不会开始刷写。",9,muted);deviceDetail.Dock=DockStyle.Fill;deviceDetail.Padding=new Padding(0,4,0,0);card.Controls.Add(deviceDetail);deviceDetail.BringToFront();body.Controls.Add(card,0,2);
         var notice=new Panel{Dock=DockStyle.Fill,BackColor=Color.FromArgb(231,240,236),Padding=new Padding(16,8,16,8),Margin=new Padding(0,0,0,8)};
         status=TextLabel("准备就绪",12,accent,true);status.Dock=DockStyle.Top;status.Height=30;notice.Controls.Add(status);
-        instructions=TextLabel("连接 USB。未安装 Wampy 时开启大容量存储；已有 ADB 时关闭大容量存储。",10,ink);instructions.Dock=DockStyle.Fill;notice.Controls.Add(instructions);instructions.BringToFront();body.Controls.Add(notice,0,3);
+        instructions=TextLabel("连接 USB。未安装 Wampy 时开启大容量存储；已有 ADB 可直接检测，也支持 ADB 与存储同时可见。",10,ink);instructions.Dock=DockStyle.Fill;notice.Controls.Add(instructions);instructions.BringToFront();body.Controls.Add(notice,0,3);
         confirmed=new CheckBox{Text="同意按所选方式备份、安装所需驱动及 Wampy / Remix；已停止播放，并保持供电。",Dock=DockStyle.Fill,AutoSize=false};confirmed.CheckedChanged+=(s,e)=>UpdateButtons();body.Controls.Add(confirmed,0,4);
         stockConfirmed=new CheckBox{Text="播放器显示 Sony 2.02，当前未使用 Walkman One（或已按对应 StockRevert 完成恢复）。",Dock=DockStyle.Fill,AutoSize=false};stockConfirmed.CheckedChanged+=(s,e)=>UpdateButtons();body.Controls.Add(stockConfirmed,0,5);
         var options=new Panel{Dock=DockStyle.Fill};
@@ -79,12 +79,12 @@ internal sealed class InstallerForm : Form {
         forceStock.CheckedChanged+=(s,e)=>UpdateButtons();skipBackup.CheckedChanged+=(s,e)=>UpdateButtons();
         options.Controls.Add(forceStock);options.Controls.Add(skipBackup);body.Controls.Add(options,0,6);
         var actions=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=true,FlowDirection=FlowDirection.LeftToRight,Padding=new Padding(0,2,0,0)};
-        start=ActionButton("备份并安装 Remix",()=>ConfirmStart("install"),true);start.Width=194;actions.Controls.Add(start);
+        start=ActionButton("备份并安装 Remix",()=>{if(kind=="installed")StartAction("inspect-existing");else ConfirmStart("install");},true);start.Width=194;actions.Controls.Add(start);
         probe=ActionButton("重新检测",()=>StartAction("probe"));actions.Controls.Add(probe);
         backup=ActionButton("仅备份系统",()=>ConfirmStart("backup"));actions.Controls.Add(backup);
         resume=ActionButton("继续上次安装",()=>ConfirmStart("resume"));resume.Width=138;actions.Controls.Add(resume);
         revert=ActionButton("原厂恢复说明",OpenRevert);revert.Width=138;actions.Controls.Add(revert);
-        verify=ActionButton("启动检查",()=>StartAction("verify"));actions.Controls.Add(verify);
+        verify=ActionButton("启动检查",()=>StartAction(kind=="installed"?"inspect-existing":"verify"));actions.Controls.Add(verify);
         rollback=ActionButton("回退 Remix",()=>ConfirmStart("rollback"));actions.Controls.Add(rollback);
         var logs=ActionButton("查看日志",()=>{logPanel.Visible=!logPanel.Visible;});actions.Controls.Add(logs);
         cancel=ActionButton("取消备份",CancelBackup);actions.Controls.Add(cancel);body.Controls.Add(actions,0,7);
@@ -94,9 +94,9 @@ internal sealed class InstallerForm : Form {
     }
     void ChooseFolder(){using(var d=new FolderBrowserDialog{Description="选择保存安装记录和系统备份的目录；恢复时选回原目录。",SelectedPath=work.Text})if(d.ShowDialog(this)==DialogResult.OK)work.Text=d.SelectedPath;}
     void UpdateButtons(){
-        foreach(var b in buttons)b.Enabled=!busy;work.Enabled=!busy;confirmed.Enabled=!busy;stockConfirmed.Enabled=!busy;forceStock.Enabled=!busy&&kind=="unknown"&&mode=="storage";skipBackup.Enabled=!busy;
-        start.Enabled=!busy&&confirmed.Checked&&(kind=="stock"||kind=="wampy-ready"||(kind=="stock-candidate"&&stockConfirmed.Checked)||(kind=="unknown"&&mode=="storage"&&stockConfirmed.Checked&&forceStock.Checked));
-        start.Text=skipBackup.Checked?"跳过系统备份并安装":"备份并安装 Remix";
+        foreach(var b in buttons)b.Enabled=!busy;work.Enabled=!busy;confirmed.Enabled=!busy;stockConfirmed.Enabled=!busy&&kind!="installed";forceStock.Enabled=!busy&&kind=="unknown"&&mode=="storage";skipBackup.Enabled=!busy&&kind!="installed";
+        start.Enabled=!busy&&((kind=="installed"&&mode=="adb")||(confirmed.Checked&&(kind=="stock"||kind=="wampy-ready"||(kind=="stock-candidate"&&stockConfirmed.Checked)||(kind=="unknown"&&mode=="storage"&&stockConfirmed.Checked&&forceStock.Checked))));
+        start.Text=kind=="installed"?"检查已有 Remix":skipBackup.Checked?"跳过系统备份并安装":"备份并安装 Remix";
         backup.Enabled=!busy&&confirmed.Checked&&kind!="disconnected"&&(mode=="storage"||mode=="adb");
         resume.Enabled=!busy&&confirmed.Checked;rollback.Enabled=!busy&&confirmed.Checked;
         cancel.Enabled=busy&&cancellable;
@@ -120,7 +120,7 @@ internal sealed class InstallerForm : Form {
         b.Append('\\',slashes*2);b.Append('"');return b.ToString();
     }
     void StartAction(string action){
-        if(busy)return;if(preview){AppendLog("预览模式：未执行 "+action+"，未连接 USB。");return;}
+        if(busy)return;if(action=="probe"){kind="disconnected";mode="none";device.Text="正在重新检测 ZX300…";deviceDetail.Text="ADB 与大容量存储可以同时可见；检测不会触发安装。";}if(preview){AppendLog("预览模式：未执行 "+action+"，未连接 USB。");return;}
         try{
             string workspace=Path.GetFullPath(work.Text);Directory.CreateDirectory(workspace);string logs=Path.Combine(workspace,"logs");Directory.CreateDirectory(logs);
             string stamp=DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,8);
@@ -157,6 +157,9 @@ internal sealed class InstallerForm : Form {
         forceStock.Checked=true;skipBackup.Checked=true;UpdateButtons();if(!start.Enabled)throw new Exception("Manual stock and backup skip must be usable together");
         mode="adb";UpdateButtons();if(start.Enabled)throw new Exception("Unknown executable hash cannot be overridden");
         kind="walkman-one";mode="storage";UpdateButtons();if(start.Enabled)throw new Exception("Manual override must not bypass Walkman One");
+        kind="installed";mode="adb";confirmed.Checked=false;UpdateButtons();
+        if(!start.Enabled||start.Text!="检查已有 Remix"||skipBackup.Enabled)throw new Exception("Existing Remix must offer a read-only entry without stock confirmation");
+        mode="storage";UpdateButtons();if(start.Enabled)throw new Exception("Existing storage needs ADB for inspection");
         forceStock.Checked=false;skipBackup.Checked=false;Demo();
     }
 }

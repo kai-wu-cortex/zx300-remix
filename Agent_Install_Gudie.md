@@ -1,6 +1,6 @@
 # ZX300 Remix：Agent 安装指南
 
-适用版本：**Windows GUI v0.5.1，Mac / CLI v0.4.2，核心包 v0.4.0**。文件名按项目约定保留为 `Agent_Install_Gudie.md`。
+适用版本：**Windows GUI v0.5.2，Mac / CLI v0.4.2，核心包 v0.4.0**。文件名按项目约定保留为 `Agent_Install_Gudie.md`。
 
 本指南供 Codex、Claude Code、Cursor Agent、OpenCode、GitHub Copilot Agent 等具有本地终端或桌面操作能力的 Agent 使用，不依赖某一种 harness 的专有 API。目标是让 Agent 完成环境检查、下载校验、安装、启动验证和必要的恢复，并在需要实体操作时准确交接给用户。
 
@@ -12,7 +12,7 @@
 
 ```text
 请按 kai-wu-cortex/zx300-remix 仓库根目录的 Agent_Install_Gudie.md，
-协助我在自己的 ZX300 上按 Windows v0.5.1 / Mac 与 CLI v0.4.2 指南安装全部公开功能（复用 v0.4.0 core）。
+协助我在自己的 ZX300 上按 Windows v0.5.2 / Mac 与 CLI v0.4.2 指南安装全部公开功能（复用 v0.4.0 core）。
 
 默认保留原厂 Sony 系统，不要要求我先刷 Walkman One。
 先检查本机系统、设备当前固件、原厂备份、Wampy/ADB 和是否已有 Remix，
@@ -63,11 +63,11 @@
 
 ## 4. 获取并校验固定版本
 
-Windows GUI：[v0.5.1](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.5.1)。Mac / CLI：[v0.4.2](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.2)。下载该页面的附件，不把 GitHub 自动生成的 `Source code.zip` 当安装包。
+Windows GUI：[v0.5.2](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.5.2)。Mac / CLI：[v0.4.2](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.2)。下载该页面的附件，不把 GitHub 自动生成的 `Source code.zip` 当安装包。
 
 | 路线 | 下载文件 |
 | --- | --- |
-| A：Windows 原厂 | `zx300-remix-windows-x64-0.5.1.zip`（完整离线） |
+| A：Windows 原厂 | `zx300-remix-windows-x64-0.5.2.zip`（完整离线） |
 | B：Mac | `zx300-remix-macos-universal-0.4.2.zip` |
 | C：CLI | `zx300-remix-tools-0.4.2.zip`（完整应用及引导文件；CLI 仍需主机 Python/ADB） |
 | 所有路线 | 同一 Release 的 `SHA256SUMS` 与 `VALIDATION.json` |
@@ -79,7 +79,7 @@ Windows/Mac 完整 ZIP 内置 Python、ADB、完整应用、ARM 运行库及 Wam
 Windows PowerShell 示例，在下载目录执行：
 
 ```powershell
-$Package = 'zx300-remix-windows-x64-0.5.1.zip'
+$Package = 'zx300-remix-windows-x64-0.5.2.zip'
 $MatchesForFile = @(Get-Content -LiteralPath '.\SHA256SUMS' | Where-Object { $_ -match ('^[0-9a-fA-F]{64}\s+' + [regex]::Escape($Package) + '$') })
 if ($MatchesForFile.Count -ne 1) { throw 'Missing or ambiguous checksum entry' }
 $Expected = ($MatchesForFile[0] -split '\s+')[0]
@@ -102,13 +102,15 @@ Windows GUI 已整合本节流程，直接看第 6 节。GUI 校验系统区域�
 2. 记录备份路径、所用工具和验证结果。Remix 安装器只能检查指定目录非空，不能证明分区完整或一定可恢复；一个临时文本文件不能当成有效备份。引导时保存的 boot 镜像也不能代替完整原厂备份。
 3. 默认原厂路线：按 `prepare --base stock` 准备固定的 Wampy v1.14.1。Windows Wampy EXE 选择 NW-ZX300，是否安装 Walkman One 选择 **No**；内部卷名保持 WALKMAN，按上游说明等待两次重启。Linux 使用 `nw-zx300.tar.gz` 中的 UPG 与对应 SCSI 流程。依据：[官方支持表](https://github.com/unknown321/wampy/blob/v1.14.1/README.md#device-support)、[安装说明](https://github.com/unknown321/wampy/blob/v1.14.1/INSTALL.md)。
 4. 只有实际已经安装 Walkman One 才使用 `--base walkman-one` 及其配套 Wampy；不要要求原厂用户多刷一层固件。两种 Wampy UPG/卸载包不可混用。
-5. 安装完成且 Sony 数据库创建结束后，拨动 HOLD 打开 Wampy，再解除 HOLD。进入 `Settings → Misc → Debug → Start ADB daemon (next boot)`，启用后正常重启并关闭大容量存储。只点开启、没有重启，不代表 ADB 已生效。Windows v0.5.1 GUI 也会自动完成这一步。
+5. 安装完成且 Sony 数据库创建结束后，拨动 HOLD 打开 Wampy，再解除 HOLD。进入 `Settings → Misc → Debug → Start ADB daemon (next boot)`，启用后正常重启并关闭大容量存储。只点开启、没有重启，不代表 ADB 已生效。Windows v0.5.2 GUI 也会自动完成这一步。
 
 若下载模式、USB 驱动、UAC 或手机配对需要人在设备上操作，说明具体动作并等待实际结果。没有所需工具或原厂备份时，先完成电脑侧下载和校验，给出下一步；不要尝试未知分区命令或借用另一台机器的镜像/NVP。
 
 ## 6. 路线 A：Windows 原厂系统（内置 Python/ADB）
 
-完整解压 Windows v0.5.1 ZIP，打开 `ZX300-Remix-Installer.exe`。在界面识别设备、选择工作目录，然后点击“备份并安装 Remix”。向导读取和校验系统区域备份后安装原厂 Wampy、自动开启 USB ADB，再安装 Remix。实体备份按键和系统授权由用户完成，不要求普通用户输入命令。详细说明见 [ONE_CLICK.md](docs/ONE_CLICK.md)。
+已有 Remix 或早期开发版时，先使用“检查已有 Remix”，不再走原厂首次安装。Windows 允许 ADB 与存储同时可见，优先核实 ADB 型号；不自行关联或写入存储卷。实际 ADB 写入前需关闭播放器的存储共享、保留 ADB。只读报告位于工作目录的 `existing-remix-check.json`。通用原地重装尚未实现，不得通过删除标记、伪造回执或清空工作目录触发首次安装。
+
+完整解压 Windows v0.5.2 ZIP，打开 `ZX300-Remix-Installer.exe`。在界面识别设备、选择工作目录，然后点击“备份并安装 Remix”。向导读取和校验系统区域备份后安装原厂 Wampy、自动开启 USB ADB，再安装 Remix。实体备份按键和系统授权由用户完成，不要求普通用户输入命令。详细说明见 [ONE_CLICK.md](docs/ONE_CLICK.md)。
 
 Walkman One / CFW 标记会阻止直接安装，须先用匹配的 StockRevert 恢复原厂。不要运行旧 W1 CMD 绕过新向导。旧 W1 事务仅按 [WINDOWS_LEGACY.md](docs/WINDOWS_LEGACY.md) 恢复，不能转成原厂事务。
 
@@ -239,6 +241,6 @@ Windows 可选 W1 自动路线的备份目录应替换为 `zx300-setup/remix-bac
 
 ## 11. 维护与版本说明
 
-本指南随 Windows v0.5.1 GUI 分发；Mac 和 CLI 仍使用 v0.4.2 完整包，均复用已锁定 SHA256 的 v0.4.0 core。旧版发布附件不覆盖。正式发布不代表偶发重启已解决，安装前阅读 [发布说明](docs/RELEASE_0.4.2.md)。
+本指南随 Windows v0.5.2 GUI 分发；Mac 和 CLI 仍使用 v0.4.2 完整包，均复用已锁定 SHA256 的 v0.4.0 core。旧版发布附件不覆盖。正式发布不代表偶发重启已解决，安装前阅读 [发布说明](docs/RELEASE_0.4.2.md)。
 
 后续版本必须同时核对 Release、`installer/setup_walkman_one.py` 的核心包固定值、`installer/first_install/bootstrap.lock.json`、命令参数和验证记录，再更新本指南。不要只替换文档版本号或使用 GitHub `latest` 自动选择未知兼容性的包。

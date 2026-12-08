@@ -44,6 +44,13 @@ def check(d,fresh=True):
  print('Compatible model:',MODEL_IDS[ids[0]],ids[0],'; firmware interface hashes: PASS')
  return ids[0]
 
+def storage_ready(d):
+ config=d.shell('getprop sys.sony.config').strip().lower()
+ require(not any(x in config.split(',') for x in ('msc','mass_storage')), '请在播放器关闭 USB 大容量存储后继续，ADB 可以保持开启。当前只允许检测，避免电脑和播放器同时写内部存储。')
+ mounts=d.shell('cat /proc/mounts')
+ require(any(len(x.split())>3 and x.split()[1]=='/contents' and 'rw' in x.split()[3].split(',') and x.split()[2] not in ('tmpfs','rootfs') for x in mounts.splitlines()), '播放器内部存储尚未挂载为可写文件系统。请关闭 USB 大容量存储并等待 Sony 恢复存储，再继续原安装事务。')
+
+
 def idle(d):
  d.shell('test ! -e /tmp/zx300-wiliwili/active && test ! -e /tmp/zx300-ui')
  d.shell('for f in /proc/asound/card0/pcm*p/sub0/status; do test "$(cat "$f")" = closed || exit 1; done')
@@ -58,7 +65,7 @@ def space(d,manifest):
   require(free>need,'Not enough free space on '+mount+'; required bytes: '+str(need))
 
 def install(d,bundle,backup_dir,apply):
- m=inspect(bundle);model=check(d);space(d,m)
+ m=inspect(bundle);model=check(d);storage_ready(d);space(d,m)
  if not apply:print('Dry run passed: FULL first-install payload; no writes. Use --apply after stopping playback.');return
  idle(d)
  backup_dir=Path(backup_dir).expanduser().resolve()
@@ -102,7 +109,7 @@ def install(d,bundle,backup_dir,apply):
  print('Emergency bypass: create an empty ZX300_REMIX_DISABLE file at internal storage root.')
 
 def rollback(d,backup_dir,apply):
- model=check(d,False);root=Path(backup_dir);receipt=json.loads((root/'receipt.json').read_text())
+ model=check(d,False);storage_ready(d);root=Path(backup_dir);receipt=json.loads((root/'receipt.json').read_text())
  require(receipt['model_id']==model and receipt['device_sha256']==hashlib.sha256(d.prefix[-1].encode()).hexdigest(),'Backup belongs to another device')
  tag=receipt['transaction'];require(re.fullmatch(r'[0-9]{8}-[0-9]{6}-[0-9a-f]{8}',tag),'Bad transaction ID')
  remote='/contents/ZX300-Remix-Backups/'+tag

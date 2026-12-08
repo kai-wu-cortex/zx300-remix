@@ -127,13 +127,14 @@ def wait_adb(adb,state,timeout):
    try:
     # Only read commands until the staged challenge and physical model match.
     require(d.shell('cat /contents/'+TOKEN_FILE)==state['token'],'Different device')
+    full.storage_ready(d)
     require(full.check(d)==state['model'],'Physical model changed')
     if state.get('base')=='stock':d.shell('test ! -f /opt2/stock/conf_bk')
     d.shell_timeout=900
     return d
    except (ValueError,subprocess.SubprocessError):pass
   if time.monotonic()-last_notice>20:
-   print('Waiting for the player to finish both upstream update boots and open USB ADB...',flush=True);last_notice=time.monotonic()
+   print('Waiting for both upstream update boots and root ADB; if the player is already running, close USB mass storage and keep ADB enabled.',flush=True);last_notice=time.monotonic()
   time.sleep(2)
  raise ValueError('Timed out. Do not reflash. If Sony boots normally, enable ADB in Wampy Debug and rerun this same setup directory to resume.')
 

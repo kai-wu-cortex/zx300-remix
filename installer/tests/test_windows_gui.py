@@ -5,7 +5,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'installer'))
 import windows_backend as w
@@ -72,10 +72,64 @@ class WindowsGUI(unittest.TestCase):
             with self.assertRaises(ValueError):w.detect()
             volumes.assert_not_called();adb.assert_not_called()
 
-    def test_ambiguous_storage_and_adb_never_selected(self):
-        with patch.object(w,'cmd',return_value='List of devices attached\na\tdevice\n'),patch.object(w,'volumes',return_value=[Path('E:')]),patch.object(w,'read_adb') as adb:
+    def test_dual_mode_uses_validated_adb_without_touching_storage(self):
+        d={'mode':'adb','kind':'installed','model_id':'0x23000004','identity':'fixture','serial':'fixture'}
+        with patch.object(w,'cmd',return_value='List of devices attached\na\tdevice\n'),patch.object(w,'volumes',return_value=[Path('E:'),Path('F:')]),patch.object(w,'read_adb',return_value=d) as adb,patch.object(w,'read_volume') as storage:
+            got=w.detect();self.assertEqual(got['mode'],'adb');self.assertTrue(got['storage_volumes_present'])
+            adb.assert_called_once_with('a');storage.assert_not_called()
+            self.assertNotIn('drive',got)
+
+    def test_wrong_adb_model_is_not_silently_replaced_by_storage(self):
+        with patch.object(w,'cmd',return_value='a\tdevice\n'),patch.object(w,'read_adb',side_effect=ValueError('wrong model')),patch.object(w,'read_volume') as volume:
             with self.assertRaises(ValueError):w.detect()
-            adb.assert_not_called()
+            volume.assert_not_called()
+
+    def test_unavailable_adb_can_detect_verified_storage(self):
+        d={'mode':'storage','kind':'unknown','identity':'fixture','model_id':'0x23000004'}
+        for response in ('List of devices attached\na\toffline\n',OSError('adb failed')):
+            options={'side_effect':response} if isinstance(response,Exception) else {'return_value':response}
+            with patch.object(w,'cmd',**options),patch.object(w,'volumes',return_value=[Path('E:')]),patch.object(w,'read_volume',return_value=dict(d)):
+                got=w.detect();self.assertEqual(got['mode'],'storage');self.assertTrue(got['connection_note'])
+
+    def test_unrelated_music_folder_not_counted_as_zx300(self):
+        d={'mode':'storage','kind':'unknown','identity':'fixture','model_id':'0x23000004'}
+        with patch.object(w,'cmd',return_value='List of devices attached\n'),patch.object(w,'volumes',return_value=[Path('E:'),Path('F:')]),patch.object(w,'read_volume',side_effect=[ValueError('not Sony'),d]):
+            self.assertEqual(w.detect()['identity'],'fixture')
+        with patch.object(w,'cmd',return_value='List of devices attached\n'),patch.object(w,'volumes',return_value=[Path('E:'),Path('F:')]),patch.object(w,'read_volume',return_value=d):
+            with self.assertRaises(ValueError):w.detect()
+
+    def test_legacy_and_partial_remix_are_never_stock(self):
+        for markers,state in [('/system/vendor/rockbox-zx300','legacy'),('/data/zx300-remix-first','incomplete'),('/data/zx300-remix-first\n/data/zx300-remix-first/complete','managed'),('/data/zx300-remix-first\n/data/zx300-remix-first/rolled-back','rolled-back')]:
+            dev=Mock();dev.shell.side_effect=['icx_pm_helper.icx_modelid=0x23000004','0',markers,next(iter(w.STOCK_PLAYER))+' app']
+            with patch.object(w.shared.full,'FullDevice',return_value=dev):
+                got=w.read_adb('fixture');self.assertEqual(got['kind'],'installed');self.assertEqual(got['install_state'],state)
+
+    def test_existing_inspection_needs_no_receipt_and_is_read_only(self):
+        d={'mode':'adb','kind':'installed','serial':'fixture','model':'ZX300','install_state':'legacy'}
+        dev=Mock();dev.shell.side_effect=['present','present','present','/tmp/zx300-launcher.pid\n/tmp/zx300-wiliwili/pid']
+        with tempfile.TemporaryDirectory() as tmp,patch.object(w,'detect',return_value=d),patch.object(w,'show_device'),patch.object(w.shared.full,'FullDevice',return_value=dev),patch.object(w.shared.full,'check'),patch.object(w.shared,'wait_activation') as wait:
+            root=Path(tmp);w.check_existing(root)
+            report=json.loads((root/'existing-remix-check.json').read_text());self.assertTrue(report['read_only']);self.assertEqual(report['findings'],[])
+            self.assertEqual(report['install_state'],'legacy');wait.assert_not_called();dev.push.assert_not_called()
+            for call in dev.shell.call_args_list:
+                for mutation in ('reboot','rm ','cp ','kill -9','mount '):self.assertNotIn(mutation,call.args[0])
+
+    def test_storage_export_blocks_adb_writes(self):
+        for config,mounts in [('msc','/dev/block/x /contents vfat rw 0 0'),('adb,msc','/dev/block/x /contents vfat rw 0 0'),('adb',''),('adb','tmpfs /contents tmpfs rw 0 0'),('adb','/dev/block/x /contents vfat ro 0 0')]:
+            dev=Mock();dev.shell.side_effect=[config,mounts]
+            with self.assertRaises(ValueError):w.shared.full.storage_ready(dev)
+        dev=Mock();dev.shell.side_effect=['adb','/dev/block/x /contents vfat rw,nosuid 0 0']
+        w.shared.full.storage_ready(dev)
+
+    def test_exported_storage_stops_install_and_rollback_before_writes(self):
+        for action in ('install','rollback'):
+            dev=Mock();dev.shell.side_effect=['msc']
+            with tempfile.TemporaryDirectory() as tmp,patch.object(w.shared.full,'inspect',return_value={}),patch.object(w.shared.full,'check',return_value='0x23000004'),patch.object(w.shared.full,'space') as space:
+                root=Path(tmp)/'new-backup'
+                with self.assertRaises(ValueError):
+                    if action=='install':w.shared.full.install(dev,Path('fixture.zip'),root,True)
+                    else:w.shared.full.rollback(dev,root,True)
+                self.assertFalse(root.exists());space.assert_not_called();dev.push.assert_not_called();dev.pull.assert_not_called()
 
     def test_backup_command_only_reads(self):
         args=w.backup_command({'flash_tool.exe':Path('flash_tool.exe'),'DA.bin':Path('DA.bin')},Path('中文 & backup.bin'))
