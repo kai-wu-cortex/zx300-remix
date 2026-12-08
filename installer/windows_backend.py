@@ -123,9 +123,12 @@ def classify(*, cfw=False, stock_marker=False, player_md5='', wampy=False, remix
 def read_volume(root):
     scsi = tool(); drive = str(root)[:2]
     model = shared.model(scsi, drive); serial = shared.usb_serial(scsi, drive)
-    info = cmd([scsi, '-c', drive, 'get_dev_info'])
-    m = re.search(r'^Product revision:\s*(\S+)', info, re.M)
-    revision = m.group(1) if m else ''
+    try: info = cmd([scsi, '-c', drive, 'get_dev_info'])
+    except (ValueError, OSError, subprocess.SubprocessError): info = ''
+    # This is the USB inquiry revision, not an authoritative Sony firmware version.
+    info = re.sub(r'\x1b\[[0-9;]*m', '', info)
+    m = re.search(r'^[ \t]*Product revision:[ \t]*([^\r\n]*)', info, re.M)
+    revision = m.group(1).strip() if m else ''
     kind = classify(cfw=(root/'CFW').exists(), revision=revision,
                     remix=any((root/n).exists() for n in ('.wiliwili-zx300', '.astrapod-zx300', 'ZX300-Remix-Backups')))
     return {'mode': 'storage', 'drive': drive, 'model_id': model, 'model': shared.MODEL_IDS[model],
@@ -166,10 +169,12 @@ def show_device(value):
              'walkman-one': '检测到 Walkman One。请先使用与当前固件匹配的 StockRevert 恢复原厂，再重新检测。',
              'walkman-one-markers': '检测到 CFW 标记或残留，不能认定为原厂。请按对应 StockRevert 说明恢复后重新检测，不要删除标记绕过。',
              'installed': '此设备已有 Remix。可验证或使用原安装记录回退，不会覆盖安装。',
-             'unknown': '固件无法确认。请在播放器核对 Sony 2.02；不支持猜测型号或强刷。',
+             'unknown': 'USB 信息不足以确认固件。若播放器系统信息为官方 2.02，可勾选原厂确认和“强制按官方 2.02 继续”；机型和机上程序哈希仍会校验。',
              'disconnected': '连接 ZX300 并开启 USB 大容量存储；已有 Wampy/ADB 时请关闭大容量存储。'}
     fields = dict(value); fields['firmware'] = fields.pop('kind')
-    event('device', **fields, detail=texts[value['kind']])
+    detail = texts[value['kind']]
+    if value.get('mode')=='storage': detail += ' USB revision：'+(value.get('revision') or '未返回')+'（不等于系统固件版本）。'
+    event('device', **fields, detail=detail)
 
 
 def check_same(expected, actual):
@@ -222,7 +227,7 @@ def backup_command(tools, image):
 
 def backup(work, device, consent):
     require(consent, '请先勾选备份驱动和设备操作确认。')
-    require(device['kind'] not in ('disconnected','unknown'), '请先识别受支持的 ZX300。')
+    require(device.get('identity') and device.get('model_id') in shared.MODEL_IDS, '请先识别受支持的 ZX300 机型和序列号。')
     old = backup_receipt(work)
     if old and old.get('stage')=='awaiting-device':
         check_same(old['device'], device)
@@ -284,14 +289,27 @@ def backup(work, device, consent):
     phase('系统备份已保存并校验', 1, str(image)); return actual
 
 
-def ensure_stock(d, confirmed):
-    require(d['kind'] in ('stock','stock-candidate','wampy-ready'), '请先恢复受支持的原厂 Sony 2.02；Walkman One、未知固件和现有 Remix 不会直接安装。')
-    if d['kind']=='stock-candidate': require(confirmed, 'USB 信息不足以证明原厂，请先在界面确认已恢复 Sony 2.02。机上仍会核对程序哈希。')
+def ensure_stock(d, confirmed, force=False):
+    if d['kind']=='unknown' and force is True:
+        require(confirmed is True and d.get('mode')=='storage' and d.get('identity') and d.get('model_id') in shared.MODEL_IDS,
+                '手动继续仅适用于已识别机型和序列号的 ZX300 存储模式，且需确认官方 2.02。')
+        event('log', message='用户手动确认官方 2.02：跳过 USB 版本分类，保留机型、原厂程序和接口哈希校验。')
+        return
+    require(d['kind'] in ('stock','stock-candidate','wampy-ready'), '请先恢复受支持的原厂 Sony 2.02；Walkman One、实际程序不匹配和现有 Remix 不会强制覆盖。')
+    if d['kind']=='stock-candidate': require(confirmed is True, '请先确认官方 Sony 2.02。USB revision 不能单独证明系统版本，机上仍会核对程序哈希。')
+
+
+def backup_policy(request):
+    skip=request.get('skip_system_backup') is True
+    require(not skip or request.get('skip_backup_ack') is True, '跳过系统备份需要明确确认：本次不会生成系统区域恢复镜像。')
+    return skip
 
 
 def journal_phase(state):
     stages={'prepared':('已准备 Wampy',.20),'staged':('已校验播放器上的引导文件',.25),'trigger-attempted':('正在进入 Wampy 安装，请勿拔线',.30),'waiting-adb':('等待两次正常启动和自动开启 ADB',.40),'ready':('Wampy / ADB 已就绪',.50),'installing':('备份原始入口并安装 Remix',.65),'installed':('Remix 已安装',.85),'activation-requested':('等待正常启动并验证服务',.92),'verified':('安装完成',1)}
-    if state.get('stage') in stages: phase(*stages[state['stage']])
+    if state.get('stage') in stages:
+        detail='本次已跳过系统区域备份；boot 和 Remix 入口备份已保留。' if state.get('stage')=='verified' and state.get('skip_system_backup') else ''
+        phase(*stages[state['stage']],detail=detail)
 
 
 def finish_adb(work,state,d):
@@ -301,7 +319,7 @@ def finish_adb(work,state,d):
         subprocess.run(d.prefix+['reboot'],check=True,timeout=30); time.sleep(10)
     if state['stage']=='activation-requested':
         shared.wait_activation(d,300); state['stage']='verified';save(work/'windows-session.json',state)
-    phase('安装完成',1,'请在播放器确认触控、声音与网络。电脑和播放器的备份均已保留。')
+    phase('安装完成',1,'请在播放器确认触控、声音与网络。Remix 入口备份已保留。'+('本次已跳过系统区域备份。' if state.get('skip_system_backup') else '系统区域备份也已保留。'))
 
 
 def install(work,request,resume=False):
@@ -321,20 +339,26 @@ def install(work,request,resume=False):
         d=detect(); check_same(state['device'],d)
         finish_adb(work,state,shared.full.FullDevice(d['serial'],str(adb())));return
     require(not resume,'此工作目录没有可继续的安装事务。')
-    d=detect();show_device(d);ensure_stock(d,request.get('stock_confirmed'))
+    skip=backup_policy(request)
+    d=detect();show_device(d);ensure_stock(d,request.get('stock_confirmed'),request.get('force_stock'))
     if d.get('mode')=='adb':
         shared.full.check(shared.full.FullDevice(d['serial'],str(adb())))
-    if backup_receipt(work) and backup_receipt(work).get('stage')=='verified': validate_backup(work,d)
-    else: d=backup(work,d,request.get('driver_consent'))
-    ensure_stock(d,request.get('stock_confirmed'));backupdir=validate_backup(work,d)
+    backupdir=None
+    if skip:
+        phase('已选择跳过系统区域备份', .1, '本次不生成整段系统恢复镜像；Wampy 引导时仍保存 boot，Remix 安装时仍保存入口备份。')
+    else:
+        if not (backup_receipt(work) and backup_receipt(work).get('stage')=='verified'):
+            d=backup(work,d,request.get('driver_consent'))
+        backupdir=validate_backup(work,d)
+    ensure_stock(d,request.get('stock_confirmed'),request.get('force_stock'))
     if d['mode']=='storage':
         prepare_adb_driver(work)
         shared.STATE_OBSERVER=journal_phase
-        shared.run(argparse.Namespace(work_dir=work,drive=d['drive'],stock_backup=backupdir,core=None,adb=str(adb()),timeout=900,apply=True,interactive=False,base='stock'))
+        shared.run(argparse.Namespace(work_dir=work,drive=d['drive'],stock_backup=backupdir,skip_system_backup=skip,manual_stock_override=request.get('force_stock') is True,core=None,adb=str(adb()),timeout=900,apply=True,interactive=False,base='stock'))
     else:
         dev=shared.full.FullDevice(d['serial'],str(adb()));shared.full.check(dev);shared.full.idle(dev)
         full=offline.prepare_full(work,shared.CORE['sha256']);shared.full.install(dev,full,work/'remix-backup',False)
-        state={'schema':1,'stage':'installing','device':d,'bundle_sha256':file_sha(full)};save(adbstate,state)
+        state={'schema':1,'stage':'installing','device':d,'bundle_sha256':file_sha(full),'skip_system_backup':skip,'manual_stock_override':request.get('force_stock') is True};save(adbstate,state)
         phase('备份原始入口并安装 Remix',.65)
         shared.full.install(dev,full,work/'remix-backup',True)
         state['stage']='installed';save(adbstate,state);finish_adb(work,state,dev)

@@ -170,12 +170,14 @@ def run(a):
   for n in ['.wiliwili-zx300','.astrapod-zx300','ZX300-Remix-Backups','ZX300-Remix-Bootstrap-Backup']:
    require(not (root/n).exists(),'An existing Remix/bootstrap environment is present; use its existing updater or resume its setup journal.')
   backup=a.stock_backup
-  if not backup and a.interactive:backup=Path(input('Path to your completed stock/WBRt backup folder: ').strip().strip('"'))
-  require(backup is not None and backup.is_dir() and any(p.is_file() and p.stat().st_size>0 for p in backup.rglob('*')),'An existing stock backup folder is required. This program cannot certify its restorability.')
+  skip_system_backup=getattr(a,'skip_system_backup',False) is True
+  require(not skip_system_backup or base=='stock','Backup skipping is only supported by the stock GUI route')
+  if not backup and not skip_system_backup and a.interactive:backup=Path(input('Path to your completed stock/WBRt backup folder: ').strip().strip('"'))
+  require(skip_system_backup or (backup is not None and backup.is_dir() and any(p.is_file() and p.stat().st_size>0 for p in backup.rglob('*'))),'An existing stock backup folder is required. This program cannot certify its restorability.')
   print('Plan:',MODEL_IDS[mid],drive,base+' -> Wampy v1.14.1 -> Remix -> activation reboot. The upstream updater writes the boot image.')
   if not a.apply:print('Read-only device preflight complete. Add --apply to install.');return
   if a.interactive:require(input('Keep USB connected. Type INSTALL to proceed: ').strip()=='INSTALL','Cancelled')
-  state={'schema':1,'base':base,'stage':'prepared','token':os.urandom(32).hex(),'model':mid,'drive':drive,'usb_serial':identity,'stock_backup':str(backup.resolve()),'bundle_sha256':file_sha(target)}
+  state={'schema':1,'base':base,'stage':'prepared','token':os.urandom(32).hex(),'model':mid,'drive':drive,'usb_serial':identity,'stock_backup':str(backup.resolve()) if backup else None,'skip_system_backup':skip_system_backup,'manual_stock_override':getattr(a,'manual_stock_override',False) is True,'bundle_sha256':file_sha(target)}
   save(journal,state)
  require(a.apply,'Use --apply to resume this transaction; it will never automatically retry a firmware trigger.')
  require(state['bundle_sha256']==file_sha(target),'Prepared full bundle changed')

@@ -29,6 +29,39 @@ class WindowsGUI(unittest.TestCase):
         w.ensure_stock({'kind':'stock-candidate'},True)
         w.ensure_stock({'kind':'stock'},False)
 
+    def test_manual_stock_override_is_limited_to_identified_storage(self):
+        d={'kind':'unknown','mode':'storage','identity':'fixture','model_id':'0x23000004'}
+        with patch.object(w,'event'):
+            w.ensure_stock(d,True,True)
+        for changed in [dict(d,mode='adb'),dict(d,model_id='0x21000001'),dict(d,identity=''),dict(d,kind='walkman-one'),dict(d,kind='walkman-one-markers'),dict(d,kind='installed')]:
+            with self.assertRaises(ValueError):w.ensure_stock(changed,True,True)
+        with self.assertRaises(ValueError):w.ensure_stock(d,False,True)
+        with self.assertRaises(ValueError):w.ensure_stock(d,True,False)
+
+    def test_usb_revision_parser_keeps_transport_version_separate(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(w,'tool',return_value='scsi'),patch.object(w.shared,'model',return_value='0x23000004'),patch.object(w.shared,'usb_serial',return_value='fixture'):
+            for raw,expected,kind in [('Product revision: \r\nProduct sub revision: 0100\r\n','','unknown'),('  Product revision: 0100\r\n','0100','unknown'),('\x1b[32mProduct revision: 2.02\x1b[0m\r\n','2.02','stock-candidate')]:
+                with patch.object(w,'cmd',return_value=raw):
+                    d=w.read_volume(Path(tmp));self.assertEqual(d['revision'],expected);self.assertEqual(d['kind'],kind)
+            with patch.object(w,'cmd',side_effect=ValueError('unsupported inquiry')):
+                d=w.read_volume(Path(tmp));self.assertEqual(d['kind'],'unknown');self.assertEqual(d['identity'],'fixture')
+
+    def test_skip_requires_explicit_ack_before_device_access(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.object(w,'detect') as detect:
+            with self.assertRaises(ValueError):w.install(Path(tmp),{'confirmed':True,'skip_system_backup':True})
+            detect.assert_not_called()
+        self.assertFalse(w.backup_policy({}))
+        self.assertTrue(w.backup_policy({'skip_system_backup':True,'skip_backup_ack':True}))
+
+    def test_skip_and_manual_override_do_not_create_fake_backup(self):
+        d={'kind':'unknown','mode':'storage','identity':'fixture','model_id':'0x23000004','drive':'E:'}
+        with tempfile.TemporaryDirectory() as tmp,patch.object(w,'detect',return_value=d),patch.object(w,'show_device'),patch.object(w,'phase'),patch.object(w,'event'),patch.object(w,'backup') as backup,patch.object(w,'validate_backup') as validate,patch.object(w,'prepare_adb_driver') as driver,patch.object(w.shared,'run') as run:
+            root=Path(tmp)
+            w.install(root,{'confirmed':True,'stock_confirmed':True,'force_stock':True,'skip_system_backup':True,'skip_backup_ack':True})
+            backup.assert_not_called();validate.assert_not_called();driver.assert_called_once()
+            a=run.call_args.args[0];self.assertIsNone(a.stock_backup);self.assertTrue(a.skip_system_backup);self.assertTrue(a.manual_stock_override);self.assertEqual(a.base,'stock')
+            self.assertFalse((root/'system-backup.json').exists())
+
     def test_event_protocol_preserves_firmware_class(self):
         stream=io.StringIO()
         with patch.object(w,'STREAM',stream):w.show_device({'kind':'stock','model':'ZX300'})

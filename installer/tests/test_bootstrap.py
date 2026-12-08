@@ -39,11 +39,12 @@ class Bootstrap(unittest.TestCase):
   with patch.object(w,'command',return_value='List of devices attached\none\tdevice\ntwo\tdevice\n'),patch.object(w.full,'FullDevice') as dev:
    with self.assertRaises(ValueError):w.wait_adb('adb',{},2)
    dev.assert_not_called()
- def orchestration(self,resume=False,trigger_error=False):
+ def orchestration(self,resume=False,trigger_error=False,skip=False):
   out=self.root/'work';out.mkdir();dev=self.root/'volume';dev.mkdir();stock=self.root/'stock';stock.mkdir();(stock/'backup').write_bytes(b'backup')
   target=out/'full.zip';target.write_bytes(b'full')
   a=argparse.Namespace(work_dir=out,drive='E:',stock_backup=stock,core=None,adb='adb',timeout=1,apply=True,interactive=False)
   journal=out/'setup-state.json'
+  if skip:a.base='stock';a.skip_system_backup=True;a.stock_backup=None;a.manual_stock_override=True
   if resume:w.save(journal,{'schema':1,'stage':'trigger-attempted','token':'a'*64,'model':'0x23000004','drive':'E:','bundle_sha256':w.file_sha(target)})
   def stage(root,path,token):
    (dev/w.TOKEN_FILE).write_text(token)
@@ -58,6 +59,9 @@ class Bootstrap(unittest.TestCase):
    with self.assertRaises(ValueError):w.run(a)
   self.assertEqual(calls,[] if resume else ['trigger'])
   self.assertIn(w.load(journal)['stage'],['trigger-attempted','waiting-adb'])
+  if skip:
+   saved=w.load(journal);self.assertIsNone(saved['stock_backup']);self.assertTrue(saved['skip_system_backup']);self.assertTrue(saved['manual_stock_override'])
+ def test_stock_skip_records_policy_without_fake_backup(self):self.orchestration(skip=True)
  def test_trigger_is_journaled_before_usb_write(self):self.orchestration()
  def test_uncertain_trigger_not_repeated(self):self.orchestration(resume=True)
  def test_disconnect_keeps_uncertain_state(self):self.orchestration(trigger_error=True)

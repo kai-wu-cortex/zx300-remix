@@ -21,7 +21,7 @@ from first_install.archive import download, file_sha
 sys.path.insert(0, str(ROOT / 'scripts'))
 from offline_payload import stage_offline
 from windows_gui import stage_gui
-VERSION = '0.5.0'
+VERSION = '0.5.1'
 
 
 def extract_runtime(archive, destination, selected=None):
