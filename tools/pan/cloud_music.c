@@ -51,11 +51,10 @@ static int transfer(void *p,curl_off_t dt,curl_off_t dn,curl_off_t ut,curl_off_t
 {(void)p;(void)dt;(void)dn;(void)ut;(void)un;return cancelled?1:0;}
 static int ui_mode, stream_mode;
 static const char *request_post;
-static int stream_flac;
 static bool last_download_retryable;
 static char stream_path[256], stream_state[272];
 static size_t stream_total, stream_ready_at;
-static int stream_announced;
+static int stream_announced,stream_flac;
 /* Publish only after fflush: the decoder must never read sparse/unwritten bytes. */
 static int publish_stream(size_t available, int status) {
     if(!stream_ready_at && available>=10) {
@@ -416,7 +415,9 @@ int main(int argc,char **argv) {
     /* Linux 3.10 lacks getrandom. Use the kernel CSPRNG only after this boot's
      * persistent seed initialization; never substitute timestamps or rand(). */
     if(access(ROOT "/entropy-ready",R_OK)) { fprintf(stderr,"entropy_needs_seed\n"); return 3; }
+#ifndef CLOUD_HOST_TEST
     mbedtls_platform_dev_random="/dev/urandom";
+#endif
     if(curl_global_init(CURL_GLOBAL_DEFAULT)) return 4;
     int ok=0;
     if(account_cmd)ok=account_command(argv[1],argv[2]);
