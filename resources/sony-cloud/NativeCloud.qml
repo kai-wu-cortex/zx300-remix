@@ -118,33 +118,25 @@ Rectangle {
  function sourceBadgeStyle(quality){
   var q=quality===undefined?(sessionData.sourceQuality||{}):(quality||{}),level=q.level;
   var styles={
-   standard:{label:"标准音质",top:"#33353a",bottom:"#292b30",edge:"#72767d",ink:"#c9ccd1",tier:0},
-   exhigh:{label:"极高音质",top:"#454a52",bottom:"#30343b",edge:"#a5adb9",ink:"#e2e7ef",tier:1},
-   lossless:{label:"无损音质",top:"#49453c",bottom:"#302e29",edge:"#b9aa8d",ink:"#e9dcc3",tier:2},
-   hires:{label:"Hi-Res",top:"#574c36",bottom:"#332d22",edge:"#d5b87e",ink:"#f0d49d",tier:3},
-   jyeffect:{label:"高清环绕声",top:"#51423a",bottom:"#322a26",edge:"#c59f86",ink:"#edd0ba",tier:4},
-   sky:{label:"沉浸环绕声",top:"#464354",bottom:"#2c2936",edge:"#b5a6cd",ink:"#e1d6f2",tier:5},
-   jymaster:{label:"超清母带",top:"#3c382f",bottom:"#20201f",edge:"#e0c58f",ink:"#f5dfaf",tier:6},
-   vivid:{label:"臻音全景声",top:"#ece8e1",bottom:"#c9c7d0",edge:"#fff2d5",ink:"#443c50",tier:7}
+   standard:{label:"标准音质",ink:"#c9ccd1",tier:0},
+   exhigh:{label:"极高音质",ink:"#a9c9ef",tier:1},
+   lossless:{label:"无损音质",ink:"#a8d9c5",tier:2},
+   hires:{label:"Hi-Res",ink:"#f0d49d",tier:3},
+   jyeffect:{label:"高清环绕声",ink:"#edbca5",tier:4},
+   sky:{label:"沉浸环绕声",ink:"#c9b8ed",tier:5},
+   jymaster:{label:"超清母带",ink:"#efb96f",tier:6},
+   vivid:{label:"臻音全景声",ink:"#efc0d5",tier:7}
   };
   if(styles[level])return styles[level];
-  return {label:q.format?q.format.toUpperCase()+" 音源":"音源待确认",top:"#414149",bottom:"#2b2b33",edge:"#676771",ink:"#bdbdc7",tier:0};
+  return {label:q.format?q.format.toUpperCase()+" 音源":"音源待确认",ink:"#bdbdc7",tier:0};
  }
  property var sourceBadge:sourceBadgeStyle()
- // One quiet, compact badge for playback and saved songs. No font icon dependency.
+ // Shared text-only badge: quality changes the text color, not the container.
  Component {id:qualityBadge
-  Rectangle {property var design:parent.badgeStyle;width:132;height:24;radius:12
-   gradient:Gradient {GradientStop {position:0;color:design.top}GradientStop {position:1;color:design.bottom}}
-   border.width:1
-   // Colors in the style table are strings; resolve through a typed property.
-   property color rim:design.edge
-   border.color:Qt.rgba(rim.r,rim.g,rim.b,0.55)
+  Rectangle {property var design:parent.badgeStyle;width:132;height:24;radius:5
+   color:"#292a2f";border.width:1;border.color:"#494b53"
    Accessible.role:Accessible.StaticText;Accessible.name:"实际音源："+design.label
-   Rectangle {x:12;y:1;width:108;height:1;color:design.ink;opacity:design.tier>=3?0.24:0.10}
-   Item {objectName:parent.parent.objectName+"Icon";x:12;y:6;width:14;height:12
-    Repeater {model:[4,8,12,8,4];Rectangle {x:index*3;y:(12-modelData)/2;width:1.5;height:modelData;radius:0.75;color:design.ink;opacity:index===2?1:0.78}}
-   }
-   Text {objectName:parent.parent.objectName+"Text";x:32;y:0;width:88;height:24;verticalAlignment:Text.AlignVCenter;horizontalAlignment:Text.AlignHCenter;font.family:app.uiFont;font.pixelSize:14;font.bold:true;color:design.ink;text:design.label}
+   Text {objectName:parent.parent.objectName+"Text";x:8;y:0;width:116;height:24;verticalAlignment:Text.AlignVCenter;horizontalAlignment:Text.AlignHCenter;font.family:app.uiFont;font.pixelSize:14;font.bold:true;color:design.ink;text:design.label}
   }
  }
  function headphoneStatus(){
