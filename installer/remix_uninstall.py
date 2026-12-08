@@ -15,6 +15,7 @@ import firmware
 from first_install import offline
 from first_install.archive import file_sha
 from first_install.layout import WAMPY, APPCFG, WAMPY_SHA256, ROOTS, SYSTEM_FILES
+from first_install.services import stop_wampy_script
 from remix import B, require
 
 UPG_HASH = {'stock':'13576cf1246c33c80b6d44c95fb43f7b9260b99be8e152fd957517f03c4a516d',
@@ -191,6 +192,9 @@ mounted=0
 cleanup() { rc=$?; trap - EXIT HUP INT TERM; $B sync; if test "$mounted" = 1; then $B mount -o remount,ro /system || rc=1; fi; exit "$rc"; }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
+'''
+    text+=stop_wampy_script()
+    text+='''
 $B mount -o remount,rw /system
 mounted=1
 '''

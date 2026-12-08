@@ -104,6 +104,7 @@ class Transactions(unittest.TestCase):
    for n in ['data','contents','tmp','system/vendor/sony/lib','proc/asound/card0/pcm0p/sub0']: (r/n).mkdir(parents=True,exist_ok=True)
    (r/'proc/cmdline').write_text('icx_pm_helper.icx_modelid='+('0x10000000' if bad_model else '0x23000006')+' rest\n')
    (r/'proc/asound/card0/pcm0p/sub0/status').write_text('closed\n')
+   (r/'init.wampy.rc').write_text('service wampy /bin/logwrapper '+str(r)+'/'+l.WAMPY+'\n  oneshot\n')
    for n,data in [(l.WAMPY,b'original-wampy'),(l.APPCFG,b'name: HgrmMediaPlayerApp\ncommand: HgrmMediaPlayerApp\n')]:
     p=r/n;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
    original={n:(r/n).read_bytes() for n in l.ORIGINALS}
@@ -115,10 +116,11 @@ class Transactions(unittest.TestCase):
    def run(rollback=False):
     with patch.object(t,'HASHES',{}),patch.object(t,'RADIO_MD5',{}),patch.object(t,'WAMPY_SHA256',a.sha(b'original-wampy')):s=t.script('/contents/stage','/contents/backup',m,rollback)
     s=s.replace(t.B,'__BB__').replace('/payload/system','/payload/__SYSREL__').replace('/payload/contents','/payload/__CONTREL__')
-    mapping={p:'__PATH'+str(i)+'__' for i,p in enumerate(['/system','/contents','/data','/proc','/tmp'])}
+    mapping={p:'__PATH'+str(i)+'__' for i,p in enumerate(['/system','/contents','/data','/proc','/tmp','/init.wampy.rc'])}
     for p,k in mapping.items():s=s.replace(p,k)
     for p,k in mapping.items():s=s.replace(k,str(r)+p)
     s=s.replace('__BB__',str(bb)).replace('__SYSREL__','system').replace('__CONTREL__','contents');env=dict(os.environ,MOCK_ROOT=str(r))
+    s='getprop() { test "$1" = init.svc.wampy; echo stopped; }\n'+s
     if fail and not rollback:env['FAIL_AT']=str(r/l.WAMPY)
     return subprocess.run(['sh','-c',s],capture_output=True,text=True,env=env)
    result=run();self.assertEqual(result.returncode==0,not(fail or bad_model),result.stdout+result.stderr)

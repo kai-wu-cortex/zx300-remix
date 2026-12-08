@@ -161,16 +161,18 @@ class RemovalTransaction(unittest.TestCase):
             for p,data in [(u.WAMPY,b'wrapper'),(u.APPCFG,b'command: ZX300NativeUI\n'),('proc/cmdline',b'icx_pm_helper.icx_modelid=0x23000004 rest\n'),('proc/asound/card0/pcm0p/sub0/status',b'closed\n')]:
                 f=root/p;f.parent.mkdir(parents=True,exist_ok=True);f.write_bytes(data)
             (root/'tmp').mkdir();(root/'data').mkdir(exist_ok=True)
+            (root/'init.wampy.rc').write_text('service wampy /bin/logwrapper '+str(root)+'/'+u.WAMPY+'\n  oneshot\n')
             samples={}
             for src,dest in u.archive_paths(token):
                 p=root/src.lstrip('/');p.parent.mkdir(parents=True,exist_ok=True)
                 p.mkdir();(p/'fixture').write_bytes(('private '+src).encode());samples[src]=(dest,(p/'fixture').read_bytes())
             bb=root/'busybox';bb.write_text(BB);bb.chmod(0o755)
             script=u.removal_script(token,hashes).replace(u.B,'__BB__')
-            mappings={p:'__P'+str(i)+'__' for i,p in enumerate(['/system','/contents','/data','/proc','/tmp'])}
+            mappings={p:'__P'+str(i)+'__' for i,p in enumerate(['/system','/contents','/data','/proc','/tmp','/init.wampy.rc'])}
             for p,k in mappings.items():script=script.replace(p,k)
             for p,k in mappings.items():script=script.replace(k,str(root)+p)
             script=script.replace('__BB__',str(bb));env=dict(os.environ,MOCK_ROOT=str(root))
+            script='getprop() { test "$1" = init.svc.wampy; echo stopped; }\n'+script
             if fail:env['FAIL_AT']=str(root/samples['/data/rockbox-zx300'][0].lstrip('/'))
             result=subprocess.run(['sh','-c',script],capture_output=True,text=True,env=env)
             self.assertEqual(result.returncode==0,not fail,result.stdout+result.stderr)
