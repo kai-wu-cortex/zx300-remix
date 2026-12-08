@@ -1,12 +1,12 @@
 # 卸载 Remix 并恢复 Sony 原厂启动
 
-Windows 图形安装器 v0.5.5 为已经安装 Remix 的 ZX300 提供 **卸载恢复原厂**。无需输入命令，匹配的 Wampy 卸载包已内置并校验。
+Windows 图形安装器 v0.5.6 为已经安装 Remix 的 ZX300 提供 **卸载恢复原厂**。无需输入命令，匹配的 Wampy 卸载包已内置并校验。
 
 此流程移除 Remix 的活动程序和入口，再调用上游 Wampy 卸载器还原本机保存的 Sony 文件及启动配置。**它不是 Sony 签名整机固件，也不重刷所有分区。** 原来使用 Walkman One 的设备还需要对应 StockRevert；不能把卸载 Wampy 等同于已经恢复官方固件。
 
 ## 操作步骤
 
-1. 完整解压 [v0.5.5 Windows 安装包](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.5.5)，双击 `ZX300-Remix-Installer.exe`。保留原工作目录；没有原电脑目录的早期版本也可检查，但仍必须具备可验证的机上原始文件。
+1. 完整解压 [v0.5.6 Windows 安装包](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.5.6)，双击 `ZX300-Remix-Installer.exe`。保留原工作目录；没有原电脑目录的早期版本也可检查，但仍必须具备可验证的机上原始文件。
 2. 连接同一台 ZX300，开启 root ADB，退出 AstraPod / wiliwili，停止播放。ADB 和大容量存储可同时被检测，开始写入前必须关闭大容量存储、保留 ADB。
 3. 检测为“已有 Remix”后，勾选设备操作确认，点击 **卸载恢复原厂**，阅读并确认范围。官方 2.02 和 Walkman One 的卸载包分别选择，不混用。
 4. 向导校验物理机型、接口和原文件，保存 boot 与入口备份，归档 Remix 程序、账号、缓存和旧安装记录，然后启动匹配的 Wampy 卸载包。保持供电，等待上游流程的两次启动；ADB 可能关闭。

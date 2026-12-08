@@ -2,7 +2,7 @@
 from .layout import ROOTS,SYSTEM_FILES,WAMPY,APPCFG,HASHES,WAMPY_SHA256,RADIO_MD5
 B='/system/xbin/busybox'
 
-def script(stage,backup,manifest,rollback=False):
+def script(stage,backup,manifest,rollback=False,preflight=""):
  # stage/backup are generated hexadecimal transaction identifiers by the host.
  pre=f'''#!/system/xbin/busybox sh
 set -eu
@@ -81,6 +81,7 @@ success=1
 echo ZXREMIX_ROLLBACK_COMPLETE_REBOOT_REQUIRED
 '''
   return pre
+ pre+=preflight
  pre+='''test ! -e "$STATE"
 cd "$STAGE"
 $B sha256sum -c payload.sha256

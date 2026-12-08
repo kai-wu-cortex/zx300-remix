@@ -54,7 +54,7 @@ internal sealed class InstallerForm : Form {
     void Build() {
         var side=new Panel{Dock=DockStyle.Left,Width=224,BackColor=ink,Padding=new Padding(26,28,20,24)};Controls.Add(side);
         var brand=TextLabel("ZX300\nREMIX",24,Color.White,true);brand.Bounds=new Rectangle(26,25,174,96);side.Controls.Add(brand);
-        var version=TextLabel("WINDOWS 安装向导\n0.5.5 · 完整离线",9,Color.FromArgb(152,180,185));version.Bounds=new Rectangle(28,124,170,55);side.Controls.Add(version);
+        var version=TextLabel("WINDOWS 安装向导\n0.5.6 · 完整离线",9,Color.FromArgb(152,180,185));version.Bounds=new Rectangle(28,124,170,55);side.Controls.Add(version);
         string[] steps={"01  识别设备与固件","02  备份当前系统","03  安装 Wampy / ADB","04  安装 Remix","05  重启与启动检查"};
         for(int i=0;i<steps.Length;i++){var l=TextLabel(steps[i],10,i==0?Color.FromArgb(116,228,193):Color.FromArgb(203,214,220),i==0);l.Bounds=new Rectangle(26,224+i*54,180,45);side.Controls.Add(l);stepLabels.Add(l);}
         var hint=TextLabel("无需输入命令\n\n备份和安装记录始终保留。\n需要按键或重连时，\n向导会显示具体操作。",9,Color.FromArgb(164,184,193));hint.Bounds=new Rectangle(26,542,180,170);side.Controls.Add(hint);
@@ -115,7 +115,7 @@ internal sealed class InstallerForm : Form {
     }
     void ConfirmStart(string action){
         if(action=="uninstall-stock"&&!confirmed.Checked){MessageBox.Show(this,"请先勾选设备操作确认。","卸载恢复",MessageBoxButtons.OK,MessageBoxIcon.Information);return;}
-        string text=action=="uninstall-stock"?"卸载 Remix 并恢复 Sony 启动：先校验本机原始入口，备份 boot，归档应用、账号、缓存和旧事务，再运行内置匹配的 Wampy 卸载包。升级会经过两次启动，期间请勿拔线。\n\n若基础固件是 Walkman One，随后仍需使用对应 StockRevert。缺少可靠备份时停止，不会猜测原厂文件。此操作不是整机分区镜像重刷。\n\n卸载后的数据保留在归档，重新安装不会自动导入。继续？":action=="confirm-stock-restored"?"请确认：播放器已正常进入 Sony，系统信息为官方 2.02，Remix 入口已消失，HOLD 不再启动 Wampy；如曾使用 Walkman One，已完成对应 StockRevert。\n\nADB 可用时检查系统文件；只有存储连接时记录你的人工确认，不会声称已校验整机固件。继续？":action=="rollback"?"恢复安装 Remix 前的 Wampy/Sony 入口。账号和媒体缓存保留；这不是整机恢复原厂。继续？":action=="resume"?"使用所选工作目录中的原事务继续。不会重新发送不确定的刷写指令。继续？":action=="backup"?"读取约 2.68 GiB 的系统恢复备份，不含完整音乐库。向导将提示按键进入备份模式。继续？":"开始备份当前系统，然后安装 Wampy、自动开启 USB ADB 并安装 Remix。需要按实体键时会提示，升级过程中请勿拔线。继续？";
+        string text=action=="uninstall-stock"?"卸载 Remix 并恢复 Sony 启动：先校验本机原始入口，备份 boot，归档应用、账号、缓存和旧事务，再运行内置匹配的 Wampy 卸载包。升级会经过两次启动，期间请勿拔线。\n\n若基础固件是 Walkman One，随后仍需使用对应 StockRevert。缺少可靠备份时停止，不会猜测原厂文件。此操作不是整机分区镜像重刷。\n\n卸载后的数据保留在归档，重新安装不会自动导入。继续？":action=="confirm-stock-restored"?"请确认：播放器已正常进入 Sony，系统信息为官方 2.02，Remix 入口已消失，HOLD 不再启动 Wampy；如曾使用 Walkman One，已完成对应 StockRevert。\n\nADB 可用时检查系统文件；只有存储连接时记录你的人工确认，不会声称已校验整机固件。继续？":action=="rollback"?"恢复安装 Remix 前的 Wampy/Sony 入口。账号和媒体缓存保留；这不是整机恢复原厂。继续？":action=="resume"?"使用所选工作目录中的原事务继续。若 Remix 脚本在写入前退出，将核对同一设备、入口备份及已暂存文件，再继续安装；不会重刷 Wampy。部分写入或证据不完整时停止，保留记录。完成后正常重启一次。继续？":action=="backup"?"读取约 2.68 GiB 的系统恢复备份，不含完整音乐库。向导将提示按键进入备份模式。继续？":"开始备份当前系统，然后安装 Wampy、自动开启 USB ADB 并安装 Remix。需要按实体键时会提示，升级过程中请勿拔线。继续？";
         if(action=="install") {
             if(forceStock.Checked)text="已手动确认官方 2.02，将跳过 USB 版本识别。机型、原厂程序及接口哈希仍会检查。\n\n"+text;
             if(skipBackup.Checked)text="本次跳过系统区域备份，不读取整段系统恢复镜像。仅保留 boot 和 Remix 入口备份，无法替代完整系统恢复。\n\n安装 Wampy、自动开启 ADB 并安装 Remix；升级中请勿拔线。继续？"+(forceStock.Checked?"\n\n同时按手动确认的官方 2.02 继续。":"");

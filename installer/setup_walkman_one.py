@@ -83,7 +83,7 @@ def overlay(destination,base="walkman-one"):
    data=(HERE/'bootstrap'/source).read_bytes();m=tarfile.TarInfo(name);m.size=len(data);m.mode=0o755
    tar.addfile(m,io.BytesIO(data))
 
-def prepare(out,core,base="walkman-one"):
+def prepare_payload(out,core):
  cache=out/'downloads';cache.mkdir(exist_ok=True)
  if offline.enabled():
   if core:require(file_sha(core)==CORE['sha256'],'Core does not match this release')
@@ -92,6 +92,11 @@ def prepare(out,core,base="walkman-one"):
   core=Path(core) if core else download(CORE['url'],CORE['sha256'],cache)
   require(file_sha(core)==CORE['sha256'],'This bootstrap requires the pinned core package for this release')
   target=prepare_cached(core,out,cache)
+ return target
+
+def prepare(out,core,base="walkman-one"):
+ target=prepare_payload(out,core)
+ cache=out/'downloads'
  lock=json.loads((HERE/'first_install/bootstrap.lock.json').read_text())[base]
  for role in ['install','uninstall']:
   s=lock[role];src=download(s['url'],s['sha256'],cache)
@@ -164,7 +169,8 @@ def run(a):
  require(base in ('stock','walkman-one'),'Invalid base')
  if state:require(state.get('base','walkman-one')==base,'This journal belongs to a different firmware route; preserve it for recovery')
  if state and state['stage']=='verified':print('This setup already completed. No changes made.');return
- target,tool=prepare(out,a.core,base)
+ if state and state['stage']=='installing':target=prepare_payload(out,a.core);tool=None
+ else:target,tool=prepare(out,a.core,base)
  if not state:
   root=volume(a.drive,base);drive=str(root)[:2];mid=model(tool,drive)
   identity=usb_serial(tool,drive)
@@ -208,7 +214,16 @@ def run(a):
   full.install(d,target,out/'remix-backup',True)
   state['stage']='installed';save(journal,state)
  elif state['stage']=='installing':
-  raise ValueError('Remix install was interrupted. Use first_install.py rollback with this work directory/remix-backup. Do not reflash Wampy.')
+  require(state.get('serial'),'Original ADB identity is missing; retain the transaction')
+  d=full.FullDevice(state['serial'],a.adb)
+  require(d.shell('cat /contents/'+TOKEN_FILE)==state['token'],'Different player/token')
+  require(full.check(d,False)==state['model'],'Different physical model')
+  boot=out/'bootstrap-backup'/'boot-before.img'
+  require(boot.is_file() and not boot.is_symlink() and boot.stat().st_size==16777216,'Original 16 MiB boot backup is required for bootstrap continuation')
+  remote='/contents/ZX300-Remix-Bootstrap-Backup/'+state['token']+'/boot-before.img'
+  require(d.shell(full.B+' sha256sum '+remote).split()[0]==file_sha(boot),'Original boot backup differs from player')
+  full.resume_install(d,target,out/'remix-backup',True)
+  state['stage']='installed';save(journal,state)
  if state['stage']=='installed':
   d=full.FullDevice(state['serial'],a.adb)
   require(d.shell('cat /contents/'+TOKEN_FILE)==state['token'],'Different player')

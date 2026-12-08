@@ -379,9 +379,17 @@ def install(work,request,resume=False):
         return
     if adbstate.exists():
         state=json.loads(adbstate.read_text(encoding='utf-8'))
-        require(state['stage'] in ('installed','activation-requested','verified'), '上次写入未完成，请用“回退 Remix”，不要覆盖安装。')
+        require(state.get('schema')==1 and state['stage'] in ('installing','installed','activation-requested','verified'), '未知安装阶段，请保留原事务。')
         d=detect(); check_same(state['device'],d)
-        finish_adb(work,state,shared.full.FullDevice(d['serial'],str(adb())));return
+        require(d.get('mode')=='adb','继续安装需要同一播放器的 ADB 连接。')
+        dev=shared.full.FullDevice(d['serial'],str(adb()))
+        if state['stage']=='installing':
+            full=offline.prepare_full(work,shared.CORE['sha256'])
+            require(file_sha(full)==state['bundle_sha256'],'原事务完整包摘要不一致，请保留原文件。')
+            phase('核验中断事务后继续安装',.65,'核对同一设备、原始入口与已暂存文件；不重刷 Wampy，不清除旧记录。')
+            shared.full.resume_install(dev,full,work/'remix-backup',True)
+            state['stage']='installed';save(adbstate,state)
+        finish_adb(work,state,dev);return
     require(not resume,'此工作目录没有可继续的官方安装事务。已有 Remix 请完整检查，或选择含 remix-backup 的原工作目录做回退预检。')
     skip=backup_policy(request)
     d=detect();show_device(d);ensure_stock(d,request.get('stock_confirmed'),request.get('force_stock'))

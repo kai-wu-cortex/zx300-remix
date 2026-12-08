@@ -6,6 +6,7 @@ from first_install.archive import inspect,assemble,download,file_sha
 from first_install import offline
 from first_install.layout import MODEL_IDS,HASHES,ROOTS,SYSTEM_FILES,ORIGINALS,WAMPY,APPCFG,WAMPY_SHA256,RADIO_MD5
 from first_install.transaction import script
+from device_text import write_lf
 from remix import Device,B,require
 HERE=Path(__file__).resolve().parent
 
@@ -97,7 +98,7 @@ def install(d,bundle,backup_dir,apply):
     add('payload/'+n,z.read('payload/'+n),s['mode']);sums.append(s['sha256']+'  payload/'+n+'\n')
    add('payload.sha256',''.join(sums).encode())
    add('receipt.json',json.dumps(receipt).encode())
-  tx=tmp/'transaction.sh';tx.write_text(script(stage,remote_backup,m))
+  tx=tmp/'transaction.sh';write_lf(tx,script(stage,remote_backup,m))
   d.shell(B+' mkdir -m 700 '+stage)
   d.push(tarpath,stage+'/stage.tar.gz');d.push(tx,stage+'/transaction.sh')
   expected=file_sha(tarpath);txhash=file_sha(tx)
@@ -111,6 +112,10 @@ def install(d,bundle,backup_dir,apply):
  d.shell(B+' rm -rf '+stage)
  print('Full installation complete. Backups retained on computer and player. Reboot normally to activate.')
  print('Emergency bypass: create an empty ZX300_REMIX_DISABLE file at internal storage root.')
+
+def resume_install(d,bundle,backup_dir,apply):
+ from first_install.recovery import resume
+ return resume(d,bundle,backup_dir,apply,check,storage_ready,idle)
 
 def rollback(d,backup_dir,apply):
  model=check(d,False);storage_ready(d);root=Path(backup_dir);receipt=json.loads((root/'receipt.json').read_text())
@@ -126,7 +131,7 @@ def rollback(d,backup_dir,apply):
  idle(d)
  stage='/contents/.zx300-remix-rollback-'+os.urandom(8).hex();d.shell(B+' mkdir -m 700 '+stage)
  with tempfile.TemporaryDirectory() as tmp:
-  tx=Path(tmp)/'rollback.sh';tx.write_text(script(stage,remote,{},True));d.push(tx,stage+'/rollback.sh')
+  tx=Path(tmp)/'rollback.sh';write_lf(tx,script(stage,remote,{},True));d.push(tx,stage+'/rollback.sh')
   d.shell('test "$('+B+' sha256sum '+stage+'/rollback.sh | '+B+' cut -d " " -f1)" = '+file_sha(tx))
   result=d.shell(B+' sh '+stage+'/rollback.sh');require('ZXREMIX_ROLLBACK_COMPLETE' in result,'Rollback incomplete')
  d.shell(B+' rm -rf '+stage)
@@ -161,6 +166,7 @@ def main():
  a=sub.add_parser('prepare');a.add_argument('--base',choices=['stock','walkman-one'],required=True,help='stock: factory Sony ZX300 (recommended); walkman-one: only if already installed');a.add_argument('--core',type=Path,help='Only required for a source checkout; release ZIP includes the complete payload');a.add_argument('--out',type=Path,required=True);a.add_argument('--cache',type=Path,default=Path.home()/'.cache/zx300-remix')
  sub.add_parser('doctor')
  a=sub.add_parser('install');a.add_argument('bundle',type=Path);a.add_argument('--backup-dir',type=Path,required=True);a.add_argument('--apply',action='store_true')
+ a=sub.add_parser('resume-install');a.add_argument('bundle',type=Path);a.add_argument('--backup-dir',type=Path,required=True);a.add_argument('--apply',action='store_true')
  a=sub.add_parser('rollback');a.add_argument('--backup-dir',type=Path,required=True);a.add_argument('--apply',action='store_true')
  sub.add_parser('verify')
  a=p.parse_args()
@@ -168,6 +174,7 @@ def main():
  d=FullDevice(a.serial,a.adb)
  if a.action=='doctor':check(d)
  elif a.action=='install':install(d,a.bundle,a.backup_dir,a.apply)
+ elif a.action=='resume-install':resume_install(d,a.bundle,a.backup_dir,a.apply)
  elif a.action=='rollback':rollback(d,a.backup_dir,a.apply)
  else:
   check(d,False)

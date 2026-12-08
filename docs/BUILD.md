@@ -51,7 +51,7 @@ Release 附有应用对应源码快照、BTstack/cJSON/curl/mbedTLS、ALSA 源�
 
 对应源码包包含 BTstack 的 `3rd-party/bluedroid` SBC 编码器，保留上游版权声明。先提交运行源码并生成 core，再将其 SHA256 写入安装器后提交分发元数据；禁止在更新 SHA256 后重打不同来源的同名 core。全部附件构建后统一生成 SHA256SUMS。
 
-## 离线安装包（Windows v0.5.5，Mac / CLI v0.4.2）
+## 离线安装包（Windows v0.5.6，Mac / CLI v0.4.2）
 
 `python3 scripts/package_windows.py`、`python3 scripts/package_macos.py` 和 `python3 scripts/package_installer_tools.py` 在发布构建时调用 `scripts/offline_payload.py`，从锁定来源组装完整包；默认缓存为 `build/first-install/assembly-cache`。只有构建机需要联网。缓存中的每个输入仍校验 SHA256，预组装包必须匹配当前核心、全部文件和运行库锁。发布安装器设置 `offline-required` 标记，准备过程禁止网络回退。
 

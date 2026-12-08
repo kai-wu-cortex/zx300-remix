@@ -2,6 +2,7 @@
 """ZX300 Remix: allowlisted, reversible UI updates for an existing r15 port.
 No root exploits, partition writes, account imports or firmware images.
 """
+from device_text import write_lf
 from pathlib import Path
 import argparse, hashlib, json, os, re, shlex, subprocess, sys, tempfile, time, zipfile
 BASE = '/system/vendor/rockbox-zx300'
@@ -184,9 +185,9 @@ def install(d, payload, apply):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         for n,data in payload.items(): (tmp/n).write_bytes(data)
-        (tmp/'transaction.sh').write_text(transaction(stage, backup))
+        write_lf(tmp/'transaction.sh',transaction(stage, backup))
         sums = ''.join(sha((tmp/n).read_bytes()) + '  ' + n + '\n' for n in list(payload) + ['transaction.sh'])
-        (tmp/'SHA256SUMS').write_text(sums)
+        write_lf(tmp/'SHA256SUMS',sums)
         for p in tmp.iterdir(): d.push(p, stage + '/' + p.name)
         result = d.shell(B + ' sh ' + stage + '/transaction.sh')
         require('ZXREMIX_TRANSACTION_OK' in result, 'Missing completion marker; inspect backup before retrying')
