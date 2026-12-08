@@ -115,8 +115,9 @@ class WindowsGUI(unittest.TestCase):
         dev=Mock();dev.shell.return_value='/tmp/zx300-launcher.pid\n/tmp/zx300-wiliwili/pid'
         with tempfile.TemporaryDirectory() as tmp,patch.object(w,'detect',return_value=d),patch.object(w,'show_device'),patch.object(w.shared.full,'FullDevice',return_value=dev),patch.object(w.shared.full,'check'),patch.object(w.shared,'wait_activation') as wait,patch.object(w.maintenance,'bundled_manifest',return_value=({'files':{}},'a'*64)),patch.object(w.maintenance,'compare_payload',return_value={'complete':True,'matched':912,'expected':912}),patch.object(w.maintenance,'backup_report',return_value={'system_region':'verified-current-device'}),patch.object(w.maintenance,'rollback_preflight',return_value={'passed':True,'reason':'ok'}),patch.object(w.maintenance,'file_digest',return_value=None),patch.object(w.maintenance,'space_report',return_value={}):
             root=Path(tmp);w.check_existing(root)
-            report=json.loads((root/'existing-remix-check.json').read_text());self.assertTrue(report['read_only']);self.assertEqual(report['findings'],[])
+            report=json.loads((root/'existing-remix-check.json').read_text(encoding='utf-8'));self.assertTrue(report['read_only']);self.assertEqual(report['findings'],[])
             self.assertEqual(report['install_state'],'legacy');wait.assert_not_called();dev.push.assert_not_called()
+            self.assertIn('本次未安装、修复、回退或重启播放器。',(root/'existing-remix-check.txt').read_text(encoding='utf-8-sig'))
             for call in dev.shell.call_args_list:
                 for mutation in ('reboot','rm ','cp ','kill -9','mount '):self.assertNotIn(mutation,call.args[0])
 
