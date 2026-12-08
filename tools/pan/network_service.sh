@@ -34,7 +34,7 @@ if test "$1" = scan; then
     status scanning
     "$BASE/client" --scan > "$ROOT/scan.log" 2>&1 &
     child=$!;echo "$child $($B awk '{print $22}' /proc/$child/stat)" > "$session/child"
-    wait "$child" || exit 4
+    wait "$child" || { echo bluetooth_scan_failed >&2; exit 4; }
     $B sed -n 's/^device=//p' "$ROOT/scan.log"
     exit 0
 fi

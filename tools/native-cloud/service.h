@@ -4,6 +4,7 @@
  */
 #include "cJSON.h"
 #include "qrcodegen.h"
+#include "headphone_name.h"
 #ifndef NROOT
 #define NROOT "/tmp/zx300-native-cloud"
 #endif
@@ -292,6 +293,7 @@ static void native_qr(const char*text){
  native.qr_bits[n*n]=0;native.qr_size=n;
 }
 static const char*native_error(const char*s){
+ if(strstr(s,"bluetooth_scan_failed"))return "蓝牙搜索未完成，请确认耳机处于配对状态后重试";
  if(strstr(s,"audio_range_rejected"))return "音源不支持续传，请重新播放当前歌曲";
  if(strstr(s,"audio_checksum_mismatch"))return "歌曲下载校验失败，请重新下载";
  if(strstr(s,"insufficient_cache_space"))return "存储空间不足，请清理播放缓存";
@@ -400,6 +402,8 @@ static cJSON*native_state(void){
  cJSON_AddBoolToObject(j,"panAudioAvailable",access(BASE "/network/client-audio",X_OK)==0);
  char audio_status[80];native_line("/tmp/zx300-pan-r22/audio-status",audio_status,sizeof(audio_status));audio_status[strcspn(audio_status," ")]=0;
  cJSON_AddStringToObject(j,"panAudioStatus",native_pan_audio()&&native_pan_owned()?audio_status:"");
+ char headphone[256];headphone_name("/data/rockbox-zx300/network/headphone","/data/rockbox-zx300/network/headphone-info","/tmp/zx300-pan-r22/scan.log",headphone,sizeof(headphone));
+ cJSON_AddStringToObject(j,"headphoneName",headphone);
  cJSON_AddBoolToObject(j,"active",native.active);cJSON_AddBoolToObject(j,"hold",native.hold);cJSON_AddBoolToObject(j,"busy",native.jobs[0].pid!=0||native.output_resume);cJSON_AddBoolToObject(j,"outputSwitching",native.output_resume);cJSON_AddBoolToObject(j,"audioReconnecting",native.output_resume&&native.reconnect_deadline!=0);
  cJSON_AddBoolToObject(j,"downloadRecovering",native.download_recovering);cJSON_AddNumberToObject(j,"downloadAttempt",native.download_attempt);
  cJSON_AddBoolToObject(j,"thumbnailBusy",native.jobs[4].pid!=0);cJSON_AddStringToObject(j,"thumbnailId",native.thumb_id);cJSON_AddNumberToObject(j,"thumbnailRevision",native.thumb_revision);

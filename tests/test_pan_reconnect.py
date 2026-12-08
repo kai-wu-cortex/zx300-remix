@@ -77,8 +77,14 @@ connect_attempt(){ attempts=$((attempts+1)); if test "$attempts" -eq 5; then tou
    self.assertFalse((state/'headphone').exists())
    (state/'phone').write_text('00:11:22:33:44:55')
    self.assertEqual(call('select-headphone','00:11:22:33:44:55').returncode,2)
+   (run/'scan.log').write_text('device=00:11:22:33:44:66 name=HUAWEI FreeBuds 5\n')
    self.assertEqual(call('select-headphone','00:11:22:33:44:66').returncode,0)
    self.assertEqual((state/'headphone').read_text().strip(),'00:11:22:33:44:66')
+   self.assertEqual((state/'headphone-info').read_text().splitlines(),['00:11:22:33:44:66','HUAWEI FreeBuds 5'])
+   # Reselecting the same device must not suspend a working PAN session.
+   (state/'pan-audio').touch();(run/'lock').mkdir()
+   self.assertEqual(call('select-headphone','00:11:22:33:44:66').returncode,0)
+   (run/'lock').rmdir();(state/'pan-audio').unlink()
    for verb in ['resume','connect','scan']:
     result=call(verb);self.assertEqual(result.returncode,5);self.assertIn('sony_audio_active',result.stderr)
    self.assertEqual(call('audio','wired').returncode,0);self.assertFalse((state/'sony-audio').exists())

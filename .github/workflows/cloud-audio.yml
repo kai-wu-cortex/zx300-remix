@@ -1,0 +1,34 @@
+name: Cloud audio and Bluetooth checks
+on:
+  push:
+    paths: ['resources/sony-cloud/**', 'tools/native-cloud/**', 'tools/pan/**', 'tests/test_pan*.py', 'tests/test_headphone_name.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
+  pull_request:
+    paths: ['resources/sony-cloud/**', 'tools/native-cloud/**', 'tools/pan/**', 'tests/test_pan*.py', 'tests/test_headphone_name.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
+permissions:
+  contents: read
+jobs:
+  cloud-audio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y qtdeclarative5-dev-tools qml-module-qttest qml-module-qtquick2 qml-module-qtquick-window2 fonts-noto-cjk xvfb
+      - run: |
+          python scripts/prepare_audio_test_deps.py
+          python -m unittest discover -s tests -p test_headphone_name.py -v
+          python -m unittest discover -s tests -p test_pan_scan_completion.py -v
+          python -m unittest discover -s tests -p test_pan_reconnect.py -v
+      - name: Native status and playback regression
+        run: |
+          cc -std=c11 -O1 -Wall -Wextra -Wno-misleading-indentation -Ibuild/audio-test-deps tools/native-cloud/test_service.c build/audio-test-deps/cJSON.c build/audio-test-deps/qrcodegen.c -lm -lrt -o build/test-service
+          sudo install -d -m 777 /data/rockbox-zx300/network /contents/.astrapod-zx300/cloud
+          build/test-service
+      - name: Qt 5 interaction regression
+        env:
+          QT_QUICK_BACKEND: software
+          QML_XHR_ALLOW_FILE_READ: '1'
+        run: xvfb-run -a /usr/lib/qt5/bin/qmltestrunner -input tools/native-cloud/tests
