@@ -58,9 +58,48 @@ class Uninstall(unittest.TestCase):
                 with self.assertRaises(ValueError):u.run(root,{'confirmed':True,'uninstall_ack':True},lambda:{'mode':'adb','kind':'installed','serial':'fixture'},lambda:'adb',Mock())
                 command.assert_not_called();self.assertEqual(u.load(root/'uninstall-state.json')['stage'],'removing')
 
+    def test_official_202_uninstall_preflight_checks_current_and_original(self):
+        for sha in (u.firmware.ZX300_202_SHA256,'a'*64):
+            with tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);upg=root/'test.upg';upg.write_bytes(b'fixture')
+                d=Mock();d.prefix=['adb','-s','fixture']
+                def shell(command):
+                    if 'md5sum' in command:return u.firmware.ZX300_202_MD5+'  app'
+                    if 'sha256sum' in command:return sha+'  app'
+                    if 'df -k' in command:return '262144'
+                    return ''
+                d.shell.side_effect=shell
+                with patch.object(u.shared.full,'check',return_value='0x23000004'),patch.object(u.shared.full,'storage_ready'),patch.object(u.shared.full,'idle'),patch.object(u,'exists',side_effect=lambda dev,p:p=='/contents/DevIcon.fil'),patch.object(u,'digest',return_value='d'*64),patch.object(u,'originals',return_value=({'wampy':'b'*64,'appcfg':'c'*64},'fixture')),patch.object(u,'package',return_value=upg) as package:
+                    if sha==u.firmware.ZX300_202_SHA256:
+                        result=u.preflight(d,root);self.assertEqual(result['base'],'stock')
+                        self.assertTrue(any('sha256sum '+u.firmware.PLAYER+'_vendor' in c.args[0] for c in d.shell.call_args_list))
+                    else:
+                        with self.assertRaises(ValueError):u.preflight(d,root)
+                        package.assert_not_called()
+                    d.push.assert_not_called()
+
+    def test_official_202_restoration_confirmation_requires_matching_sha(self):
+        for sha in (u.firmware.ZX300_202_SHA256,'a'*64):
+            with tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);journal=root/'uninstall-state.json';u.save(journal,fixture('awaiting-stock'))
+                d=Mock()
+                def shell(command):
+                    if 'md5sum' in command:return u.firmware.ZX300_202_MD5+'  app'
+                    if 'sha256sum' in command:return sha+'  app'
+                    if command=='cat /contents/'+u.TOKEN_FILE:return 'a'*32
+                    return ''
+                d.shell.side_effect=shell
+                with patch.object(u.shared.full,'FullDevice',return_value=d),patch.object(u,'digest',side_effect=lambda dev,p:'c'*64 if p=='/'+u.APPCFG else 'd'*64):
+                    call=lambda:u.confirm(root,{'confirmed':True,'stock_confirmed':True},lambda:{'mode':'adb','serial':'fixture','model_id':'0x23000004'},Mock(),Mock())
+                    if sha==u.firmware.ZX300_202_SHA256:call();self.assertEqual(u.load(journal)['stage'],'verified-adb')
+                    else:
+                        with self.assertRaises(ValueError):call()
+                        self.assertEqual(u.load(journal)['stage'],'awaiting-stock')
+                    d.push.assert_not_called()
+
     def test_missing_vendor_original_stops_preflight(self):
         d=Mock();d.prefix=['adb','-s','fixture'];d.shell.side_effect=ValueError('missing backup')
-        with tempfile.TemporaryDirectory() as tmp,patch.object(u.shared.full,'check',return_value='0x23000004'),patch.object(u.shared.full,'storage_ready'),patch.object(u.shared.full,'idle'),patch.object(u,'exists',return_value=False),patch.object(u,'digest',return_value='609961954aed9d7e9fbbd9924be8018c'),patch.object(u,'package') as package:
+        with tempfile.TemporaryDirectory() as tmp,patch.object(u.shared.full,'check',return_value='0x23000004'),patch.object(u.shared.full,'storage_ready'),patch.object(u.shared.full,'idle'),patch.object(u,'exists',return_value=False),patch.object(u,'digest',return_value='609961954aed9d7e9fbbd9924be8018c'),patch.object(u,'package') as package,patch.object(u.firmware,'check_player'):
             with self.assertRaises(ValueError):u.preflight(d,Path(tmp))
             package.assert_not_called();d.push.assert_not_called()
 

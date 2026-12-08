@@ -14,14 +14,16 @@ import sys
 import time
 import setup_walkman_one as shared
 import remix_uninstall
+import maintenance
+import firmware
 from first_install import offline
 from first_install.archive import file_sha, inspect
 from remix import require
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKUP_BYTES = 2885156864  # WBRt v1.0.9: system region, NOT the complete music volume.
-STOCK_PLAYER = {'609961954aed9d7e9fbbd9924be8018c', 'f96c52d789ba078d797f417921fa7412'}
-W1_PLAYER = {'deb923000c89b87c0253d1b866baa9b3', 'f42a69b4cc8efd6aa2444312edcd5530'}
+STOCK_PLAYER = firmware.STOCK_PLAYER
+W1_PLAYER = firmware.W1_PLAYER
 STREAM = sys.stdout
 
 
@@ -111,10 +113,10 @@ def volumes():
     return [Path(chr(c)+':\\') for c in range(65, 91) if mask & (1 << (c-65)) and (Path(chr(c)+':\\')/'MUSIC').is_dir()]
 
 
-def classify(*, cfw=False, stock_marker=False, player_md5='', wampy=False, remix=False, revision=''):
+def classify(*, cfw=False, stock_marker=False, player_md5='', player_sha256='', wampy=False, remix=False, revision=''):
     if remix: return 'installed'
     if stock_marker or player_md5 in W1_PLAYER: return 'walkman-one'
-    if player_md5 in STOCK_PLAYER: return 'wampy-ready' if wampy else 'stock'
+    if firmware.accepted(player_md5,player_sha256): return 'wampy-ready' if wampy else 'stock'
     if cfw: return 'walkman-one-markers'
     # USB revision is supporting evidence, not proof of a stock system image.
     if revision.strip() in ('2.02', '0202'): return 'stock-candidate'
@@ -144,14 +146,19 @@ def read_adb(serial):
     require(d.shell(shared.full.B+' id -u')=='0', 'ADB 已连接，但没有 Wampy 所需 root 权限。')
     markers = d.shell("for p in /opt2/stock/conf_bk /system/vendor/unknown321/bin/wampy /data/zx300-remix-first/complete /data/zx300-remix-first/rolled-back /data/zx300-remix-first /system/vendor/rockbox-zx300 /system/vendor/sony/lib/libzx300_display_r7.so; do if test -e \"$p\"; then echo \"$p\"; fi; done").splitlines()
     md5 = d.shell(shared.full.B+' md5sum /system/vendor/sony/bin/HgrmMediaPlayerApp').split()[0]
+    player_sha256=''
+    if md5==firmware.ZX300_202_MD5:
+        fields=d.shell(shared.full.B+' sha256sum '+firmware.PLAYER).split();player_sha256=fields[0] if fields else ''
     installed = any(p in markers for p in ('/data/zx300-remix-first', '/data/zx300-remix-first/complete', '/system/vendor/rockbox-zx300', '/system/vendor/sony/lib/libzx300_display_r7.so'))
     install_state = ('rolled-back' if '/data/zx300-remix-first/rolled-back' in markers else
                      'managed' if '/data/zx300-remix-first/complete' in markers else
                      'incomplete' if '/data/zx300-remix-first' in markers else 'legacy' if installed else '')
-    kind = classify(stock_marker='/opt2/stock/conf_bk' in markers, player_md5=md5,
+    kind = classify(stock_marker='/opt2/stock/conf_bk' in markers, player_md5=md5,player_sha256=player_sha256,
                     wampy='/system/vendor/unknown321/bin/wampy' in markers, remix=installed)
     return {'mode': 'adb', 'serial': serial, 'identity': serial, 'model_id': ids[0], 'model': shared.MODEL_IDS[ids[0]],
-            'kind': kind, 'install_state': install_state, 'revision': 'Sony executable hash checked', 'revert_dir': ''}
+            'kind': kind, 'install_state': install_state, 'player_md5':md5,'player_sha256':player_sha256,
+            'base_firmware':classify(stock_marker='/opt2/stock/conf_bk' in markers,player_md5=md5,player_sha256=player_sha256),
+            'revision': 'Sony executable hash observed', 'revert_dir': ''}
 
 
 def detect():
@@ -199,6 +206,8 @@ def show_device(value):
     if value.get('mode')=='storage': detail += ' USB revision：'+(value.get('revision') or '未返回')+'（不等于系统固件版本）。'
     if value.get('storage_volumes_present'):
         detail += ' ADB 与存储卷同时可见：已选定 ZX300 ADB，不使用或猜测存储卷归属。'
+    if value.get('mode')=='adb' and value.get('base_firmware')=='unknown':
+        detail += ' Sony 主程序不在已验证基线中（MD5 '+value.get('player_md5','未读取')+'）；已有安装可以只读检查和核对原备份，但不能当作已确认原厂。'
     if value.get('install_state') == 'legacy': detail += ' 早期开发版需有可校验的原始 Wampy 和 Sony 入口才能卸载，不会当成干净原厂覆盖。'
     if value.get('install_state') in ('incomplete','rolled-back'): detail += ' 检测到未完成 / 已回退事务，请保留并选择原安装目录。'
     if value.get('connection_note'): detail += ' '+value['connection_note']
@@ -353,6 +362,8 @@ def finish_adb(work,state,d):
 def install(work,request,resume=False):
     require(request.get('confirmed'), '请先确认备份、供电及设备操作。')
     require(not (work/'uninstall-state.json').exists(), '此目录包含卸载事务，请先完成恢复；重新安装请选择新的工作目录，旧记录和备份保留。')
+    if any((work/n).exists() for n in ('force-state.json','modifications.json')):
+        raise ValueError('此目录包含非标准安装记录，不能自动继续刷写。已安装设备请用完整检查或回退预检；保留原记录。')
     statefile=work/'setup-state.json'; adbstate=work/'windows-session.json'
     if statefile.exists():
         state=shared.load(statefile)
@@ -367,7 +378,7 @@ def install(work,request,resume=False):
         require(state['stage'] in ('installed','activation-requested','verified'), '上次写入未完成，请用“回退 Remix”，不要覆盖安装。')
         d=detect(); check_same(state['device'],d)
         finish_adb(work,state,shared.full.FullDevice(d['serial'],str(adb())));return
-    require(not resume,'此工作目录没有可继续的安装事务。')
+    require(not resume,'此工作目录没有可继续的官方安装事务。已有 Remix 请完整检查，或选择含 remix-backup 的原工作目录做回退预检。')
     skip=backup_policy(request)
     d=detect();show_device(d);ensure_stock(d,request.get('stock_confirmed'),request.get('force_stock'))
     if d.get('mode')=='adb':
@@ -395,29 +406,55 @@ def install(work,request,resume=False):
 
 
 def check_existing(work):
-    value = detect(); show_device(value)
-    require(value.get('mode') == 'adb', '检查已有 Remix 需要可用的 root ADB；可以与大容量存储同时开启。')
-    require(value.get('kind') == 'installed', '未检测到已有 Remix，请重新检测并选择首次安装。')
-    dev = shared.full.FullDevice(value['serial'], str(adb())); dev.shell_timeout = 15
-    phase('正在检查已有 Remix', .4, '只读检查入口和进程，不重刷 Wampy、不停止播放、不修改账号。')
-    findings = []
-    try: shared.full.check(dev, False)
-    except (ValueError, OSError, subprocess.SubprocessError): findings.append('固件接口或系统挂载状态不符合当前发布版基线；不能直接覆盖。')
-    for path in ('/system/vendor/rockbox-zx300/launcher', '/system/vendor/rockbox-zx300/sony-cloud-body.js', '/system/vendor/rockbox-zx300/network/cloud-player'):
-        if dev.shell('if test -s '+path+'; then echo present; else echo missing; fi') != 'present':
-            findings.append('缺少应用组件：'+path)
-    status = dev.shell('for p in /tmp/zx300-launcher.pid /tmp/zx300-wiliwili/pid; do if test -s "$p"; then read n < "$p"; case "$n" in '+"''|*[!0-9]*) ;; *) if kill -0 \"$n\" 2>/dev/null; then echo \"$p\"; fi;; esac; fi; done").splitlines()
-    if '/tmp/zx300-launcher.pid' not in status: findings.append('Remix 启动器当前未运行；存储共享或启动阶段可能暂停应用。')
-    if '/tmp/zx300-wiliwili/pid' not in status: findings.append('wiliwili 控制进程当前未运行。')
-    report = {'schema':1, 'checked_at':time.strftime('%Y-%m-%dT%H:%M:%S'),
-              'model':value['model'], 'device_sha256':hashlib.sha256(value['serial'].encode()).hexdigest(),
-              'install_state':value.get('install_state',''), 'storage_volumes_present':value.get('storage_volumes_present',False),
-              'findings':findings, 'read_only':True}
-    save(work/'existing-remix-check.json',report)
-    for item in findings: event('log',message=item)
-    detail = '检查报告已保存。'+('发现 '+str(len(findings))+' 项需要处理，请查看日志并保留原安装记录。' if findings else '已识别组件和启动进程。')
-    if value.get('install_state') == 'legacy': detail += ' 早期开发版没有正式安装回执，不支持通用覆盖重装。'
-    phase('已有 Remix 检查完成', 1, detail)
+    value=detect();show_device(value)
+    require(value.get('mode')=='adb','检查已有 Remix 需要 root ADB；检测允许 ADB 与存储同时可见。')
+    require(value.get('kind')=='installed','未检测到已有 Remix，请重新检测。')
+    dev=shared.full.FullDevice(value['serial'],str(adb()));dev.shell_timeout=30
+    phase('正在核对发布清单',.2,'完整只读检查，不执行安装、修复、回退或重启。')
+    findings=[]
+    try: shared.full.check(dev,False)
+    except (ValueError,OSError,subprocess.SubprocessError):findings.append('固件接口或只读挂载未通过当前基线检查。')
+    manifest,bundle_hash=maintenance.bundled_manifest()
+    payload=maintenance.compare_payload(dev,manifest,phase)
+    if not payload['complete']:findings.append('组件校验未全部通过：缺失 '+str(len(payload['missing']))+'，差异 '+str(len(payload['different']))+'，未核验 '+str(len(payload['unchecked']))+'。存储共享时部分文件可能不可读。')
+    status=[]
+    try:
+        status=dev.shell('for p in /tmp/zx300-launcher.pid /tmp/zx300-wiliwili/pid; do if test -s "$p"; then read n < "$p"; case "$n" in '+"''|*[!0-9]*) ;; *) if kill -0 \"$n\" 2>/dev/null; then echo \"$p\"; fi;; esac; fi; done").splitlines()
+    except (ValueError,OSError,subprocess.SubprocessError):findings.append('无法读取运行状态，可能已断开 USB。')
+    for name,path in [('Remix 启动器','/tmp/zx300-launcher.pid'),('wiliwili 控制器','/tmp/zx300-wiliwili/pid')]:
+        if path not in status:findings.append(name+'当前未运行或状态不可读。')
+    phase('核对旧事务与备份',.75,'旧的本地 force/modifications 记录仅标记存在，不执行、不转换为官方事务。')
+    transactions=maintenance.transaction_report(work)
+    backups=maintenance.backup_report(work,value)
+    rollback=maintenance.rollback_preflight(work,dev)
+    if transactions['nonstandard_records_present']:findings.append('存在非标准安装记录；保留原文件，可按同设备入口备份做回退预检，不自动接续自定义刷写。')
+    if backups['system_region']!='verified-current-device':findings.append('没有在当前工作目录核实同设备系统区域备份；boot/入口备份不能替代。此项不阻止已有组件的只读检查。')
+    if not rollback['passed']:findings.append(rollback['reason'])
+    firmware={'classification':value.get('base_firmware','unknown'),'player_md5':value.get('player_md5','未读取'),'player_sha256':value.get('player_sha256','')}
+    if firmware['classification']=='unknown':findings.append('Sony 主程序来源未确认；不能凭 912 个应用文件一致就确认原厂固件，也不能跳过卸载恢复的原文件校验。')
+    originals={}
+    for name,path in [('wampy_original','/'+maintenance.WAMPY+'.zx300-original'),('wampy_current','/'+maintenance.WAMPY)]:
+        try:originals[name]=maintenance.file_digest(dev,path)
+        except (ValueError,OSError,subprocess.SubprocessError):originals[name]=None
+    originals['pinned_original_present']=originals.get('wampy_original')==maintenance.WAMPY_SHA256 or originals.get('wampy_current')==maintenance.WAMPY_SHA256
+    report={'schema':2,'checked_at':maintenance.datetime.datetime.now(maintenance.datetime.timezone.utc).isoformat(),
+            'model':value['model'],'device_sha256':hashlib.sha256(value['serial'].encode()).hexdigest(),
+            'install_state':value.get('install_state',''),'firmware':firmware,'payload':payload,
+            'release_bundle_sha256':bundle_hash,'runtime_pids_present':status,'originals':originals,
+            'space':maintenance.space_report(dev,manifest),'transactions':transactions,'backups':backups,'rollback':rollback,
+            'findings':findings,'read_only':True,'hardware_acceptance':'not-tested','fresh_install_performed':False}
+    maintenance.write_report(work,report,save)
+    for item in findings:event('log',message=item)
+    detail=str(payload['matched'])+'/'+str(payload['expected'])+' 个组件一致。'+('已保存完整报告，点击“查看检查报告”。' if not findings else '另有 '+str(len(findings))+' 项待核对，点击“查看检查报告”。')+'本次未安装或重启。'
+    phase('已有 Remix 检查完成',1,detail)
+
+
+def rollback_check(work):
+    value=detect();show_device(value)
+    require(value.get('mode')=='adb','回退预检需要同一台 ZX300 的 root ADB。')
+    result=maintenance.rollback_preflight(work,shared.full.FullDevice(value['serial'],str(adb())))
+    save(work/'rollback-preflight.json',dict(result,read_only=True))
+    phase('回退预检通过' if result['passed'] else '回退条件尚未满足',1,result['reason']+' 本次没有回退或重启。')
 
 
 def rollback(work,request):
@@ -441,6 +478,7 @@ def run(request):
         elif action=='uninstall-stock': remix_uninstall.run(work,request,detect,adb,phase)
         elif action=='confirm-stock-restored': remix_uninstall.confirm(work,request,detect,adb,phase)
         elif action=='inspect-existing': check_existing(work)
+        elif action=='rollback-check': rollback_check(work)
         elif action=='verify':
             d=detect();require(d.get('mode')=='adb','启动验证需要 ADB。')
             dev=shared.full.FullDevice(d['serial'],str(adb()));shared.full.check(dev,False);shared.wait_activation(dev,120);phase('启动检查通过',1,'检查不代替耳机实听和触控测试。')

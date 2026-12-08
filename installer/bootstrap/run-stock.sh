@@ -21,7 +21,11 @@ fi
 # Stock 2.02 player executable, before or after the pinned Wampy CUE patch.
 # Reject custom Sony builds before invoking upstream installation.
 player_md5=$($B md5sum /system/vendor/sony/bin/HgrmMediaPlayerApp | $B cut -d ' ' -f1)
-case "$player_md5" in 609961954aed9d7e9fbbd9924be8018c|f96c52d789ba078d797f417921fa7412) ;; *) umount /system; exit 1 ;; esac
+case "$player_md5" in 609961954aed9d7e9fbbd9924be8018c|f96c52d789ba078d797f417921fa7412|bc91510ff924d28288986289182dedc2) ;; *) umount /system; exit 1 ;; esac
+if test "$player_md5" = bc91510ff924d28288986289182dedc2; then
+    player_sha=$($B sha256sum /system/vendor/sony/bin/HgrmMediaPlayerApp | $B cut -d ' ' -f1)
+    if test "$player_sha" != b3809b0ed65abe9060fa9f661eeae3b8460efca1bd108427b9aec32a64d5f0a4; then umount /system; exit 1; fi
+fi
 umount /system
 test "$($B sha256sum "$UPG" | $B cut -d ' ' -f1)" = 563184a7d667af9e90ac707b614c3c826a73f8c838179c078d092367f0181391
 test -n "${INITRD_UNPACKED:-}" && test -f "$INITRD_UNPACKED/init.rc"

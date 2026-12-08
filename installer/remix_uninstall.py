@@ -11,6 +11,7 @@ import re
 import subprocess
 import tarfile
 import setup_walkman_one as shared
+import firmware
 from first_install import offline
 from first_install.archive import file_sha
 from first_install.layout import WAMPY, APPCFG, WAMPY_SHA256, ROOTS, SYSTEM_FILES
@@ -18,8 +19,7 @@ from remix import B, require
 
 UPG_HASH = {'stock':'13576cf1246c33c80b6d44c95fb43f7b9260b99be8e152fd957517f03c4a516d',
             'walkman-one':'38ff6a01c0aa17ffc52eaaaa2ff1c3e024ee3be60584e1781657e944b5b75795'}
-PLAYER_MD5 = {'stock':{'609961954aed9d7e9fbbd9924be8018c','f96c52d789ba078d797f417921fa7412'},
-              'walkman-one':{'deb923000c89b87c0253d1b866baa9b3','f42a69b4cc8efd6aa2444312edcd5530'}}
+PLAYER_MD5 = {'stock':firmware.STOCK_PLAYER,'walkman-one':firmware.W1_PLAYER}
 VENDOR_FILES = ('/system/vendor/sony/plugins/platforms/libqeglfs.so',
                 '/system/vendor/sony/lib/libAudioAnalyzerService.so',
                 '/system/vendor/sony/lib/libTunerPlayerService.so',
@@ -118,15 +118,14 @@ def originals(d, directory, serial_hash):
 def preflight(d, directory):
     model=shared.full.check(d,False);shared.full.storage_ready(d);shared.full.idle(d)
     base='walkman-one' if exists(d,'/opt2/stock/conf_bk') else 'stock'
-    require(digest(d,VENDOR_FILES[-1],'md5sum') in PLAYER_MD5[base], 'Sony 主程序不属于受支持的基础固件。')
+    firmware.check_player(d,base)
     expected={}
     for target in VENDOR_FILES:
         source=target+'_vendor'
         d.shell('test -s '+source+' && test ! -L '+source)
         d.shell('test "$('+B+' od -An -tx1 -N4 '+source+' | '+B+" tr -d ' \\n')\" = 7f454c46")
         expected[target]=digest(d,source)
-    require(digest(d,VENDOR_FILES[-1]+'_vendor','md5sum') in PLAYER_MD5[base], 'Sony 原始主程序备份与基础固件不匹配。')
-    if base=='stock': require(digest(d,VENDOR_FILES[-1]+'_vendor','md5sum')=='609961954aed9d7e9fbbd9924be8018c', '本机 Sony 主程序原始备份不是官方 2.02，不能还原原厂。')
+    firmware.check_player(d,base,original=True,backup=True)
     require(exists(d,'/contents/DevIcon.fil'), 'Sony 内部存储未就绪，不能启动上游卸载。')
     require(int(d.shell(B+" df -k /contents | "+B+" awk 'END{print $4}'"))>128*1024, '内部存储至少需要 128 MiB 用于恢复包和 boot 备份。')
     # The upstream uninstaller refuses a libqeglfs backup still linked to protobuf.
@@ -322,7 +321,7 @@ def confirm(work,request,detect,adb,phase):
         d=shared.full.FullDevice(value['serial'],str(adb()))
         require(hashlib.sha256(value['serial'].encode()).hexdigest()==state['device_sha256'], '不是原卸载设备。')
         d.shell('test ! -f /opt2/stock/conf_bk && test ! -e /'+WAMPY+' && test ! -e /system/vendor/rockbox-zx300 && test ! -e /data/zx300-remix-first')
-        require(digest(d,VENDOR_FILES[-1],'md5sum')=='609961954aed9d7e9fbbd9924be8018c','尚未恢复官方 Sony 主程序。')
+        firmware.check_player(d,'stock',original=True)
         # A Walkman One -> StockRevert transition has different saved vendor hashes.
         if state['base']=='stock':
             for path,expected in state['vendor_originals'].items():require(digest(d,path)==expected,'上游原始文件恢复尚未通过校验：'+path)

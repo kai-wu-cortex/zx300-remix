@@ -25,7 +25,7 @@ internal static class Program {
                 }
                 Application.Run(form); return 0;
             }
-        } catch(Exception e) { MessageBox.Show(e.Message,"ZX300 Remix",MessageBoxButtons.OK,MessageBoxIcon.Error);return 1; }
+        } catch(Exception e) { if(args.Contains("--ui-smoke-test")){Console.Error.WriteLine(e.ToString());return 1;} MessageBox.Show(e.Message,"ZX300 Remix",MessageBoxButtons.OK,MessageBoxIcon.Error);return 1; }
     }
 }
 
@@ -35,8 +35,8 @@ internal sealed class InstallerForm : Form {
     readonly JavaScriptSerializer json=new JavaScriptSerializer();
     readonly Color ink=Color.FromArgb(23,36,48), muted=Color.FromArgb(96,110,122), accent=Color.FromArgb(0,113,96);
     TextBox work; Label device, deviceDetail, status, instructions, percent; ProgressBar progress;
-    CheckBox confirmed,stockConfirmed,forceStock,skipBackup; Button start,probe,backup,resume,verify,rollback,revert,choose,cancel;
-    TextBox logView; Panel logPanel; readonly List<Button> buttons=new List<Button>();
+    CheckBox confirmed,stockConfirmed,forceStock,skipBackup; Button start,probe,backup,resume,verify,rollback,revert,choose,cancel,reportButton;
+    TextBox logView; Panel logPanel; readonly List<Button> buttons=new List<Button>(); readonly List<Label> stepLabels=new List<Label>();
     Process child; bool busy,cancellable; string kind="disconnected",mode="none",deviceKey="",revertDir=""; StreamWriter log;
     public InstallerForm(bool demo) {
         preview=demo;Text="ZX300 Remix · Windows 安装向导";Name="ZX300Installer";
@@ -54,12 +54,12 @@ internal sealed class InstallerForm : Form {
     void Build() {
         var side=new Panel{Dock=DockStyle.Left,Width=224,BackColor=ink,Padding=new Padding(26,28,20,24)};Controls.Add(side);
         var brand=TextLabel("ZX300\nREMIX",24,Color.White,true);brand.Bounds=new Rectangle(26,25,174,96);side.Controls.Add(brand);
-        var version=TextLabel("WINDOWS 安装向导\n0.5.3 · 完整离线",9,Color.FromArgb(152,180,185));version.Bounds=new Rectangle(28,124,170,55);side.Controls.Add(version);
+        var version=TextLabel("WINDOWS 安装向导\n0.5.4 · 完整离线",9,Color.FromArgb(152,180,185));version.Bounds=new Rectangle(28,124,170,55);side.Controls.Add(version);
         string[] steps={"01  识别设备与固件","02  备份当前系统","03  安装 Wampy / ADB","04  安装 Remix","05  重启与启动检查"};
-        for(int i=0;i<steps.Length;i++){var l=TextLabel(steps[i],10,i==0?Color.FromArgb(116,228,193):Color.FromArgb(203,214,220),i==0);l.Bounds=new Rectangle(26,224+i*54,180,45);side.Controls.Add(l);}
+        for(int i=0;i<steps.Length;i++){var l=TextLabel(steps[i],10,i==0?Color.FromArgb(116,228,193):Color.FromArgb(203,214,220),i==0);l.Bounds=new Rectangle(26,224+i*54,180,45);side.Controls.Add(l);stepLabels.Add(l);}
         var hint=TextLabel("无需输入命令\n\n备份和安装记录始终保留。\n需要按键或重连时，\n向导会显示具体操作。",9,Color.FromArgb(164,184,193));hint.Bounds=new Rectangle(26,542,180,170);side.Controls.Add(hint);
-        var body=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(28,20,28,18),ColumnCount=1,RowCount=9};body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        int[] heights={80,62,110,110,48,48,76,98};foreach(int h in heights)body.RowStyles.Add(new RowStyle(SizeType.Absolute,h));body.RowStyles.Add(new RowStyle(SizeType.Percent,100));Controls.Add(body);body.BringToFront();
+        var body=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(28,20,28,18),ColumnCount=1,RowCount=9,AutoScroll=true,AutoScrollMinSize=new Size(0,826)};body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+        int[] heights={76,70,118,108,32,32,76,140};foreach(int h in heights)body.RowStyles.Add(new RowStyle(SizeType.Absolute,h));body.RowStyles.Add(new RowStyle(SizeType.Absolute,36));Controls.Add(body);body.BringToFront();
         var heading=new Panel{Dock=DockStyle.Fill};var title=TextLabel("ZX300 Remix 安装与恢复",22,ink,true);title.Name="HeadingTitle";title.Dock=DockStyle.Top;title.Height=42;heading.Controls.Add(title);var sub=TextLabel("识别、备份、安装与恢复，都在这里完成。",10,muted);sub.Name="HeadingSubtitle";sub.Dock=DockStyle.Bottom;sub.Height=28;heading.Controls.Add(sub);body.Controls.Add(heading,0,0);
         var folder=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=2};folder.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));folder.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,100));folder.RowStyles.Add(new RowStyle(SizeType.Absolute,24));folder.RowStyles.Add(new RowStyle(SizeType.Absolute,36));
         var fl=TextLabel("工作目录 · 保存备份、日志和安装记录",9,muted);fl.Dock=DockStyle.Fill;folder.Controls.Add(fl,0,0);folder.SetColumnSpan(fl,2);
@@ -84,8 +84,9 @@ internal sealed class InstallerForm : Form {
         backup=ActionButton("仅备份系统",()=>ConfirmStart("backup"));actions.Controls.Add(backup);
         resume=ActionButton("继续上次安装",()=>ConfirmStart(HasUninstall()?"uninstall-stock":"resume"));resume.Width=138;actions.Controls.Add(resume);
         revert=ActionButton("原厂恢复说明",()=>{if(kind=="walkman-one"||kind=="walkman-one-markers")OpenRevert();else if(kind=="installed"||kind=="wampy-ready"||HasUninstall())ConfirmStart("uninstall-stock");else OpenRevert();});revert.Width=138;actions.Controls.Add(revert);
-        verify=ActionButton("启动检查",()=>{if(HasUninstall())ConfirmStart("confirm-stock-restored");else StartAction(kind=="installed"?"inspect-existing":"verify");});actions.Controls.Add(verify);
+        verify=ActionButton("启动检查",()=>{if(HasUninstall())ConfirmStart("confirm-stock-restored");else StartAction(kind=="installed"?"rollback-check":"verify");});actions.Controls.Add(verify);
         rollback=ActionButton("回退 Remix",()=>ConfirmStart("rollback"));actions.Controls.Add(rollback);
+        reportButton=ActionButton("查看检查报告",()=>{string p=Path.Combine(work.Text,"existing-remix-check.txt");if(!preview&&File.Exists(p))Process.Start(new ProcessStartInfo(p){UseShellExecute=true});});actions.Controls.Add(reportButton);
         var logs=ActionButton("查看日志",()=>{logPanel.Visible=!logPanel.Visible;});actions.Controls.Add(logs);
         cancel=ActionButton("取消备份",CancelBackup);actions.Controls.Add(cancel);body.Controls.Add(actions,0,7);
         var bottom=new Panel{Dock=DockStyle.Fill};progress=new ProgressBar{Dock=DockStyle.Top,Height=6,Maximum=1000};bottom.Controls.Add(progress);
@@ -93,16 +94,22 @@ internal sealed class InstallerForm : Form {
         logPanel=new Panel{Dock=DockStyle.Bottom,Height=180,Visible=false,Padding=new Padding(12),BackColor=ink};logView=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,BackColor=ink,ForeColor=Color.White,Font=new Font("Consolas",9)};logPanel.Controls.Add(logView);Controls.Add(logPanel);logPanel.BringToFront();UpdateButtons();
     }
     void ChooseFolder(){using(var d=new FolderBrowserDialog{Description="选择保存安装记录和系统备份的目录；恢复时选回原目录。",SelectedPath=work.Text})if(d.ShowDialog(this)==DialogResult.OK)work.Text=d.SelectedPath;}
+    bool HasCustom(){return work!=null&&(File.Exists(Path.Combine(work.Text,"force-state.json"))||File.Exists(Path.Combine(work.Text,"modifications.json")));}
+    bool HasInstall(){return work!=null&&!HasCustom()&&(File.Exists(Path.Combine(work.Text,"setup-state.json"))||File.Exists(Path.Combine(work.Text,"windows-session.json")));}
+    bool HasEntryBackup(){return work!=null&&File.Exists(Path.Combine(work.Text,"remix-backup","receipt.json"));}
     bool HasUninstall(){return work!=null&&File.Exists(Path.Combine(work.Text,"uninstall-state.json"));}
     void UpdateButtons(){
         foreach(var b in buttons)b.Enabled=!busy;work.Enabled=!busy;confirmed.Enabled=!busy;stockConfirmed.Enabled=!busy&&(kind!="installed"||HasUninstall());forceStock.Enabled=!busy&&kind=="unknown"&&mode=="storage";skipBackup.Enabled=!busy&&kind!="installed";
         start.Enabled=!busy&&((kind=="installed"&&mode=="adb")||(confirmed.Checked&&(kind=="stock"||kind=="wampy-ready"||(kind=="stock-candidate"&&stockConfirmed.Checked)||(kind=="unknown"&&mode=="storage"&&stockConfirmed.Checked&&forceStock.Checked))));
         start.Text=kind=="installed"?"检查已有 Remix":skipBackup.Checked?"跳过系统备份并安装":"备份并安装 Remix";
         backup.Enabled=!busy&&confirmed.Checked&&kind!="disconnected"&&(mode=="storage"||mode=="adb");
-        resume.Enabled=!busy&&confirmed.Checked;rollback.Enabled=!busy&&confirmed.Checked;
+        resume.Enabled=!busy&&confirmed.Checked&&(HasInstall()||HasUninstall());rollback.Enabled=!busy&&confirmed.Checked&&HasEntryBackup()&&!HasUninstall();
         revert.Text=(kind=="installed"||kind=="wampy-ready"||HasUninstall())&&kind!="walkman-one"&&kind!="walkman-one-markers"?"卸载恢复原厂":"原厂恢复说明";
-        resume.Text=HasUninstall()?"继续卸载流程":"继续上次安装";
-        verify.Text=HasUninstall()?"确认原厂启动":"启动检查";
+        resume.Text=HasUninstall()?"继续卸载流程":kind=="installed"&&!HasInstall()?"无需重复安装":"继续上次安装";
+        verify.Text=HasUninstall()?"确认原厂启动":kind=="installed"?"回退预检":"启动检查";
+        if(reportButton!=null)reportButton.Enabled=!busy&&File.Exists(Path.Combine(work.Text,"existing-remix-check.txt"));
+        string[] labels=kind=="installed"?new[]{"01  识别已有 Remix","02  校验组件与运行状态","03  核验原事务与备份","04  保留、回退或卸载","05  人工功能验收"}:new[]{"01  识别设备与固件","02  备份当前系统","03  安装 Wampy / ADB","04  安装 Remix","05  重启与启动检查"};
+        for(int i=0;i<stepLabels.Count;i++)stepLabels[i].Text=labels[i];
         if(HasUninstall()){verify.Enabled=!busy&&confirmed.Checked&&stockConfirmed.Checked;if(kind!="installed")start.Enabled=false;}
         cancel.Enabled=busy&&cancellable;
     }
@@ -149,7 +156,7 @@ internal sealed class InstallerForm : Form {
             if(type=="device"){string nextKey=Value(e,"mode")+":"+Value(e,"identity");if(nextKey!=deviceKey){stockConfirmed.Checked=false;forceStock.Checked=false;skipBackup.Checked=false;}deviceKey=nextKey;mode=Value(e,"mode");kind=Value(e,"kind_name",Value(e,"firmware"));device.Text=Value(e,"model","ZX300")+" · "+Value(e,"identity");deviceDetail.Text=Value(e,"detail");revertDir=Value(e,"revert_dir");UpdateButtons();}
             if(type=="phase"||type=="progress"){status.Text=Value(e,"title");string detail=Value(e,"detail");if(detail.Length>0)instructions.Text=detail;object raw;if(e.TryGetValue("progress",out raw)){double v=Convert.ToDouble(raw);progress.Style=ProgressBarStyle.Continuous;progress.Value=Math.Max(0,Math.Min(1000,(int)(v*1000)));percent.Text=((int)(v*100))+"% · 日志和备份保存在工作目录";}if(e.ContainsKey("cancellable")){cancellable=Convert.ToBoolean(e["cancellable"]);UpdateButtons();}}
             if(type=="error"){status.Text="操作已停止";instructions.Text=Value(e,"message");AppendLog(Value(e,"message")+"\r\n"+Value(e,"detail"));logPanel.Visible=true;}
-            if(type=="complete"){progress.Style=ProgressBarStyle.Continuous;if(Value(e,"action")!="uninstall-stock")progress.Value=1000;if(Value(e,"action")=="probe")status.Text="设备检测完成";}
+            if(type=="complete"){progress.Style=ProgressBarStyle.Continuous;if(Value(e,"action")!="uninstall-stock")progress.Value=1000;if(Value(e,"action")=="probe"){status.Text=kind=="installed"?"已有 Remix，进入维护检查":"设备检测完成";if(kind=="installed")instructions.Text="选择原工作目录并点击“检查已有 Remix”。可完整核验组件、查看备份和回退条件；不会再次执行首次安装。";}}
             if(type=="log")AppendLog(Value(e,"message"));
         }catch{AppendLog(line);}
     }
@@ -164,7 +171,7 @@ internal sealed class InstallerForm : Form {
         mode="adb";UpdateButtons();if(start.Enabled)throw new Exception("Unknown executable hash cannot be overridden");
         kind="walkman-one";mode="storage";UpdateButtons();if(start.Enabled)throw new Exception("Manual override must not bypass Walkman One");
         kind="installed";mode="adb";confirmed.Checked=false;UpdateButtons();
-        if(!start.Enabled||start.Text!="检查已有 Remix"||skipBackup.Enabled||revert.Text!="卸载恢复原厂")throw new Exception("Existing Remix must offer a read-only entry without stock confirmation");
+        if(!start.Enabled||start.Text!="检查已有 Remix"||skipBackup.Enabled||revert.Text!="卸载恢复原厂"||verify.Text!="回退预检")throw new Exception("Existing Remix must offer a read-only entry without stock confirmation");
         mode="storage";UpdateButtons();if(start.Enabled)throw new Exception("Existing storage needs ADB for inspection");
         string previous=work.Text;string tmp=Path.Combine(Path.GetTempPath(),"zx300-uninstall-ui-"+Guid.NewGuid().ToString("N"));
         try {

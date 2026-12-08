@@ -55,12 +55,16 @@ def idle(d):
  d.shell('test ! -e /tmp/zx300-wiliwili/active && test ! -e /tmp/zx300-ui')
  d.shell('for f in /proc/asound/card0/pcm*p/sub0/status; do test "$(cat "$f")" = closed || exit 1; done')
 
-def space(d,manifest):
+def required_space(manifest):
+ result={}
  for mount,prefix in [('/system','system/'),('/contents','contents/')]:
   need=sum(s['size'] for n,s in manifest['files'].items() if n.startswith(prefix))
-  # Contents also stages the compressed package and an uncompressed copy.
   if mount=='/contents':need=3*sum(s['size'] for s in manifest['files'].values())
-  need+=64*1024*1024
+  result[mount]=need+64*1024*1024
+ return result
+
+def space(d,manifest):
+ for mount,need in required_space(manifest).items():
   free=int(d.shell(B+' df -k '+mount+' | '+B+" awk 'END{print $4}'"))*1024
   require(free>need,'Not enough free space on '+mount+'; required bytes: '+str(need))
 
