@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/mackron/dr_libs",
+  "tag": "flac-0.13.4",
+  "commit": "806ee9ada8ca9827b22f76827f739c290f37ba48",
+  "file": "dr_flac.h",
+  "sha256": "b8078eeb5d523502eb7964508cd7ec8450bc79d383bec90aa17fd9e2fefd9c24",
+  "license": "Unlicense OR MIT-0"
+}
