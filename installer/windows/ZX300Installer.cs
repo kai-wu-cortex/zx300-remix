@@ -149,7 +149,7 @@ internal sealed class InstallerForm : Form {
             if(type=="device"){string nextKey=Value(e,"mode")+":"+Value(e,"identity");if(nextKey!=deviceKey){stockConfirmed.Checked=false;forceStock.Checked=false;skipBackup.Checked=false;}deviceKey=nextKey;mode=Value(e,"mode");kind=Value(e,"kind_name",Value(e,"firmware"));device.Text=Value(e,"model","ZX300")+" · "+Value(e,"identity");deviceDetail.Text=Value(e,"detail");revertDir=Value(e,"revert_dir");UpdateButtons();}
             if(type=="phase"||type=="progress"){status.Text=Value(e,"title");string detail=Value(e,"detail");if(detail.Length>0)instructions.Text=detail;object raw;if(e.TryGetValue("progress",out raw)){double v=Convert.ToDouble(raw);progress.Style=ProgressBarStyle.Continuous;progress.Value=Math.Max(0,Math.Min(1000,(int)(v*1000)));percent.Text=((int)(v*100))+"% · 日志和备份保存在工作目录";}if(e.ContainsKey("cancellable")){cancellable=Convert.ToBoolean(e["cancellable"]);UpdateButtons();}}
             if(type=="error"){status.Text="操作已停止";instructions.Text=Value(e,"message");AppendLog(Value(e,"message")+"\r\n"+Value(e,"detail"));logPanel.Visible=true;}
-            if(type=="complete"){progress.Style=ProgressBarStyle.Continuous;progress.Value=1000;if(Value(e,"action")=="probe")status.Text="设备检测完成";}
+            if(type=="complete"){progress.Style=ProgressBarStyle.Continuous;if(Value(e,"action")!="uninstall-stock")progress.Value=1000;if(Value(e,"action")=="probe")status.Text="设备检测完成";}
             if(type=="log")AppendLog(Value(e,"message"));
         }catch{AppendLog(line);}
     }
