@@ -42,7 +42,7 @@ internal sealed class InstallerForm : Form {
         preview=demo;Text="ZX300 Remix · Windows 安装向导";Name="ZX300Installer";
         Font=new Font(Environment.OSVersion.Platform==PlatformID.Win32NT?"Microsoft YaHei UI":"WenQuanYi Micro Hei",9F);BackColor=Color.FromArgb(244,247,249);ForeColor=ink;
         AutoScaleMode=AutoScaleMode.Dpi;ClientSize=new Size(1120,780);MinimumSize=new Size(1000,740);StartPosition=FormStartPosition.CenterScreen;
-        Build();
+        Build();work.TextChanged+=(s,e)=>UpdateButtons();
         FormClosing+=(s,e)=>{if(busy){e.Cancel=true;MessageBox.Show(this,cancellable?"请先点击“取消备份”等待读取停止，再关闭窗口。":"安装正在执行，请勿拔线或关闭窗口。日志和事务会持续保存。","任务正在进行",MessageBoxButtons.OK,MessageBoxIcon.Information);}};
         Shown+=(s,e)=>{if(preview) Demo();else StartAction("probe");};
     }
@@ -54,13 +54,13 @@ internal sealed class InstallerForm : Form {
     void Build() {
         var side=new Panel{Dock=DockStyle.Left,Width=224,BackColor=ink,Padding=new Padding(26,28,20,24)};Controls.Add(side);
         var brand=TextLabel("ZX300\nREMIX",24,Color.White,true);brand.Bounds=new Rectangle(26,25,174,96);side.Controls.Add(brand);
-        var version=TextLabel("WINDOWS 安装向导\n0.5.2 · 完整离线",9,Color.FromArgb(152,180,185));version.Bounds=new Rectangle(28,124,170,55);side.Controls.Add(version);
+        var version=TextLabel("WINDOWS 安装向导\n0.5.3 · 完整离线",9,Color.FromArgb(152,180,185));version.Bounds=new Rectangle(28,124,170,55);side.Controls.Add(version);
         string[] steps={"01  识别设备与固件","02  备份当前系统","03  安装 Wampy / ADB","04  安装 Remix","05  重启与启动检查"};
         for(int i=0;i<steps.Length;i++){var l=TextLabel(steps[i],10,i==0?Color.FromArgb(116,228,193):Color.FromArgb(203,214,220),i==0);l.Bounds=new Rectangle(26,224+i*54,180,45);side.Controls.Add(l);}
         var hint=TextLabel("无需输入命令\n\n备份和安装记录始终保留。\n需要按键或重连时，\n向导会显示具体操作。",9,Color.FromArgb(164,184,193));hint.Bounds=new Rectangle(26,542,180,170);side.Controls.Add(hint);
         var body=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(28,20,28,18),ColumnCount=1,RowCount=9};body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
         int[] heights={80,62,110,110,48,48,76,98};foreach(int h in heights)body.RowStyles.Add(new RowStyle(SizeType.Absolute,h));body.RowStyles.Add(new RowStyle(SizeType.Percent,100));Controls.Add(body);body.BringToFront();
-        var heading=new Panel{Dock=DockStyle.Fill};var title=TextLabel("在 Sony 原厂系统上安装 Remix",22,ink,true);title.Name="HeadingTitle";title.Dock=DockStyle.Top;title.Height=42;heading.Controls.Add(title);var sub=TextLabel("识别、备份、安装与恢复，都在这里完成。",10,muted);sub.Name="HeadingSubtitle";sub.Dock=DockStyle.Bottom;sub.Height=28;heading.Controls.Add(sub);body.Controls.Add(heading,0,0);
+        var heading=new Panel{Dock=DockStyle.Fill};var title=TextLabel("ZX300 Remix 安装与恢复",22,ink,true);title.Name="HeadingTitle";title.Dock=DockStyle.Top;title.Height=42;heading.Controls.Add(title);var sub=TextLabel("识别、备份、安装与恢复，都在这里完成。",10,muted);sub.Name="HeadingSubtitle";sub.Dock=DockStyle.Bottom;sub.Height=28;heading.Controls.Add(sub);body.Controls.Add(heading,0,0);
         var folder=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=2};folder.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));folder.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,100));folder.RowStyles.Add(new RowStyle(SizeType.Absolute,24));folder.RowStyles.Add(new RowStyle(SizeType.Absolute,36));
         var fl=TextLabel("工作目录 · 保存备份、日志和安装记录",9,muted);fl.Dock=DockStyle.Fill;folder.Controls.Add(fl,0,0);folder.SetColumnSpan(fl,2);
         work=new TextBox{Dock=DockStyle.Fill,Text=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ZX300 Remix","Installer"),Margin=new Padding(0,3,10,0)};folder.Controls.Add(work,0,1);
@@ -71,7 +71,7 @@ internal sealed class InstallerForm : Form {
         var notice=new Panel{Dock=DockStyle.Fill,BackColor=Color.FromArgb(231,240,236),Padding=new Padding(16,8,16,8),Margin=new Padding(0,0,0,8)};
         status=TextLabel("准备就绪",12,accent,true);status.Dock=DockStyle.Top;status.Height=30;notice.Controls.Add(status);
         instructions=TextLabel("连接 USB。未安装 Wampy 时开启大容量存储；已有 ADB 可直接检测，也支持 ADB 与存储同时可见。",10,ink);instructions.Dock=DockStyle.Fill;notice.Controls.Add(instructions);instructions.BringToFront();body.Controls.Add(notice,0,3);
-        confirmed=new CheckBox{Text="同意按所选方式备份、安装所需驱动及 Wampy / Remix；已停止播放，并保持供电。",Dock=DockStyle.Fill,AutoSize=false};confirmed.CheckedChanged+=(s,e)=>UpdateButtons();body.Controls.Add(confirmed,0,4);
+        confirmed=new CheckBox{Text="同意当前选择的安装或恢复操作及备份；已停止播放，并保持供电。",Dock=DockStyle.Fill,AutoSize=false};confirmed.CheckedChanged+=(s,e)=>UpdateButtons();body.Controls.Add(confirmed,0,4);
         stockConfirmed=new CheckBox{Text="播放器显示 Sony 2.02，当前未使用 Walkman One（或已按对应 StockRevert 完成恢复）。",Dock=DockStyle.Fill,AutoSize=false};stockConfirmed.CheckedChanged+=(s,e)=>UpdateButtons();body.Controls.Add(stockConfirmed,0,5);
         var options=new Panel{Dock=DockStyle.Fill};
         forceStock=new CheckBox{Text="强制按官方 2.02 继续（仅跳过 USB 版本识别，仍校验机型和固件程序）",Dock=DockStyle.Top,Height=32};
@@ -82,9 +82,9 @@ internal sealed class InstallerForm : Form {
         start=ActionButton("备份并安装 Remix",()=>{if(kind=="installed")StartAction("inspect-existing");else ConfirmStart("install");},true);start.Width=194;actions.Controls.Add(start);
         probe=ActionButton("重新检测",()=>StartAction("probe"));actions.Controls.Add(probe);
         backup=ActionButton("仅备份系统",()=>ConfirmStart("backup"));actions.Controls.Add(backup);
-        resume=ActionButton("继续上次安装",()=>ConfirmStart("resume"));resume.Width=138;actions.Controls.Add(resume);
-        revert=ActionButton("原厂恢复说明",OpenRevert);revert.Width=138;actions.Controls.Add(revert);
-        verify=ActionButton("启动检查",()=>StartAction(kind=="installed"?"inspect-existing":"verify"));actions.Controls.Add(verify);
+        resume=ActionButton("继续上次安装",()=>ConfirmStart(HasUninstall()?"uninstall-stock":"resume"));resume.Width=138;actions.Controls.Add(resume);
+        revert=ActionButton("原厂恢复说明",()=>{if(kind=="walkman-one"||kind=="walkman-one-markers")OpenRevert();else if(kind=="installed"||kind=="wampy-ready"||HasUninstall())ConfirmStart("uninstall-stock");else OpenRevert();});revert.Width=138;actions.Controls.Add(revert);
+        verify=ActionButton("启动检查",()=>{if(HasUninstall())ConfirmStart("confirm-stock-restored");else StartAction(kind=="installed"?"inspect-existing":"verify");});actions.Controls.Add(verify);
         rollback=ActionButton("回退 Remix",()=>ConfirmStart("rollback"));actions.Controls.Add(rollback);
         var logs=ActionButton("查看日志",()=>{logPanel.Visible=!logPanel.Visible;});actions.Controls.Add(logs);
         cancel=ActionButton("取消备份",CancelBackup);actions.Controls.Add(cancel);body.Controls.Add(actions,0,7);
@@ -93,16 +93,22 @@ internal sealed class InstallerForm : Form {
         logPanel=new Panel{Dock=DockStyle.Bottom,Height=180,Visible=false,Padding=new Padding(12),BackColor=ink};logView=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,BackColor=ink,ForeColor=Color.White,Font=new Font("Consolas",9)};logPanel.Controls.Add(logView);Controls.Add(logPanel);logPanel.BringToFront();UpdateButtons();
     }
     void ChooseFolder(){using(var d=new FolderBrowserDialog{Description="选择保存安装记录和系统备份的目录；恢复时选回原目录。",SelectedPath=work.Text})if(d.ShowDialog(this)==DialogResult.OK)work.Text=d.SelectedPath;}
+    bool HasUninstall(){return work!=null&&File.Exists(Path.Combine(work.Text,"uninstall-state.json"));}
     void UpdateButtons(){
-        foreach(var b in buttons)b.Enabled=!busy;work.Enabled=!busy;confirmed.Enabled=!busy;stockConfirmed.Enabled=!busy&&kind!="installed";forceStock.Enabled=!busy&&kind=="unknown"&&mode=="storage";skipBackup.Enabled=!busy&&kind!="installed";
+        foreach(var b in buttons)b.Enabled=!busy;work.Enabled=!busy;confirmed.Enabled=!busy;stockConfirmed.Enabled=!busy&&(kind!="installed"||HasUninstall());forceStock.Enabled=!busy&&kind=="unknown"&&mode=="storage";skipBackup.Enabled=!busy&&kind!="installed";
         start.Enabled=!busy&&((kind=="installed"&&mode=="adb")||(confirmed.Checked&&(kind=="stock"||kind=="wampy-ready"||(kind=="stock-candidate"&&stockConfirmed.Checked)||(kind=="unknown"&&mode=="storage"&&stockConfirmed.Checked&&forceStock.Checked))));
         start.Text=kind=="installed"?"检查已有 Remix":skipBackup.Checked?"跳过系统备份并安装":"备份并安装 Remix";
         backup.Enabled=!busy&&confirmed.Checked&&kind!="disconnected"&&(mode=="storage"||mode=="adb");
         resume.Enabled=!busy&&confirmed.Checked;rollback.Enabled=!busy&&confirmed.Checked;
+        revert.Text=(kind=="installed"||kind=="wampy-ready"||HasUninstall())&&kind!="walkman-one"&&kind!="walkman-one-markers"?"卸载恢复原厂":"原厂恢复说明";
+        resume.Text=HasUninstall()?"继续卸载流程":"继续上次安装";
+        verify.Text=HasUninstall()?"确认原厂启动":"启动检查";
+        if(HasUninstall()){verify.Enabled=!busy&&confirmed.Checked&&stockConfirmed.Checked;if(kind!="installed")start.Enabled=false;}
         cancel.Enabled=busy&&cancellable;
     }
     void ConfirmStart(string action){
-        string text=action=="rollback"?"恢复安装 Remix 前的 Wampy/Sony 入口。账号和媒体缓存保留；这不是整机恢复原厂。继续？":action=="resume"?"使用所选工作目录中的原事务继续。不会重新发送不确定的刷写指令。继续？":action=="backup"?"读取约 2.68 GiB 的系统恢复备份，不含完整音乐库。向导将提示按键进入备份模式。继续？":"开始备份当前系统，然后安装 Wampy、自动开启 USB ADB 并安装 Remix。需要按实体键时会提示，升级过程中请勿拔线。继续？";
+        if(action=="uninstall-stock"&&!confirmed.Checked){MessageBox.Show(this,"请先勾选设备操作确认。","卸载恢复",MessageBoxButtons.OK,MessageBoxIcon.Information);return;}
+        string text=action=="uninstall-stock"?"卸载 Remix 并恢复 Sony 启动：先校验本机原始入口，备份 boot，归档应用、账号、缓存和旧事务，再运行内置匹配的 Wampy 卸载包。升级会经过两次启动，期间请勿拔线。\n\n若基础固件是 Walkman One，随后仍需使用对应 StockRevert。缺少可靠备份时停止，不会猜测原厂文件。此操作不是整机分区镜像重刷。\n\n卸载后的数据保留在归档，重新安装不会自动导入。继续？":action=="confirm-stock-restored"?"请确认：播放器已正常进入 Sony，系统信息为官方 2.02，Remix 入口已消失，HOLD 不再启动 Wampy；如曾使用 Walkman One，已完成对应 StockRevert。\n\nADB 可用时检查系统文件；只有存储连接时记录你的人工确认，不会声称已校验整机固件。继续？":action=="rollback"?"恢复安装 Remix 前的 Wampy/Sony 入口。账号和媒体缓存保留；这不是整机恢复原厂。继续？":action=="resume"?"使用所选工作目录中的原事务继续。不会重新发送不确定的刷写指令。继续？":action=="backup"?"读取约 2.68 GiB 的系统恢复备份，不含完整音乐库。向导将提示按键进入备份模式。继续？":"开始备份当前系统，然后安装 Wampy、自动开启 USB ADB 并安装 Remix。需要按实体键时会提示，升级过程中请勿拔线。继续？";
         if(action=="install") {
             if(forceStock.Checked)text="已手动确认官方 2.02，将跳过 USB 版本识别。机型、原厂程序及接口哈希仍会检查。\n\n"+text;
             if(skipBackup.Checked)text="本次跳过系统区域备份，不读取整段系统恢复镜像。仅保留 boot 和 Remix 入口备份，无法替代完整系统恢复。\n\n安装 Wampy、自动开启 ADB 并安装 Remix；升级中请勿拔线。继续？"+(forceStock.Checked?"\n\n同时按手动确认的官方 2.02 继续。":"");
@@ -125,7 +131,7 @@ internal sealed class InstallerForm : Form {
             string workspace=Path.GetFullPath(work.Text);Directory.CreateDirectory(workspace);string logs=Path.Combine(workspace,"logs");Directory.CreateDirectory(logs);
             string stamp=DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,8);
             string request=Path.Combine(logs,stamp+".request.json");
-            File.WriteAllText(request,json.Serialize(new{action=action,work=workspace,confirmed=confirmed.Checked,driver_consent=confirmed.Checked,stock_confirmed=stockConfirmed.Checked,force_stock=forceStock.Checked,skip_system_backup=skipBackup.Checked,skip_backup_ack=skipBackup.Checked&&action=="install"}),new UTF8Encoding(false));
+            File.WriteAllText(request,json.Serialize(new{action=action,work=workspace,confirmed=confirmed.Checked,driver_consent=confirmed.Checked,stock_confirmed=stockConfirmed.Checked,force_stock=forceStock.Checked,skip_system_backup=skipBackup.Checked,skip_backup_ack=skipBackup.Checked&&action=="install",uninstall_ack=action=="uninstall-stock"}),new UTF8Encoding(false));
             log=new StreamWriter(Path.Combine(logs,stamp+".jsonl"),false,new UTF8Encoding(false));log.AutoFlush=true;
             var info=new ProcessStartInfo(Path.Combine(root,"runtime","python","python.exe"),"-I -B -X utf8 -u "+Quote(Path.Combine(root,"installer","windows_backend.py"))+" --request "+Quote(request)){WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
             child=new Process{StartInfo=info,EnableRaisingEvents=true};busy=true;cancellable=false;UpdateButtons();progress.Style=ProgressBarStyle.Marquee;
@@ -158,8 +164,15 @@ internal sealed class InstallerForm : Form {
         mode="adb";UpdateButtons();if(start.Enabled)throw new Exception("Unknown executable hash cannot be overridden");
         kind="walkman-one";mode="storage";UpdateButtons();if(start.Enabled)throw new Exception("Manual override must not bypass Walkman One");
         kind="installed";mode="adb";confirmed.Checked=false;UpdateButtons();
-        if(!start.Enabled||start.Text!="检查已有 Remix"||skipBackup.Enabled)throw new Exception("Existing Remix must offer a read-only entry without stock confirmation");
+        if(!start.Enabled||start.Text!="检查已有 Remix"||skipBackup.Enabled||revert.Text!="卸载恢复原厂")throw new Exception("Existing Remix must offer a read-only entry without stock confirmation");
         mode="storage";UpdateButtons();if(start.Enabled)throw new Exception("Existing storage needs ADB for inspection");
+        string previous=work.Text;string tmp=Path.Combine(Path.GetTempPath(),"zx300-uninstall-ui-"+Guid.NewGuid().ToString("N"));
+        try {
+            Directory.CreateDirectory(tmp);File.WriteAllText(Path.Combine(tmp,"uninstall-state.json"),"{}");work.Text=tmp;
+            kind="stock-candidate";confirmed.Checked=true;stockConfirmed.Checked=false;UpdateButtons();
+            if(start.Enabled||verify.Enabled||verify.Text!="确认原厂启动"||resume.Text!="继续卸载流程")throw new Exception("Uninstall journal must keep recovery controls and block fresh installation");
+            stockConfirmed.Checked=true;UpdateButtons();if(!verify.Enabled)throw new Exception("Factory confirmation requires both acknowledgements");
+        } finally {work.Text=previous;Directory.Delete(tmp,true);}
         forceStock.Checked=false;skipBackup.Checked=false;Demo();
     }
 }

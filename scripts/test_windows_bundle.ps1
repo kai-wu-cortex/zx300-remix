@@ -30,6 +30,8 @@ try {
         if ($guiTest.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $shot)) { throw 'GUI smoke test failed' }
         & .\runtime\python\python.exe -I -B -m unittest discover -s .\installer\tests -p test_windows_gui.py -v
         if ($LASTEXITCODE -ne 0) { throw 'GUI backend tests failed in embedded runtime' }
+        & .\runtime\python\python.exe -I -B -m unittest discover -s .\installer\tests -p test_uninstall.py -v
+        if ($LASTEXITCODE -ne 0) { throw 'Uninstall state tests failed in embedded runtime' }
         $dll = Join-Path $root 'runtime\adb\AdbWinApi.dll'
         $original = [IO.File]::ReadAllBytes($dll)
         [IO.File]::WriteAllBytes($dll, [byte[]]@(0, 1, 2))

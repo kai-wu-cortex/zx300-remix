@@ -7,6 +7,7 @@ import urllib.request
 from unittest.mock import patch
 import setup_walkman_one as shared
 from first_install import offline
+import remix_uninstall
 
 
 def forbidden(*args, **kwargs):
@@ -34,11 +35,14 @@ def main():
             full, tool = shared.prepare(w1, None)
             shared.inspect(full)
             assert shared.file_sha(tool) == shared.SCSI['sha256']
+            for base in ('stock', 'walkman-one'):
+                uninstall = root / ('uninstall-' + base); uninstall.mkdir()
+                assert shared.file_sha(remix_uninstall.package(base, uninstall)) == remix_uninstall.UPG_HASH[base]
             if shared.sys.platform != 'win32':
                 import macos_backend
                 mac = root / 'mac'; mac.mkdir()
                 shared.inspect(macos_backend.prepare(mac))
-    print('Offline stock / Walkman One / available Mac preparation PASS; empty cache, network and device commands blocked.')
+    print('Offline stock / Walkman One / available Mac preparation and pinned uninstall packages PASS; empty cache, network and device commands blocked.')
 
 
 if __name__ == '__main__':

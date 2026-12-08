@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import setup_walkman_one as shared
+import remix_uninstall
 from first_install import offline
 from first_install.archive import file_sha, inspect
 from remix import require
@@ -190,7 +191,7 @@ def show_device(value):
              'stock': '已通过 Sony 原厂程序哈希检查。', 'wampy-ready': '原厂 + Wampy / root ADB 已就绪，可直接备份安装 Remix。',
              'walkman-one': '检测到 Walkman One。请先使用与当前固件匹配的 StockRevert 恢复原厂，再重新检测。',
              'walkman-one-markers': '检测到 CFW 标记或残留，不能认定为原厂。请按对应 StockRevert 说明恢复后重新检测，不要删除标记绕过。',
-             'installed': '已识别现有 Remix。点击“检查已有 Remix”，或选择原工作目录继续未完成的安装 / 回退；不需要重新刷 Wampy。',
+             'installed': '已识别现有 Remix。可检查、继续原事务，或选择“卸载恢复原厂”。卸载会校验本机备份并保留账号与缓存归档。',
              'unknown': 'USB 信息不足以确认固件。若播放器系统信息为官方 2.02，可勾选原厂确认和“强制按官方 2.02 继续”；机型和机上程序哈希仍会校验。',
              'disconnected': '连接 ZX300 并开启 USB 大容量存储；已有 Wampy/ADB 时请关闭大容量存储。'}
     fields = dict(value); fields['firmware'] = fields.pop('kind')
@@ -198,7 +199,7 @@ def show_device(value):
     if value.get('mode')=='storage': detail += ' USB revision：'+(value.get('revision') or '未返回')+'（不等于系统固件版本）。'
     if value.get('storage_volumes_present'):
         detail += ' ADB 与存储卷同时可见：已选定 ZX300 ADB，不使用或猜测存储卷归属。'
-    if value.get('install_state') == 'legacy': detail += ' 检测到早期开发版，无正式安装回执；可检查，不会当成干净原厂覆盖。'
+    if value.get('install_state') == 'legacy': detail += ' 早期开发版需有可校验的原始 Wampy 和 Sony 入口才能卸载，不会当成干净原厂覆盖。'
     if value.get('install_state') in ('incomplete','rolled-back'): detail += ' 检测到未完成 / 已回退事务，请保留并选择原安装目录。'
     if value.get('connection_note'): detail += ' '+value['connection_note']
     event('device', **fields, detail=detail)
@@ -351,6 +352,7 @@ def finish_adb(work,state,d):
 
 def install(work,request,resume=False):
     require(request.get('confirmed'), '请先确认备份、供电及设备操作。')
+    require(not (work/'uninstall-state.json').exists(), '此目录包含卸载事务，请先完成恢复；重新安装请选择新的工作目录，旧记录和备份保留。')
     statefile=work/'setup-state.json'; adbstate=work/'windows-session.json'
     if statefile.exists():
         state=shared.load(statefile)
@@ -436,6 +438,8 @@ def run(request):
             require(request.get('confirmed'),'请先确认备份和设备操作。');d=detect();show_device(d);backup(work,d,request.get('driver_consent'))
         elif action in ('install','resume'): install(work,request,action=='resume')
         elif action=='rollback': rollback(work,request)
+        elif action=='uninstall-stock': remix_uninstall.run(work,request,detect,adb,phase)
+        elif action=='confirm-stock-restored': remix_uninstall.confirm(work,request,detect,adb,phase)
         elif action=='inspect-existing': check_existing(work)
         elif action=='verify':
             d=detect();require(d.get('mode')=='adb','启动验证需要 ADB。')
