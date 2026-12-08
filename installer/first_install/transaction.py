@@ -1,5 +1,6 @@
 """Build a fixed, device-local installation transaction; no boot/NVP writes."""
 from .layout import ROOTS,SYSTEM_FILES,WAMPY,APPCFG,HASHES,WAMPY_SHA256,RADIO_MD5
+from .services import stop_wampy_script
 B='/system/xbin/busybox'
 
 def script(stage,backup,manifest,rollback=False,preflight=""):
@@ -59,6 +60,9 @@ done
 if test -f /system/vendor/rockbox-zx300/network/networkctl.sh; then
  $B sh /system/vendor/rockbox-zx300/network/networkctl.sh suspend
 fi
+'''
+  pre+=stop_wampy_script()
+  pre+='''
 $B mount -o remount,rw /system
 mounted=1
 changed=1
@@ -95,6 +99,9 @@ $B sha256sum -c payload.sha256
 test ! -L /{APPCFG}
 test "$($B grep -c '^command: HgrmMediaPlayerApp$' /{APPCFG})" = 1
 test ! -e "$BACKUP"
+'''
+ pre+=stop_wampy_script()
+ pre+=f'''
 $B mkdir -p "$BACKUP" "$STATE"
 $B cp -p /{WAMPY} "$BACKUP/wampy"
 $B cp -p /{APPCFG} "$BACKUP/appcfg"

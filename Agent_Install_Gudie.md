@@ -203,6 +203,7 @@ python3 installer/first_install.py --serial "YOUR_ADB_SERIAL" verify
 | Windows 事务 `trigger-attempted` / `waiting-adb` | 保留原工作目录，按原入口续接，只等待同一设备；不再发送引导升级指令 |
 | Windows `installing`，脚本执行前失败 | 用 v0.5.6 原工作目录“继续上次安装”；核对原设备、入口、完整暂存和已保存包后生成 LF 脚本，不重刷 Wampy |
 | Remix 已部分写入 | 不自动覆盖；保留事务，双份备份通过后才能执行回退 |
+| 最终 `remount,ro` 返回 EBUSY | 保留原事务，检查旧 Wampy 是否持有已替换文件；后续源码已增加写入前服务停止检查。不得清除 prepared、强杀未知进程或盲目重跑，见 [修复边界](docs/V056_FIX_INTEGRATION.md) |
 | Windows `activation-requested` | 同一入口恢复启动检查，不重复重启；Mac 用“继续启动检查” |
 | 已有完整 Remix | 使用 `verify` 或 GUI 的运行检查；本版没有通用的全组件覆盖升级入口，不拿旧 v0.1 UI 更新器替代 |
 | 备份尚未生成或机上/电脑备份不一致 | 不强行回退，不伪造收据；保留现场与日志，报告缺失证据 |

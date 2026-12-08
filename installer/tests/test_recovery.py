@@ -96,6 +96,18 @@ class Recovery(unittest.TestCase):
         self.d.files[self.d.stage+'/transaction.sh']=b'echo unsafe'
         with self.assertRaisesRegex(ValueError,'original known'):self.run_resume(True)
         self.assertFalse(self.d.pushes)
+    def test_published_pre_service_guard_script_still_resumes(self):
+        from first_install.services import stop_wampy_script
+        legacy=t.script(self.d.stage,self.receipt['backup'],self.m).replace(stop_wampy_script()+'\n','').encode()
+        # Independently generated from the published v0.5.6 tag with this fixture.
+        self.assertEqual(r.sha(legacy),'276e67b5f1e119078de689e26e291815979b154e860b41d8c5e0f57915f8acf3')
+        for data in (legacy,legacy.replace(b'\n',b'\r\n')):
+            with self.subTest(crlf=b'\r' in data):
+                self.d.files[self.d.stage+'/transaction.sh']=data
+                self.assertEqual(self.run_resume(),'prewrite')
+        self.d.files[self.d.stage+'/transaction.sh']=legacy.replace(b'set -eu',b'set +e')
+        with self.assertRaisesRegex(ValueError,'original known'):self.run_resume(True)
+        self.assertFalse(self.d.pushes)
     def test_payload_corruption_rejected(self):
         self.d.files[self.d.stage+'/payload/'+WAMPY]=b'changed'
         with self.assertRaisesRegex(ValueError,'changed'):self.run_resume(True)

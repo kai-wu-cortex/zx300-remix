@@ -14,6 +14,7 @@ import tempfile
 from .archive import inspect, file_sha
 from .layout import WAMPY, APPCFG, WAMPY_SHA256
 from .transaction import script, B
+from .services import stop_wampy_script
 from device_text import write_lf
 from remix import require
 
@@ -121,9 +122,16 @@ def resume(d, bundle, backup_dir, apply, check, storage_ready, idle):
     check(d,True); idle(d)
     stage = '/contents/.zx300-remix-stage-'+r['transaction']
     d.shell('test -d '+stage+' && test ! -L '+stage+' && test ! -e '+r['backup']+' && test ! -L '+r['backup'])
-    original = script(stage,r['backup'],m).encode()
+    current = script(stage,r['backup'],m)
+    # Recognize the exact published v0.5.5/v0.5.6 pre-service-guard script too.
+    # These bytes are evidence only: execution always uses the current guards.
+    legacy = current.replace(stop_wampy_script()+'\n','')
     old_hash = remote_hash(d,stage+'/transaction.sh')
-    candidates = {sha(original):original, sha(original.replace(b'\n',b'\r\n')):original.replace(b'\n',b'\r\n')}
+    candidates = {}
+    for text in (current,legacy):
+        original = text.encode()
+        for data in (original,original.replace(b'\n',b'\r\n')):
+            candidates[sha(data)] = data
     require(old_hash in candidates, 'Staged script is not the original known installer; keep evidence and stop')
     guard = guards(stage,r,m)
     # Read-only preflight. The identical guards run again under flock before writing.
