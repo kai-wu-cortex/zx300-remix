@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT
  * EAPI request adapted from Suxiaoqinx/Netease_url music_api.py (MIT),
- * commit 9a2df50ca2a6fade8e248ed0a62efbc1dd0f5fe5. See THIRD_PARTY notices.
+ * commit 9a2df50ca2a6fade8e248ed0a62efbc1dd0f5fe5. See NETEASE_URL_LICENSE.
  * First-party HTTPS only; credentials never go to a resolver service.
  */
 static const char *requested_quality(void){return cloud_quality_or_default(getenv("ZX300_CLOUD_QUALITY"));}

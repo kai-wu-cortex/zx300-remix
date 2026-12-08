@@ -24,6 +24,8 @@ jobs:
           python -m unittest discover -s tests -p test_pan_reconnect.py -v
           python -m unittest discover -s tests -p test_cloud_quality.py -v
           python -m unittest discover -s tests -p test_quality_cache.py -v
+          python -m unittest discover -s tests -p test_cloud_stream.py -v
+          python -m unittest discover -s tests -p test_cloud_resume.py -v
       - name: Native status and playback regression
         run: |
           cc -std=c11 -O1 -Wall -Wextra -Wno-misleading-indentation -Ibuild/audio-test-deps tools/native-cloud/test_service.c build/audio-test-deps/cJSON.c build/audio-test-deps/qrcodegen.c -lm -lrt -o build/test-service
