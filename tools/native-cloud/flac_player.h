@@ -56,5 +56,6 @@ static int play_flac(int fd,const char*path){
   }
   samples+=frames;
  }
+ if(pcm&&!stopping&&!failed){uint64_t deadline=clock_ms()+500;while(!stopping&&clock_ms()<deadline){int r=snd_pcm_drain(pcm);if(r!=-EAGAIN)break;usleep(10000);}}
  drflac_close(f);return failed;
 }
