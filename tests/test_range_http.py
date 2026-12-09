@@ -22,7 +22,10 @@ class RangeHTTP(unittest.TestCase):
        self.wfile.write(DATA[:65536]);self.wfile.flush()
        # Simulate a decoder dragging from the beginning to the last section.
        tmp=p/'good.request.next';tmp.write_bytes(struct.pack('<III',0x3152585a,len(DATA),7*65536));os.replace(tmp,p/'good.request')
-       time.sleep(.25);self.wfile.write(DATA[65536:b+1])
+       # Deliver bounded chunks so progress callbacks can observe the demand
+       # before localhost finishes the whole track in one buffered read.
+       for offset in range(65536,b+1,32768):
+        time.sleep(.1);self.wfile.write(DATA[offset:min(offset+32768,b+1)]);self.wfile.flush()
       else:self.wfile.write(DATA[a:b+1])
      except (BrokenPipeError,ConnectionResetError,ssl.SSLError):pass
    server=http.server.ThreadingHTTPServer(('127.0.0.1',0),Handler)
