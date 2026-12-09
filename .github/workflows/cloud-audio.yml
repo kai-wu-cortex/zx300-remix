@@ -1,0 +1,53 @@
+name: Cloud audio and Bluetooth checks
+on:
+  push:
+    paths: ['resources/sony-cloud/**', 'tools/native-cloud/**', 'tools/pan/**', 'tools/prepare_sony_session_bundle.py', 'tests/test_sony_session_bundle.py', 'tests/tst_sony_playback_session.qml', 'tests/test_pan*.py', 'tests/test_headphone_name.py', 'tests/test_cloud_quality.py', 'tests/test_cloud_stream.py', 'tests/test_stream_ranges.py', 'tests/test_range_http.py', 'tests/test_cloud_resume.py', 'tests/test_cloud_publish.py', 'tests/test_flac_stream.py', 'tests/test_quality_cache.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
+  pull_request:
+    paths: ['resources/sony-cloud/**', 'tools/native-cloud/**', 'tools/pan/**', 'tools/prepare_sony_session_bundle.py', 'tests/test_sony_session_bundle.py', 'tests/tst_sony_playback_session.qml', 'tests/test_pan*.py', 'tests/test_headphone_name.py', 'tests/test_cloud_quality.py', 'tests/test_cloud_stream.py', 'tests/test_stream_ranges.py', 'tests/test_range_http.py', 'tests/test_cloud_resume.py', 'tests/test_cloud_publish.py', 'tests/test_flac_stream.py', 'tests/test_quality_cache.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
+permissions:
+  contents: read
+jobs:
+  cloud-audio:
+    # Keep the Qt 5/device-ABI test dependencies on a known available image.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y qtdeclarative5-dev-tools qml-module-qttest qml-module-qtquick2 qml-module-qtquick-window2 fonts-noto-cjk xvfb libcurl4-openssl-dev libmbedtls-dev libasound2-dev flac
+      - run: |
+          python scripts/prepare_audio_test_deps.py
+          python -m unittest discover -s tests -p test_headphone_name.py -v
+          python -m unittest discover -s tests -p test_pan_scan_completion.py -v
+          python -m unittest discover -s tests -p test_pan_reconnect.py -v
+          python -m unittest discover -s tests -p test_cloud_quality.py -v
+          python -m unittest discover -s tests -p test_quality_cache.py -v
+          python -m unittest discover -s tests -p test_flac_stream.py -v
+          python -m unittest discover -s tests -p test_stream_ranges.py -v
+          python -m unittest discover -s tests -p test_range_http.py -v
+          # The other stream test belongs to the separate Astrapod source tree.
+          python -m unittest discover -s tests -p test_cloud_stream.py -k publication -v
+          python -m unittest discover -s tests -p test_cloud_resume.py -v
+          python -m unittest discover -s tests -p test_cloud_publish.py -v
+          python -m unittest discover -s tests -p test_sony_session_bundle.py -v
+      - name: Native status and playback regression
+        run: |
+          cc -std=c11 -O1 -Wall -Wextra -Wno-misleading-indentation -Ibuild/audio-test-deps tools/native-cloud/test_service.c build/audio-test-deps/cJSON.c build/audio-test-deps/qrcodegen.c -lm -lrt -o build/test-service
+          sudo install -d -m 777 /data/rockbox-zx300/network /contents/.astrapod-zx300/cloud
+          build/test-service
+          cc -std=c11 -O1 -Wall -Wextra -Wno-misleading-indentation -Ibuild/audio-test-deps tools/native-cloud/test_quality_service.c build/audio-test-deps/cJSON.c build/audio-test-deps/qrcodegen.c -lm -lrt -o build/test-quality-service
+          build/test-quality-service
+          cc -std=c11 -O1 -UNDEBUG -Wall -Wextra -Wno-misleading-indentation -Ibuild/audio-test-deps tools/native-cloud/test_playback_lifecycle.c build/audio-test-deps/cJSON.c build/audio-test-deps/qrcodegen.c -lm -lrt -o build/test-playback-lifecycle
+          build/test-playback-lifecycle lease
+          build/test-playback-lifecycle wake
+          cc -std=c11 -O2 -Wall -Wextra -Wno-misleading-indentation tools/native-cloud/player.c -lasound -lm -lpthread -lrt -o build/cloud-player
+      - name: Qt 5 interaction regression
+        env:
+          QT_QUICK_BACKEND: software
+          QML_XHR_ALLOW_FILE_READ: '1'
+        run: |
+          xvfb-run -a /usr/lib/qt5/bin/qmltestrunner -input tools/native-cloud/tests
+          xvfb-run -a /usr/lib/qt5/bin/qmltestrunner -input tests/tst_sony_playback_session.qml

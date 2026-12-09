@@ -60,7 +60,7 @@ static void begin_connection(void) {
     printf("bonding_start=%d\n", result);
     if (result) exit(10);
 }
-static void finish(btstack_timer_source_t *timer) { (void)timer; puts("test_finished"); exit(0); }
+static void finish(btstack_timer_source_t *timer) { (void)timer; puts(connect_mode?"test_finished":"inquiry_timeout"); exit(connect_mode?0:4); }
 static void network_cleanup(void) { if (network_up) btstack_network_down(); }
 static void outgoing_packet(const uint8_t *packet, uint16_t size) {
     outgoing = packet; outgoing_size = size;
@@ -147,7 +147,12 @@ static void handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16_t si
         puts("");
         break;
     }
-    case GAP_EVENT_INQUIRY_COMPLETE: puts("inquiry_complete"); break;
+    case GAP_EVENT_INQUIRY_COMPLETE:
+        puts("inquiry_complete");
+        /* Inquiry is already finished; the 22 s timer is only a watchdog.
+         * Do not make every UI search wait out the unused timeout. */
+        if(!connect_mode)exit(gap_event_inquiry_complete_get_status(packet)?4:0);
+        break;
     case HCI_EVENT_USER_CONFIRMATION_REQUEST: {
         bd_addr_t addr; hci_event_user_confirmation_request_get_bd_addr(packet, addr);
         if (connect_mode && (!memcmp(addr, target, sizeof(addr))

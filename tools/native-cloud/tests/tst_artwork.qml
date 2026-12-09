@@ -35,7 +35,7 @@ Item {
    mouseClick(findChild(app,"CloudMiniPlayer"),150,32);verify(app.capsuleAnimating);verify(app.playerReveal<1);
    var historyLength=app.history.length;app.openFromCapsule();compare(app.history.length,historyLength);
    wait(130);verify(app.playerReveal>0&&app.playerReveal<1);compare(cover.artwork,source);
-   tryCompare(app,"playerReveal",1,700);verify(!app.capsuleAnimating);compare(cover.scale,1);compare(cover.y,0);
+   tryCompare(app,"playerReveal",1,700);tryCompare(app,"capsuleAnimating",false,700);compare(cover.scale,1);compare(cover.y,0);
    app.back();app.openFromCapsule();verify(app.capsuleAnimating);app.back();verify(!app.capsuleAnimating);compare(app.playerReveal,1);
   }
   function test_track_change_releases_previous_artwork(){

@@ -7,6 +7,17 @@
 #include <curl/curl.h>
 #include "cJSON.h"
 #include <mbedtls/md5.h>
+#include <mbedtls/version.h>
+/* 2.x keeps fallible MD5 operations under _ret; 3.x uses the short names.
+ * The player runtime uses 3.x, while Ubuntu 24.04 test builds use 2.28. */
+#if MBEDTLS_VERSION_MAJOR < 3
+#define mbedtls_md5 mbedtls_md5_ret
+#define mbedtls_md5_starts mbedtls_md5_starts_ret
+#define mbedtls_md5_update mbedtls_md5_update_ret
+#define mbedtls_md5_finish mbedtls_md5_finish_ret
+#endif
+#include <mbedtls/aes.h>
+#include "../native-cloud/quality.h"
 #include <mbedtls/platform.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -42,16 +53,17 @@
 #define ACCOUNT "/data/rockbox-zx300/cloud-account"
 #endif
 #define META_MAX (512u * 1024u)
-#define AUDIO_MAX (32u * 1024u * 1024u)
+#define AUDIO_MAX CLOUD_AUDIO_MAX
 static volatile sig_atomic_t cancelled;
 static void stop_request(int sig){(void)sig;cancelled=1;}
 static int transfer(void *p,curl_off_t dt,curl_off_t dn,curl_off_t ut,curl_off_t un)
 {(void)p;(void)dt;(void)dn;(void)ut;(void)un;return cancelled?1:0;}
 static int ui_mode, stream_mode;
+static const char *request_post;
 static bool last_download_retryable;
 static char stream_path[256], stream_state[272];
 static size_t stream_total, stream_ready_at;
-static int stream_announced;
+static int stream_announced,stream_flac;
 /* Publish only after fflush: the decoder must never read sparse/unwritten bytes. */
 static int publish_stream(size_t available, int status) {
     if(!stream_ready_at && available>=10) {
@@ -79,7 +91,16 @@ static int publish_stream(size_t available, int status) {
     return 1;
 }
 struct sink { char *data; size_t size, max; FILE *file; mbedtls_md5_context *md5;
-    size_t resume_at; long http_status; bool range_ok, retryable; };
+    size_t resume_at,published; uint64_t published_ms; long http_status; bool range_ok, retryable; };
+/* Coalesce small TLS callbacks into disk-backed chunks. The decoder only sees
+ * flushed bytes; no whole-song RAM allocation or parallel CDN connections. */
+static int flush_stream(struct sink *s) {
+    struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);
+    uint64_t now=(uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;
+    if(s->size!=s->max && s->size-s->published<65536 && now-s->published_ms<250)return 1;
+    if(fflush(s->file)||!publish_stream(s->size,0))return 0;
+    s->published=s->size;s->published_ms=now;return 1;
+}
 static const char *err = "request_failed";
 /* Validate the response before appending any CDN bytes to a live stream.
  * A server ignoring Range must never concatenate a second MP3 header. */
@@ -115,7 +136,7 @@ static size_t receive(void *data, size_t n, size_t m, void *ctx) {
     }
     s->size+=bytes;
     if(stream_mode && s->file && s->md5 &&
-       (fflush(s->file)||!publish_stream(s->size,0))) {err="stream_publish_failed";return 0;}
+       !flush_stream(s)) {err="stream_publish_failed";return 0;}
     return bytes;
 }
 static int account_ready(void) {
@@ -133,7 +154,7 @@ static int fetch(const char *url, struct sink *s, long seconds) {
 #endif
     /* Session cookies go only to the first-party API, never to artwork/audio
      * CDNs. Credentials remain in private internal storage, not USB storage. */
-    int auth=!strncmp(url,"https://music.163.com/api/",26);
+    int auth=!strncmp(url,"https://music.163.com/api/",26)||!strncmp(url,"https://music.163.com/eapi/",27);
     int account_lock=-1;
     if(auth) {
         if(!account_ready()){curl_easy_cleanup(c);err="account_storage_failed";if(account_lock>=0)close(account_lock);return 0;}
@@ -143,7 +164,9 @@ static int fetch(const char *url, struct sink *s, long seconds) {
         if(fd<0){close(account_lock);curl_easy_cleanup(c);return 0;}close(fd);
         curl_easy_setopt(c,CURLOPT_COOKIEFILE,ACCOUNT "/cookies.txt");
         curl_easy_setopt(c,CURLOPT_COOKIEJAR,ACCOUNT "/cookies.next");
+        if(request_post)curl_easy_setopt(c,CURLOPT_COOKIE,"os=pc; appver=; osver=; deviceId=pyncm!");
     }
+    if(request_post)curl_easy_setopt(c,CURLOPT_POSTFIELDS,request_post);
     curl_easy_setopt(c,CURLOPT_PROXY,"");
     curl_easy_setopt(c,CURLOPT_PROTOCOLS_STR,"https");
     curl_easy_setopt(c,CURLOPT_REDIR_PROTOCOLS_STR,"https");
@@ -160,7 +183,7 @@ static int fetch(const char *url, struct sink *s, long seconds) {
     curl_easy_setopt(c,CURLOPT_NOSIGNAL,1L);
     curl_easy_setopt(c,CURLOPT_NOPROGRESS,0L);
     curl_easy_setopt(c,CURLOPT_XFERINFOFUNCTION,transfer);
-    curl_easy_setopt(c,CURLOPT_USERAGENT,"ZX300-PAN/0.1");
+    curl_easy_setopt(c,CURLOPT_USERAGENT,request_post?"Mozilla/5.0 NeteaseMusicDesktop/2.10.2.200154":"ZX300-PAN/0.1");
     curl_easy_setopt(c,CURLOPT_REFERER,"https://music.163.com/");
     curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,receive);
     curl_easy_setopt(c,CURLOPT_WRITEDATA,s);
@@ -195,15 +218,18 @@ static int fetch(const char *url, struct sink *s, long seconds) {
     return r==CURLE_OK && status_ok;
 }
 static int fetch_audio(const char *url,struct sink *s) {
-    struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);time_t deadline=t.tv_sec+240;
-    for(unsigned attempt=0;attempt<5&&!cancelled;attempt++) {
+    struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);time_t deadline=t.tv_sec+(stream_flac?1800:240);
+    unsigned attempts=stream_flac?32:5;
+    for(unsigned attempt=0;attempt<attempts&&!cancelled;attempt++) {
         clock_gettime(CLOCK_MONOTONIC,&t);long left=deadline-t.tv_sec;if(left<=0)break;
-        if(fetch(url,s,left>60?60:left))return 1;
-        if(!s->retryable||s->size>=s->max||attempt==4)return 0;
+        /* Healthy downloads may exceed a minute. Only stalled transfers should
+         * reconnect; retain the bounded overall deadline and low-speed guard. */
+        if(fetch(url,s,left))return 1;
+        if(!s->retryable||s->size>=s->max||attempt+1==attempts)return 0;
         fprintf(stderr,"audio_download_retry attempt=%u received=%zu total=%zu\n",attempt+1,s->size,s->max);
         /* Keep the published prefix playable during reconnect; same inode and
          * MD5 context, no rewind, duplicate bytes or unbounded retry loop. */
-        for(unsigned i=0;i<(10u<<attempt)&&!cancelled;i++)usleep(100000);
+        for(unsigned i=0;i<(10u<<(attempt<4?attempt:4))&&!cancelled;i++)usleep(100000);
     }
     err=cancelled?"request_cancelled":"audio_download_timeout";return 0;
 }
@@ -315,17 +341,20 @@ static int artwork(const char *id) {
 done:
     curl_free(host);curl_free(url);curl_url_cleanup(u);cJSON_Delete(detail);cJSON_Delete(j);return ok;
 }
+#include "cloud_quality.inc"
+#include "range_download.h"
 static int cache_song(const char *id) {
-    if(!stream_mode&&ui_mode&&cached_valid(id))return 1;
-    char api[256]; snprintf(api,sizeof(api),"https://music.163.com/api/song/enhance/player/url?ids=%%5B%s%%5D&br=128000",id);
-    cJSON *j=json_get(api); if (!j) return 0;
+    if(!stream_mode&&ui_mode&&!strcmp(requested_quality(),"default")&&cached_valid(id))return 1;
+    cJSON *j=quality_song_url(id); if (!j) return 0;
     cJSON *song=cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(j,"data"),0);
     const cJSON *code=cJSON_GetObjectItemCaseSensitive(song,"code");
     const char *url=str(song,"url"), *type=str(song,"type"), *hash=str(song,"md5");
     const cJSON *size=cJSON_GetObjectItemCaseSensitive(song,"size");
     const cJSON *trial=cJSON_GetObjectItemCaseSensitive(song,"freeTrialInfo");
-    if (!cJSON_IsNumber(code)||code->valueint!=200||!url||!type||strcmp(type,"mp3")||
+    if (!cJSON_IsNumber(code)||code->valueint!=200||!url||!type||
         (trial&&!cJSON_IsNull(trial))) { err="song_not_available_without_login_or_full_access"; cJSON_Delete(j); return 0; }
+    if(strcmp(type,"mp3")&&strcmp(type,"flac")){err="unsupported_source_format";cJSON_Delete(j);return 0;}
+    stream_flac=!strcmp(type,"flac");
     if (!cJSON_IsNumber(size)||size->valuedouble<1||size->valuedouble>AUDIO_MAX) {
         err="audio_exceeds_cache_limit"; cJSON_Delete(j); return 0;
     }
@@ -355,11 +384,22 @@ static int cache_song(const char *id) {
     }
     int fd=stream_mode?open(part,O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW,0600):mkstemp(part);
     if (fd<0) { err="cache_open_failed"; goto done; }
-    if(stream_mode && (ftruncate(fd,stream_total)||!publish_stream(0,0))) {close(fd);goto done;}
-    f=fdopen(fd,"wb"); if (!f) { close(fd); goto done; }
+    /* Native FLAC reads length from verified state. Grow it with received data
+     * instead of zero-filling a large FAT file before the first network byte.
+     * Legacy MP3 readers still require the reserved logical file size. */
+    if(stream_mode && (!quality_metadata(part,song)||(!stream_flac&&ftruncate(fd,stream_total))||!publish_stream(0,0))) {close(fd);goto done;}
+    f=fdopen(fd,"w+b"); if (!f) { close(fd); goto done; }
     mbedtls_md5_starts(&md5);
     struct sink body={.max=(size_t)size->valuedouble,.file=f,.md5=&md5};
-    if (!fetch_audio(secure,&body)) goto done;
+    if(stream_mode){
+        if(!fetch_ranges(secure,f,body.max))goto done;
+        /* Out-of-order network arrival is not hash order. Verify the complete
+         * disk file with a bounded buffer before publishing status=1. */
+        if(fflush(f)||fseek(f,0,SEEK_SET))goto done;
+        unsigned char block[65536];size_t got;
+        while((got=fread(block,1,sizeof(block),f))>0){if(cancelled||mbedtls_md5_update(&md5,block,got))goto done;body.size+=got;}
+        if(ferror(f))goto done;
+    }else if (!fetch_audio(secure,&body)) goto done;
     if (body.size!=(size_t)size->valuedouble) { err="incomplete_audio"; goto done; }
     unsigned char digest[16]; char hex[33];
     mbedtls_md5_finish(&md5,digest);
@@ -397,7 +437,7 @@ int main(int argc,char **argv) {
     }
 #endif
     int account_cmd=argc==3&&(!strcmp(argv[1],"login")||!strcmp(argv[1],"login-poll")||!strcmp(argv[1],"account")||!strcmp(argv[1],"logout")||!strcmp(argv[1],"favorites")||!strcmp(argv[1],"playlists")||!strcmp(argv[1],"playlist")||!strcmp(argv[1],"like")||!strcmp(argv[1],"unlike")||!strcmp(argv[1],"liked")||!strcmp(argv[1],"verify"));
-    if(argc!=3 || (!stream_mode&&!account_cmd&&strcmp(argv[1],"search")&&strcmp(argv[1],"lyrics")&&strcmp(argv[1],"cache")&&strcmp(argv[1],"probe")&&strcmp(argv[1],"art"))) {
+    if(argc!=3 || (!stream_mode&&!account_cmd&&strcmp(argv[1],"search")&&strcmp(argv[1],"lyrics")&&strcmp(argv[1],"cache")&&strcmp(argv[1],"probe")&&strcmp(argv[1],"source-info")&&strcmp(argv[1],"art"))) {
         fprintf(stderr,"usage: cloud-music search TEXT | lyrics SONG_ID | cache SONG_ID | probe HTTPS_URL\n"); return 2;
     }
     umask(077);
@@ -407,7 +447,9 @@ int main(int argc,char **argv) {
     /* Linux 3.10 lacks getrandom. Use the kernel CSPRNG only after this boot's
      * persistent seed initialization; never substitute timestamps or rand(). */
     if(access(ROOT "/entropy-ready",R_OK)) { fprintf(stderr,"entropy_needs_seed\n"); return 3; }
+#ifndef CLOUD_HOST_TEST
     mbedtls_platform_dev_random="/dev/urandom";
+#endif
     if(curl_global_init(CURL_GLOBAL_DEFAULT)) return 4;
     int ok=0;
     if(account_cmd)ok=account_command(argv[1],argv[2]);
@@ -426,6 +468,7 @@ int main(int argc,char **argv) {
         }
         curl_easy_cleanup(c);
     }else if(!numeric_id(argv[2])) err="invalid_song_id";
+    else if(!strcmp(argv[1],"source-info"))ok=quality_probe(argv[2]);
     else if(stream_mode||!strcmp(argv[1],"cache")) ok=cache_song(argv[2]);
     else if(!strcmp(argv[1],"art"))ok=artwork(argv[2]);
     else {

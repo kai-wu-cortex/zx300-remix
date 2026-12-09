@@ -1,0 +1,75 @@
+/* SPDX-License-Identifier: MIT. Disk-backed range availability, never file size.
+ * One downloader publishes the bitmap; one decoder publishes latest demand.
+ * Fixed 1 KiB bitmap covers the 512 MiB limit. Only flushed full blocks count. */
+#ifndef ZX_STREAM_RANGES_H
+#define ZX_STREAM_RANGES_H
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <errno.h>
+#include "quality.h"
+#define STREAM_BLOCK 65536u
+#define STREAM_RANGE_MAGIC 0x3152585au
+struct stream_ranges {uint32_t magic,total;unsigned char bits[CLOUD_AUDIO_MAX/STREAM_BLOCK/8];};
+static inline int ranges_init(struct stream_ranges*m,uint64_t total){
+ if(!total||total>CLOUD_AUDIO_MAX)return 0;memset(m,0,sizeof(*m));m->magic=STREAM_RANGE_MAGIC;m->total=(uint32_t)total;return 1;
+}
+static inline int ranges_has(const struct stream_ranges*m,uint64_t pos){
+ if(pos>=m->total)return 0;unsigned b=(unsigned)(pos/STREAM_BLOCK);return !!(m->bits[b/8]&(1u<<(b%8)));
+}
+static inline uint64_t ranges_end(const struct stream_ranges*m,uint64_t pos){
+ if(pos>m->total)return pos;while(pos<m->total&&ranges_has(m,pos)){pos=(pos/STREAM_BLOCK+1)*STREAM_BLOCK;if(pos>m->total)pos=m->total;}return pos;
+}
+static inline void ranges_mark(struct stream_ranges*m,uint64_t start,uint64_t end){
+ if(start> end||end>m->total)return;
+ for(uint64_t p=(start+STREAM_BLOCK-1)/STREAM_BLOCK*STREAM_BLOCK;p<end;p+=STREAM_BLOCK){
+  uint64_t e=p+STREAM_BLOCK;if(e>m->total)e=m->total;if(e>end)break;
+  unsigned b=(unsigned)(p/STREAM_BLOCK);m->bits[b/8]|=(unsigned char)(1u<<(b%8));
+ }
+}
+static inline uint64_t ranges_next(const struct stream_ranges*m,uint64_t cursor){
+ cursor=cursor/STREAM_BLOCK*STREAM_BLOCK;
+ for(uint64_t p=cursor;p<m->total;p+=STREAM_BLOCK)if(!ranges_has(m,p))return p;
+ for(uint64_t p=0;p<cursor&&p<m->total;p+=STREAM_BLOCK)if(!ranges_has(m,p))return p;
+ return m->total;
+}
+/* Keep Windows host tests on the same publication protocol. Device writes use
+ * O_NOFOLLOW and atomic rename; no URLs, account data or keys in these files. */
+#ifdef _WIN32
+#include <windows.h>
+static inline FILE*ranges_file(const char*p,const char*mode){return fopen(p,mode);}
+static inline int ranges_replace(const char*src,const char*dst){return MoveFileExA(src,dst,MOVEFILE_REPLACE_EXISTING)!=0;}
+#else
+#include <fcntl.h>
+#include <unistd.h>
+static inline FILE*ranges_file(const char*p,const char*mode){
+ int fd=open(p,(*mode=='w'?O_WRONLY|O_CREAT|O_TRUNC:O_RDONLY)|O_NOFOLLOW|O_CLOEXEC,0600);if(fd<0)return NULL;
+ FILE*f=fdopen(fd,mode);if(!f)close(fd);return f;
+}
+static inline int ranges_replace(const char*src,const char*dst){return rename(src,dst)==0;}
+#endif
+static inline int ranges_write(const char*path,const char*suffix,const void*data,size_t size){
+ char dest[560],tmp[568];if(snprintf(dest,sizeof(dest),"%s%s",path,suffix)>=(int)sizeof(dest))return 0;
+ snprintf(tmp,sizeof(tmp),"%s.next",dest);FILE*f=ranges_file(tmp,"wb");if(!f)return 0;
+ int ok=fwrite(data,1,size,f)==size;if(fclose(f))ok=0;
+ if(ok&&ranges_replace(tmp,dest))return 1;remove(tmp);return 0;
+}
+static inline int ranges_save(const char*path,const struct stream_ranges*m){return ranges_write(path,".ranges",m,sizeof(*m));}
+/* Missing map means an older sequential stream. Corrupt map must fail closed. */
+static inline int ranges_load(const char*path,uint64_t total,struct stream_ranges*m){
+ char file[560];snprintf(file,sizeof(file),"%s.ranges",path);FILE*f=ranges_file(file,"rb");if(!f)return errno==ENOENT?0:-1;
+ int ok=fread(m,1,sizeof(*m),f)==sizeof(*m)&&fgetc(f)==EOF;fclose(f);
+ return ok&&m->magic==STREAM_RANGE_MAGIC&&m->total==total&&total>0&&total<=CLOUD_AUDIO_MAX?1:-1;
+}
+struct stream_demand {uint32_t magic,total,offset;};
+static inline uint64_t ranges_requested(const char*path,uint64_t total){
+ char file[560];snprintf(file,sizeof(file),"%s.request",path);FILE*f=ranges_file(file,"rb");if(!f)return total;
+ struct stream_demand d;int ok=fread(&d,1,sizeof(d),f)==sizeof(d)&&fgetc(f)==EOF;fclose(f);
+ return ok&&d.magic==STREAM_RANGE_MAGIC&&d.total==total&&d.offset<total?d.offset:total;
+}
+static inline int ranges_request(const char*path,uint64_t total,uint64_t offset){
+ if(!total||total>CLOUD_AUDIO_MAX||offset>=total)return 0;offset=offset/STREAM_BLOCK*STREAM_BLOCK;
+ if(ranges_requested(path,total)==offset)return 1;
+ struct stream_demand d={STREAM_RANGE_MAGIC,(uint32_t)total,(uint32_t)offset};return ranges_write(path,".request",&d,sizeof(d));
+}
+#endif

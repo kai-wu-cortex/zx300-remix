@@ -3,6 +3,15 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  upg-container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r tools/upg-requirements.txt
+      - run: python -m unittest discover -s tests -p test_sony_upg.py -v
   installer:
     runs-on: ubuntu-latest
     steps:
@@ -13,6 +22,13 @@ jobs:
       - run: python3 -m unittest discover -s installer/tests -v
       - run: python3 scripts/audit_public.py
       - run: python3 -m compileall -q installer scripts
+      - name: Build and verify offline CLI release
+        run: python3 scripts/package_installer_tools.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-cli-installer
+          path: dist/0.5.7/
+          if-no-files-found: error
   windows-bootstrap:
     runs-on: windows-latest
     steps:
@@ -28,6 +44,9 @@ jobs:
       - run: python -m unittest discover -s installer/tests -p test_uninstall.py -v
       - run: python -m unittest discover -s installer/tests -p test_maintenance.py -v
       - run: python -m unittest discover -s installer/tests -p test_recovery.py -v
+      - run: python -m pip install -r tools/upg-requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_firmware_*.py' -v
+      - run: python -m unittest discover -s tests -p 'test_stock*.py' -v
       - name: Exercise device transactions with Git for Windows shell
         shell: powershell
         run: |
@@ -37,11 +56,11 @@ jobs:
         run: python scripts/package_windows.py
       - name: Test shipped entry point without system Python or ADB
         shell: powershell
-        run: scripts/test_windows_bundle.ps1 -Archive dist/0.5.6/zx300-remix-windows-x64-0.5.6.zip
+        run: scripts/test_windows_bundle.ps1 -Archive dist/0.5.7/zx300-remix-windows-x64-0.5.7.zip
       - uses: actions/upload-artifact@v4
         with:
           name: windows-portable-installer
-          path: dist/0.5.6/
+          path: dist/0.5.7/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()

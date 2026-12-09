@@ -1,8 +1,10 @@
 # 首次安装：原厂 ZX300 → ZX300 Remix
 
-版本：Windows GUI 0.5.6 / 分阶段工具 0.4.2，核心包 0.4.0（验证限制见 [发布说明](RELEASE_0.4.2.md)）。这是两阶段首次安装方案：上游 Wampy 提供启动环境，本项目安装完整应用层。**不是 Sony 签名整机固件，也不是双击一次即可完成的官方升级包。**
+版本：Windows GUI 0.5.7 / 分阶段工具 0.5.7，核心包 0.4.0（验证限制见 [发布说明](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.5.7)）。这是两阶段首次安装方案：上游 Wampy 提供启动环境，本项目安装完整应用层。**不是 Sony 签名整机固件，也不是双击一次即可完成的官方升级包。**
 
-**Windows 普通用户优先使用 [v0.5.6 图形向导](ONE_CLICK.md)**，它整合下文备份、Wampy、ADB 和 Remix 步骤；以下命令供高级 CLI 和 Mac 分阶段路线使用。
+**Windows 普通用户优先使用 [v0.5.7 图形向导](ONE_CLICK.md)**，它整合下文备份、Wampy、ADB 和 Remix 步骤；以下命令供高级 CLI 和 Mac 分阶段路线使用。
+
+独立发布的 **Remix EXE for Windows** 是设备绑定预览包，另见 [EXE 安装与续验](WINDOWS_EXE.md)。本文说明通用 v0.5.7 路线，不可把两种入口、备份目录或事务相互替换。
 
 ## 支持边界
 
@@ -12,13 +14,13 @@
 - 原厂基线按 Sony 2.02 + Wampy **v1.14.1** 准备。Walkman One 用户选择对应引导包；不需要为了 Remix 特意先装 Walkman One。
 - 型号通过后仍检查 Qt 平台插件、Sony 音频/蓝牙库、蓝牙服务文件、Wampy 执行文件的固定哈希。修改版、较新的 Wampy 或不匹配的 Walkman One 会停止，不提供跳过检查开关。
 - 已有开发版 Remix 的设备不能覆盖运行本首次安装器。
-- 已验证：完整离线包组装、运行库逐文件一致性、ARM 组件编译、安装/失败恢复/回退的隔离文件系统测试、当前开发机只读检查。**尚未在清空后的原厂 ZX300 上做完整首次安装闭环；两种标准 ZX300 型号和不同 Walkman One 配置也未逐一实测。** 先由具备恢复条件的测试者验证，不能宣传为所有原厂机已验证可用。
+- 已验证：完整离线包组装、运行库逐文件一致性、ARM 组件编译、安装/失败恢复/回退的隔离文件系统测试、当前开发机只读检查。**通用安装器尚未完成干净原厂首装闭环；两种标准 ZX300 型号和不同 Walkman One 配置也未逐一实测。** 独立 EXE 预览版在一台绑定 ZX300A 上完成了恢复原厂后的首装与文件核验，但有额外重启，不能据此宣称本路线已通过。 先由具备恢复条件的测试者验证，不能宣传为所有原厂机已验证可用。
 
 ## 1. 准备完整离线包
 
 推荐首次引导使用 Windows；后续 Remix 安装支持 Windows/macOS/Linux。CLI 使用 Python 3.10+ 和 ADB；Windows 发布包内置二者，按 [Windows 原厂安装流程](ONE_CLICK.md)使用，无需另装或配置 PATH。Mac App 同样内置运行环境，但须先在 Windows/Linux 完成 Wampy 引导。播放器按完整包实际空间需求检查（当前 `/contents` > 1.584 GiB、`/system` > 91 MiB），电脑空间按所选路线计算，保持可靠供电。
 
-从 [v0.4.2 Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.2)下载所用平台的完整离线 ZIP 及 SHA256SUMS，核对校验值后解压工具包：
+从 [v0.5.7 Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.5.7)下载所用平台的完整离线 ZIP 及 SHA256SUMS，核对校验值后解压工具包：
 
 ```sh
 python3 installer/first_install.py prepare --base stock --out prepared
@@ -36,7 +38,7 @@ prepare 只校验、复制内置的 Wampy 安装/卸载文件与完整应用包�
 
 按 [Wampy 官方备份说明](https://github.com/unknown321/wampy/blob/master/BACKUP.md)，使用 [WBRt](https://github.com/unknown321/wbrt)（Windows）或其指向的 MediaTek 备份工具，保存自己设备的完整备份并执行工具提供的验证。把备份复制到电脑和另一存储位置；同时备份内部存储中的音乐文件。
 
-Windows v0.5.6 GUI 已整合 MediaTek 备份驱动和 WBRt 只读备份，实体按键进入备份模式仍需用户操作。其 2,885,156,864 字节系统区域备份不是完整音乐库，也不等于已实测可恢复。CLI 路线仍按上游工具另行备份，不会从另一台机器复制 NVP、序列号或校准数据。
+Windows v0.5.7 GUI 已整合 MediaTek 备份驱动和 WBRt 只读备份，实体按键进入备份模式仍需用户操作。其 2,885,156,864 字节系统区域备份不是完整音乐库，也不等于已实测可恢复。CLI 路线仍按上游工具另行备份，不会从另一台机器复制 NVP、序列号或校准数据。
 
 ## 3. 安装固定版本 Wampy
 
@@ -94,9 +96,9 @@ python3 installer/first_install.py --serial YOUR_ADB_SERIAL rollback --backup-di
 
 备份绑定设备及事务 ID，校验电脑与设备备份后才允许恢复。回退恢复 **安装 Remix 前的 Wampy/Sony 配置**，删除本项目程序目录，保留账号、蓝牙配对、歌曲/视频缓存及备份。正常重启后生效。回退记录保留，重新首次安装会拒绝覆盖这些记录；后续重装应先核对状态，不要手工删掉不明数据。
 
-Windows v0.5.6 已提供 [卸载恢复原厂向导](UNINSTALL.md)，整合 Remix 归档和匹配的 Wampy 卸载；无需先单独回退。高级 CLI 要进一步回到原厂：先完成上述回退，再按上游流程使用 prepared 中匹配的 Wampy uninstaller；若此前安装 Walkman One，再按其官方顺序使用匹配的 StockRevert。不要把“回退 Remix”当成已恢复所有原厂分区。
+Windows v0.5.7 已提供 [卸载恢复原厂向导](UNINSTALL.md)，整合 Remix 归档和匹配的 Wampy 卸载；无需先单独回退。高级 CLI 要进一步回到原厂：先完成上述回退，再按上游流程使用 prepared 中匹配的 Wampy uninstaller；若此前安装 Walkman One，再按其官方顺序使用匹配的 StockRevert。不要把“回退 Remix”当成已恢复所有原厂分区。
 
-安装中断：普通命令失败会恢复入口并保留事务。断电/USB 拔出无法保证所有文件原子提交；内核文件锁会自动释放，原文件、prepared 记录及电脑备份保留。恢复 ADB 后不要重复 install。v0.5.6 对写入前退出提供严格预检的 `resume-install`，原事务和暂存保留；部分写入仍先核对回退条件，详见 [Windows 续装说明](ONE_CLICK.md#v056windows-crlf-失败续装)。设备无法启动/无法进入 ADB 时，按已准备的 WBRt/上游恢复流程恢复自己的备份。
+安装中断：普通命令失败会恢复入口并保留事务。断电/USB 拔出无法保证所有文件原子提交；内核文件锁会自动释放，原文件、prepared 记录及电脑备份保留。恢复 ADB 后不要重复 install。v0.5.7 对写入前退出提供严格预检的 `resume-install`，原事务和暂存保留；部分写入仍先核对回退条件，详见 [Windows 续装说明](ONE_CLICK.md#v056windows-crlf-失败续装)。设备无法启动/无法进入 ADB 时，按已准备的 WBRt/上游恢复流程恢复自己的备份。
 
 ## 内容差异
 

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * Causal linear interpolation, <=48 kHz input ->48 kHz stereo. One source
+ * Causal linear interpolation, <=192 kHz input ->48 kHz stereo. One source
  * frame latency, persistent fractional phase across decoder block boundaries.
  * Experimental SBC path, not a lossless/high-quality resampling claim.
  */
@@ -11,7 +11,7 @@ struct pcm_resampler { int16_t previous[2]; unsigned phase; bool primed; };
 /* Call per input stereo frame. Capacity must be >=6 stereo frames (8 kHz). */
 static unsigned pcm_resample(struct pcm_resampler *s, unsigned rate,
                             int16_t left,int16_t right,int16_t out[12]){
- if(rate<8000||rate>48000)return 0;
+ if(rate<8000||rate>192000)return 0;
  unsigned n=0;
  if(s->primed){
   while(s->phase<48000){

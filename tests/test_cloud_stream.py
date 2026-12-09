@@ -27,13 +27,18 @@ int main(int argc,char **argv){
  char line[80];FILE *state=fopen(stream_state,"r");assert(state);assert(fgets(line,sizeof(line),state));fclose(state);
  assert(!strcmp(line,"66570 200000 0\n"));
  assert(publish_stream(200000,1));assert(publish_stream(0,-1));
+ stream_announced=0;stream_flac=1;
+ assert(publish_stream(66570,0));assert(stream_announced);
+ assert(publish_stream(200000,0));assert(stream_announced);
+ assert(publish_stream(0,-1));assert(stream_announced);
+ assert(publish_stream(200000,1));assert(stream_announced);
  fclose(f);return 0;
 }
 '''
    (p/'test.c').write_text(code)
    subprocess.run(['cc','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',str(p/'test.c'),'-o',str(p/'test')],check=True)
    out=subprocess.run([str(p/'test'),td],capture_output=True,text=True,check=True)
-   self.assertEqual(out.stdout.count('/CloudMusic/stream-123-99.mp3'),1)
+   self.assertEqual(out.stdout.count('/CloudMusic/stream-123-99.mp3'),2)
  def test_buffer_never_reads_unpublished_bytes(self):
   source=(ROOT/'sources/astrapod/apps-ipod/audio/buffering.c').read_text()
   start=source.index('        if (!strncmp(h->path, "/CloudMusic/stream-"')

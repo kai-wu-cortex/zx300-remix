@@ -75,8 +75,19 @@ case "${1:-}" in
     printf '%s\n' "${2:-}" | $B grep -Eq '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$' || exit 2
     phone=$($B cat "$STATE/phone" 2>/dev/null || true)
     test "$phone" != "$2" || exit 2
-    if test -f "$STATE/pan-audio";then "$B" sh "$BASE/networkctl.sh" suspend || exit 3;fi
-    printf '%s\n' "$2" > "$STATE/headphone.new"; $B mv "$STATE/headphone.new" "$STATE/headphone";;
+    current=$($B cat "$STATE/headphone" 2>/dev/null || true)
+    headphone_resume=0
+    if test -f "$STATE/pan-audio" && test "$current" != "$2";then
+        "$B" sh "$BASE/networkctl.sh" suspend || exit 3
+        headphone_resume=1
+    fi
+    printf '%s\n' "$2" > "$STATE/headphone.new"; $B mv "$STATE/headphone.new" "$STATE/headphone"
+    # Save the display name with its address, so another selection can never
+    # inherit a stale label. This is separate from the private pairing keys.
+    name=$($B awk -v peer="$2" 'BEGIN {prefix="device=" toupper(peer) " name="} index(toupper($0),toupper(prefix))==1 {name=substr($0,length(prefix)+1)} END {print name}' "$ROOT/scan.log" 2>/dev/null || true)
+    printf '%s\n%s\n' "$2" "$name" > "$STATE/headphone-info.new"
+    $B mv "$STATE/headphone-info.new" "$STATE/headphone-info"
+    if test "$headphone_resume" = 1;then "$B" sh "$BASE/networkctl.sh" resume || exit 3;fi;;
  select)
     printf '%s\n' "${2:-}" | $B grep -Eq '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$' || exit 2
     # Switching phones must release the existing owner before connect can start.
