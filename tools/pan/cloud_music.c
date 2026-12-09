@@ -7,6 +7,14 @@
 #include <curl/curl.h>
 #include "cJSON.h"
 #include <mbedtls/md5.h>
+#include <mbedtls/version.h>
+/* 2.x keeps fallible MD5 operations under _ret; 3.x uses the short names.
+ * The player runtime uses 3.x, while Ubuntu 24.04 test builds use 2.28. */
+#if MBEDTLS_VERSION_MAJOR < 3
+#define mbedtls_md5_starts mbedtls_md5_starts_ret
+#define mbedtls_md5_update mbedtls_md5_update_ret
+#define mbedtls_md5_finish mbedtls_md5_finish_ret
+#endif
 #include <mbedtls/aes.h>
 #include "../native-cloud/quality.h"
 #include <mbedtls/platform.h>
