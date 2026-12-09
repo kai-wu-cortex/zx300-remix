@@ -54,7 +54,7 @@ internal sealed class InstallerForm : Form {
     void Build() {
         var side=new Panel{Dock=DockStyle.Left,Width=224,BackColor=ink,Padding=new Padding(26,28,20,24)};Controls.Add(side);
         var brand=TextLabel("ZX300\nREMIX",24,Color.White,true);brand.Bounds=new Rectangle(26,25,174,96);side.Controls.Add(brand);
-        var version=TextLabel("WINDOWS 安装向导\n0.5.6 · 完整离线",9,Color.FromArgb(152,180,185));version.Bounds=new Rectangle(28,124,170,55);side.Controls.Add(version);
+        var version=TextLabel("WINDOWS 安装向导\n0.5.7 · 完整离线",9,Color.FromArgb(152,180,185));version.Bounds=new Rectangle(28,124,170,55);side.Controls.Add(version);
         string[] steps={"01  识别设备与固件","02  备份当前系统","03  安装 Wampy / ADB","04  安装 Remix","05  重启与启动检查"};
         for(int i=0;i<steps.Length;i++){var l=TextLabel(steps[i],10,i==0?Color.FromArgb(116,228,193):Color.FromArgb(203,214,220),i==0);l.Bounds=new Rectangle(26,224+i*54,180,45);side.Controls.Add(l);stepLabels.Add(l);}
         var hint=TextLabel("无需输入命令\n\n备份和安装记录始终保留。\n需要按键或重连时，\n向导会显示具体操作。",9,Color.FromArgb(164,184,193));hint.Bounds=new Rectangle(26,542,180,170);side.Controls.Add(hint);

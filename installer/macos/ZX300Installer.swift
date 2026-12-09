@@ -181,7 +181,7 @@ struct InstallerView: View {
                     Label("macOS 原生安装器", systemImage: "desktopcomputer").font(.caption)
                     Text("内置 Python 与 ADB\n无需配置命令行环境").font(.caption).foregroundStyle(.secondary).lineSpacing(4)
                     Divider()
-                    Text("0.4.2 · 完整离线安装").font(.caption2).foregroundStyle(.secondary)
+                    Text("0.5.7 · 完整离线安装").font(.caption2).foregroundStyle(.secondary)
                 }.padding(.bottom, 20)
             }.padding(.horizontal, 22).frame(width: 190).background(Color(nsColor: .windowBackgroundColor))
             Divider()
@@ -261,7 +261,7 @@ struct InstallerView: View {
                 Divider()
                 Text("首次使用要求：原厂系统安装 Wampy v1.14.1 并开启 USB ADB，无需 Walkman One。Mac 暂不能从无 Wampy/ADB 的大容量存储模式直接完成首次引导。")
                     .font(.caption).foregroundStyle(.secondary).lineSpacing(3)
-                Link("查看首次引导说明 ↗", destination: URL(string: "https://github.com/kai-wu-cortex/zx300-remix/blob/codex/initial-release/docs/MACOS.md")!).font(.caption)
+                Link("查看首次引导说明 ↗", destination: URL(string: "https://github.com/kai-wu-cortex/zx300-remix/blob/main/docs/MACOS.md")!).font(.caption)
             }
             Panel {
                 Text("02   备份与安装文件").font(.caption.weight(.semibold)).foregroundStyle(.secondary)

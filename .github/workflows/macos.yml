@@ -21,17 +21,17 @@ jobs:
       - run: python3 -m unittest discover -s installer/tests -v
       - run: python3 scripts/package_macos.py
       - name: Verify complete preparation with network and USB blocked
-        run: '"dist/0.4.2/ZX300 Remix Installer.app/Contents/Resources/runtime/python-$(uname -m)/bin/python3" -B "dist/0.4.2/ZX300 Remix Installer.app/Contents/Resources/installer/offline_self_test.py"'
+        run: '"dist/0.5.7/ZX300 Remix Installer.app/Contents/Resources/runtime/python-$(uname -m)/bin/python3" -B "dist/0.5.7/ZX300 Remix Installer.app/Contents/Resources/installer/offline_self_test.py"'
       - name: Validate relocated bundle without external Python or ADB
         run: |
           mkdir -p "$RUNNER_TEMP/ZX300 中文 空格"
-          ditto "dist/0.4.2/ZX300 Remix Installer.app" "$RUNNER_TEMP/ZX300 中文 空格/ZX300 Remix Installer.app"
+          ditto "dist/0.5.7/ZX300 Remix Installer.app" "$RUNNER_TEMP/ZX300 中文 空格/ZX300 Remix Installer.app"
           codesign --verify --deep --strict "$RUNNER_TEMP/ZX300 中文 空格/ZX300 Remix Installer.app"
           env PATH=/usr/bin:/bin PYTHONHOME=/not-present PYTHONPATH=/not-present "$RUNNER_TEMP/ZX300 中文 空格/ZX300 Remix Installer.app/Contents/MacOS/ZX300Installer" --self-test
       - uses: actions/upload-artifact@v4
         with:
           name: macos-installer-${{ matrix.os }}
           path: |
-            dist/0.4.2/*.zip
-            dist/0.4.2/SHA256SUMS
+            dist/0.5.7/*.zip
+            dist/0.5.7/SHA256SUMS
           if-no-files-found: error

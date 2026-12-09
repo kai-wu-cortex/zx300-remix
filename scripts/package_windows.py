@@ -21,7 +21,7 @@ from first_install.archive import download, file_sha
 sys.path.insert(0, str(ROOT / 'scripts'))
 from offline_payload import stage_offline
 from windows_gui import stage_gui
-VERSION = '0.5.6'
+VERSION = '0.5.7'
 
 
 def extract_runtime(archive, destination, selected=None):
@@ -62,7 +62,7 @@ def build(out, cache):
         # Keep embedded isolation: no site initialization, user packages or CWD.
         (python / lock['python']['path_file']).write_text(lock['python']['stdlib'] + '\n.\n../../installer\n', encoding='ascii')
         extract_runtime(archives['adb'], stage / 'runtime/adb', {'platform-tools/' + n: n for n in lock['adb']['members']})
-        for required in ('Install-Walkman-One.cmd', 'installer/bundled_entry.py', 'installer/windows/Start-Setup.ps1', 'runtime/python/LICENSE.txt', 'runtime/adb/NOTICE.txt', 'ZX300-Remix-Installer.exe', 'installer/windows_backend.py', 'installer/remix_uninstall.py', 'installer/maintenance.py', 'installer/device_text.py', 'installer/first_install/recovery.py', 'installer/firmware.py', 'docs/SONY_202_PROVENANCE.md', 'docs/UNINSTALL.md', 'installer/bootstrap/run-stock.sh', 'LICENSES/WBRT.txt'):
+        for required in ('Install-Walkman-One.cmd', 'installer/bundled_entry.py', 'installer/windows/Start-Setup.ps1', 'runtime/python/LICENSE.txt', 'runtime/adb/NOTICE.txt', 'ZX300-Remix-Installer.exe', 'installer/windows_backend.py', 'installer/first_install/services.py', 'installer/remix_uninstall.py', 'installer/maintenance.py', 'installer/device_text.py', 'installer/first_install/recovery.py', 'installer/firmware.py', 'docs/SONY_202_PROVENANCE.md', 'docs/UNINSTALL.md', 'installer/bootstrap/run-stock.sh', 'LICENSES/WBRT.txt'):
             if not (stage / required).is_file():
                 raise ValueError('Missing build input: ' + required + '; add new source files to git before packaging')
         manifest = {'schema': 1, 'version': VERSION, 'target': 'windows-x64',
