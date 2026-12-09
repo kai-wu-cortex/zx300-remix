@@ -21,6 +21,8 @@
 #define MINIMP3_IMPLEMENTATION
 #define MINIMP3_ONLY_MP3
 #include "vendor/minimp3.h"
+#include "mp3_seek.h"
+#include "stream_ranges.h"
 static volatile sig_atomic_t stopping;
 static void stop(int sig){(void)sig;stopping=1;}
 static uint64_t clock_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
@@ -105,7 +107,8 @@ int main(int argc,char **argv){
  unsigned char magic[4];if(pread(fd,magic,4,0)==4&&!memcmp(magic,"fLaC",4)){
   int error=play_flac(fd,path);close(fd);restore();printf("{\"ended\":true,\"error\":%s}\n",error?"true":"false");return error;
  }
- bool paused=false;unsigned long received=0,total=0;uint64_t offset=0,samples=0,last=0,seek_ms=0;
+ bool paused=false,seek_pending=false,fast_seek=false,buffering=false;unsigned long received=0,total=0;uint64_t offset=0,samples=0,last=0,seek_ms=0;
+ struct mp3_seek_index seek_index={0};bool index_checked=false,index_valid=false;
  int rate=0,channels=0,failed=0;char command[256];size_t commands=0,buffered=0;
  unsigned char buffer[65536];mp3dec_t decoder;mp3dec_init(&decoder);mp3d_sample_t output[MINIMP3_MAX_SAMPLES_PER_FRAME];
  /* Skip validated ID3 metadata; never decode unreceived sparse bytes. */
@@ -122,27 +125,45 @@ int main(int argc,char **argv){
     if(sscanf(command,"pause %ld",&n)==1){paused=n!=0;if(pcm)snd_pcm_drop(pcm);if(bluetooth)bt_close();}
     else if(sscanf(command,"volume %ld",&n)==1 && n>=0&&n<=120){volume=n;if(ctl)control("master volume",volume,NULL,false);}
     else if(sscanf(command,"seek %ld",&n)==1&&n>=0&&n<=86400000){
-     seek_ms=n;offset=audio_start;samples=0;buffered=0;mp3dec_init(&decoder);if(pcm)snd_pcm_drop(pcm);if(bluetooth)bt_close();
+     seek_ms=n;seek_pending=true;buffered=0;mp3dec_init(&decoder);if(pcm)snd_pcm_drop(pcm);if(bluetooth)bt_close();
     }
    }else if(commands<sizeof(command)-1)command[commands++]=c;else{stopping=1;break;}
   }
   int status=available(path,&received,&total);if(status<0){fprintf(stderr,"player_failure=cache_state status=%d offset=%llu received=%lu total=%lu\n",status,(unsigned long long)offset,received,total);puts("{\"cacheError\":true}");failed=1;break;}
+  struct stream_ranges map;int mapped=ranges_load(path,total,&map);if(mapped<0){failed=1;puts("{\"cacheError\":true}");break;}
+  if(!index_checked&&received>audio_start+16384){
+   unsigned char head[16384];ssize_t got=pread(fd,head,sizeof(head),(off_t)audio_start);
+   if(got>0)index_valid=mp3_seek_index(&seek_index,head,(size_t)got,audio_start,total);index_checked=true;
+  }
+  if(seek_pending){
+   offset=audio_start;samples=0;fast_seek=false;
+   if(seek_ms&&index_valid)fast_seek=mp3_seek_plan(&seek_index,seek_ms,&offset,&samples)!=0;
+   if(!rate&&fast_seek)rate=seek_index.rate;
+   seek_pending=false;
+  }
+  uint64_t readable=mapped?ranges_end(&map,offset+buffered):received;
+  if(mapped&&offset+buffered<total&&readable<offset+buffered+16384&&readable<total){
+   if(!ranges_request(path,total,readable)){failed=1;break;}
+  }
   uint64_t t=clock_ms();
-  if(t-last>=250){printf("{\"elapsed\":%llu,\"paused\":%s,\"volume\":%d,\"received\":%lu,\"total\":%lu,\"rate\":%d}\n",(unsigned long long)(seek_ms && (!rate || samples*1000/rate<seek_ms)?seek_ms:(rate?samples*1000/rate:0)),paused?"true":"false",volume,received,total,rate);last=t;}
+  if(t-last>=250){printf("{\"elapsed\":%llu,\"paused\":%s,\"volume\":%d,\"received\":%lu,\"total\":%lu,\"rate\":%d,\"tailReady\":%s}\n",(unsigned long long)(seek_ms && (!rate || samples*1000/rate<seek_ms)?seek_ms:(rate?samples*1000/rate:0)),paused?"true":"false",volume,received,total,rate,readable==total?"true":"false");last=t;}
   if(paused){usleep(10000);continue;}
-  if(offset+buffered<received && buffered<sizeof(buffer)){
-   size_t want=received-offset-buffered;if(want>sizeof(buffer)-buffered)want=sizeof(buffer)-buffered;
+  if(offset+buffered<readable && buffered<sizeof(buffer)){
+   size_t want=(size_t)(readable-offset-buffered);if(want>sizeof(buffer)-buffered)want=sizeof(buffer)-buffered;
    ssize_t n=pread(fd,buffer+buffered,want,offset+buffered);if(n>0)buffered+=n;else if(n<0&&errno!=EINTR){failed=1;break;}
   }
-  if(buffered<16384&&status==0){usleep(10000);continue;}
-  if(!buffered&&status==1)break;
+  bool end_available=offset+buffered>=total;
+  if(status==0&&((buffered<16384&&!end_available)||(!buffered&&!fast_seek))){if(!buffering){puts("{\"buffering\":true}");buffering=true;}usleep(20000);continue;}
+  if(!buffered&&(status==1||(fast_seek&&end_available)))break;
+  if(buffering){puts("{\"buffering\":false}");buffering=false;}
   mp3dec_frame_info_t info;int frames=mp3dec_decode_frame(&decoder,buffer,(int)buffered,output,&info);
-  if(info.frame_bytes<=0){if(status==1)break;usleep(10000);continue;}
+  if(info.frame_bytes<=0){if(status==1||(fast_seek&&end_available))break;usleep(10000);continue;}
   if((size_t)info.frame_bytes>buffered){failed=1;break;}
   buffered-=info.frame_bytes;offset+=info.frame_bytes;memmove(buffer,buffer+info.frame_bytes,buffered);
   if(!frames)continue;
   if(info.channels<1||info.channels>2||info.hz<8000||info.hz>48000){failed=1;break;}
-  if(!rate){rate=info.hz;channels=info.channels;}
+  if(!rate)rate=info.hz;if(!channels)channels=info.channels;
+  if(index_valid&&!seek_index.toc_valid&&info.bitrate_kbps!=(int)seek_index.kbps)index_valid=false;
   if(rate!=info.hz||channels!=info.channels){fprintf(stderr,"player_failure=format_change offset=%llu rate=%d next_rate=%d channels=%d next_channels=%d\n",(unsigned long long)offset,rate,info.hz,channels,info.channels);failed=1;break;}
   if(samples*1000/rate<seek_ms){samples+=frames;continue;}
   if(bluetooth){

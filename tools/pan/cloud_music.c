@@ -333,6 +333,7 @@ done:
     curl_free(host);curl_free(url);curl_url_cleanup(u);cJSON_Delete(detail);cJSON_Delete(j);return ok;
 }
 #include "cloud_quality.inc"
+#include "range_download.h"
 static int cache_song(const char *id) {
     if(!stream_mode&&ui_mode&&!strcmp(requested_quality(),"default")&&cached_valid(id))return 1;
     cJSON *j=quality_song_url(id); if (!j) return 0;
@@ -378,10 +379,18 @@ static int cache_song(const char *id) {
      * instead of zero-filling a large FAT file before the first network byte.
      * Legacy MP3 readers still require the reserved logical file size. */
     if(stream_mode && (!quality_metadata(part,song)||(!stream_flac&&ftruncate(fd,stream_total))||!publish_stream(0,0))) {close(fd);goto done;}
-    f=fdopen(fd,"wb"); if (!f) { close(fd); goto done; }
+    f=fdopen(fd,"w+b"); if (!f) { close(fd); goto done; }
     mbedtls_md5_starts(&md5);
     struct sink body={.max=(size_t)size->valuedouble,.file=f,.md5=&md5};
-    if (!fetch_audio(secure,&body)) goto done;
+    if(stream_mode){
+        if(!fetch_ranges(secure,f,body.max))goto done;
+        /* Out-of-order network arrival is not hash order. Verify the complete
+         * disk file with a bounded buffer before publishing status=1. */
+        if(fflush(f)||fseek(f,0,SEEK_SET))goto done;
+        unsigned char block[65536];size_t got;
+        while((got=fread(block,1,sizeof(block),f))>0){if(cancelled||mbedtls_md5_update(&md5,block,got))goto done;body.size+=got;}
+        if(ferror(f))goto done;
+    }else if (!fetch_audio(secure,&body)) goto done;
     if (body.size!=(size_t)size->valuedouble) { err="incomplete_audio"; goto done; }
     unsigned char digest[16]; char hex[33];
     mbedtls_md5_finish(&md5,digest);

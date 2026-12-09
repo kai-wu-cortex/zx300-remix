@@ -18,5 +18,9 @@ int main(void){
   cJSON*s=native_state();assert(!strcmp(nstr(s,"quality"),cloud_quality_levels[i]));cJSON_Delete(s);
  }
  cJSON*j=cJSON_Parse("{\"command\":\"quality\",\"arg\":\"../hires\"}");assert(!native_action(j));cJSON_Delete(j);assert(!strcmp(native_quality(),"vivid"));
- assert(cache_write(test_quality_path,"invalid"));assert(!strcmp(native_quality(),"default"));unlink(test_quality_path);puts("quality persistence and validation passed");return 0;
+ assert(cache_write(test_quality_path,"invalid"));assert(!strcmp(native_quality(),"default"));unlink(test_quality_path);
+ native.queue=cJSON_Parse("[{\"id\":\"123\",\"duration\":240000}]");native.index=0;native.waiting=true;native.paused=true;native.tail_ready=true;
+ j=cJSON_Parse("{\"command\":\"seek\",\"value\":300000}");assert(native_action(j));cJSON_Delete(j);
+ assert(native.start_seek==240000&&native.elapsed==240000&&native.paused&&!native.tail_ready);
+ cJSON_Delete(native.queue);native.queue=NULL;puts("quality persistence, seek clamp and paused state passed");return 0;
 }

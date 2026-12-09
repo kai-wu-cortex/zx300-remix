@@ -54,27 +54,35 @@ static int play_flac(int fd,const char*path){
   if(!controls.seek_pending){drflac_close(f);return !stopping;}
  }
  input.refill=lead;
+ if(initial_seek&&!controls.seek_pending){controls.seek_ms=initial_seek;controls.seek_pending=true;}
+ bool ranged_seek=false;
  int32_t decoded[512*8],stereo[512*2];int16_t wire[3072*2];struct pcm_resampler rs={0};struct flac_filter filter;flac_filter_init(&filter,rate);
  while(!stopping){
   flac_commands(&controls);
   if(controls.seek_pending){
    seek_frame=(uint64_t)controls.seek_ms*rate/1000;if(f->totalPCMFrameCount&&seek_frame>f->totalPCMFrameCount)seek_frame=f->totalPCMFrameCount;
    controls.seek_pending=false;input.interrupted=false;input.failed=false;
-   /* Binary seeking can jump into the unreceived tail. Reopen and decode
-    * forward while streaming; a complete file can use the native index. */
+   /* Reopening discards buffered old-position bytes. Range-aware callbacks
+    * let dr_flac use its seek table/binary search while the download is live. */
    unsigned long got=0,expected=0;int complete=available(path,&got,&expected)==1;
-   drflac_close(f);input.pos=0;controls.opening=true;f=drflac_open(flac_read,flac_seek,flac_tell,&input,NULL);controls.opening=false;samples=0;
+   struct stream_ranges map;int mapped=ranges_load(path,total,&map);if(mapped<0){failed=1;break;}
+   drflac_close(f);input.pos=0;input.refill=0;controls.opening=true;f=drflac_open(flac_read,flac_seek,flac_tell,&input,NULL);controls.opening=false;samples=0;
    if(!f){failed=!stopping;break;}
-   if(complete&&drflac_seek_to_pcm_frame(f,seek_frame)){samples=seek_frame;seek_frame=0;}
-   memset(&rs,0,sizeof(rs));flac_filter_init(&filter,rate);
+   if(complete||mapped){
+    if(drflac_seek_to_pcm_frame(f,seek_frame)){samples=seek_frame;seek_frame=0;ranged_seek=mapped!=0;}
+    else if(input.interrupted&&controls.seek_pending)continue;
+    else {failed=!stopping;puts("{\"cacheError\":true}");break;}
+   }
+   input.refill=lead;memset(&rs,0,sizeof(rs));flac_filter_init(&filter,rate);
   }
   if(stopping)break;uint64_t t=clock_ms();
-  if(t-last>=250){printf("{\"elapsed\":%llu,\"paused\":%s,\"volume\":%d,\"rate\":%u,\"sourceRate\":%u,\"sourceBits\":%u,\"sourceChannels\":%u,\"outputBits\":%u}\n",(unsigned long long)((seek_frame>samples?seek_frame:samples)*1000/rate),controls.paused?"true":"false",volume,bluetooth?48000:rate,rate,bits,channels,bluetooth?16:32);last=t;}
+  if(t-last>=250){printf("{\"elapsed\":%llu,\"paused\":%s,\"volume\":%d,\"rate\":%u,\"sourceRate\":%u,\"sourceBits\":%u,\"sourceChannels\":%u,\"outputBits\":%u}\n",(unsigned long long)((seek_frame>samples?seek_frame:samples)*1000/rate),controls.paused?"true":"false",volume,bluetooth?48000:rate,rate,bits,channels,bluetooth?16:32);
+   struct stream_ranges map;bool tail=ranges_load(path,total,&map)==1&&ranges_end(&map,input.pos)==total;printf("{\"tailReady\":%s}\n",tail?"true":"false");last=t;}
   if(controls.paused){usleep(10000);continue;}
   unsigned frames=(unsigned)drflac_read_pcm_frames_s32(f,512,decoded);
   if(input.interrupted&&controls.seek_pending)continue;
   if(input.failed){failed=1;puts("{\"cacheError\":true}");break;}
-  if(!frames){if(!stopping&&samples<f->totalPCMFrameCount){failed=1;puts("{\"formatError\":true}");}else if(!stopping&&!flac_wait(&input,input.size,true)){if(controls.seek_pending)continue;failed=!stopping;if(failed)puts("{\"cacheError\":true}");}break;}
+  if(!frames){if(!stopping&&samples<f->totalPCMFrameCount){failed=1;puts("{\"formatError\":true}");}else if(!stopping&&!ranged_seek&&!flac_wait(&input,input.size,true)){if(controls.seek_pending)continue;failed=!stopping;if(failed)puts("{\"cacheError\":true}");}break;}
   if(seek_frame>samples){unsigned skip=seek_frame-samples<frames?(unsigned)(seek_frame-samples):frames;samples+=skip;frames-=skip;if(!frames)continue;memmove(decoded,decoded+skip*channels,frames*channels*sizeof(*decoded));}
   seek_frame=0;
   while(controls.paused&&!stopping&&!controls.seek_pending){flac_commands(&controls);usleep(10000);}

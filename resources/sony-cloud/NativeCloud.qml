@@ -707,10 +707,19 @@ Rectangle {
   }
   }
   Item {id:playerControls;visible:page==="player"||(page==="lyrics"&&lyricAnimating);x:34;y:550;width:412;height:230
-   Rectangle {x:0;y:0;width:412;height:5;radius:3;color:"#44ffffff";Rectangle {height:5;radius:3;color:"white";width:parent.width*Math.min(1,(player.elapsed||0)/Math.max(1,song.duration))}}
-   MouseArea {objectName:"CloudPlayerSeek";x:0;y:-18;width:412;height:44;onClicked:action("seek","",{value:Math.round(Math.max(0,Math.min(1,mouse.x/width))*song.duration)})}
-   Text {font.family:app.uiFont;y:23;text:time(player.elapsed);color:"#ccffffff";font.pixelSize:18}
-   Text {font.family:app.uiFont;y:23;width:412;text:"−"+time(Math.max(0,song.duration-(player.elapsed||0)));horizontalAlignment:Text.AlignRight;color:"#ccffffff";font.pixelSize:18}
+ Rectangle {x:0;y:0;width:412;height:5;radius:3;color:"#44ffffff";Rectangle {height:5;radius:3;color:"white";width:parent.width*Math.min(1,playerSeek.displayPosition/Math.max(1,song.duration))}}
+ MouseArea {id:playerSeek;objectName:"CloudPlayerSeek";x:0;y:-18;width:412;height:44;preventStealing:true;enabled:!!song.id&&song.duration>0
+  property real preview:0
+  property string dragSong:""
+  property real displayPosition:pressed&&dragSong===String(song.id)?preview:(player.elapsed||0)
+  function position(px){return Math.round(Math.max(0,Math.min(1,px/width))*Math.max(0,song.duration||0));}
+  onPressed:{dragSong=String(song.id);preview=position(mouse.x);}
+  onPositionChanged:if(pressed)preview=position(mouse.x)
+  onReleased:{if(dragSong===String(song.id))action("seek","",{value:position(mouse.x)});dragSong="";}
+  onCanceled:dragSong=""
+ }
+   Text {font.family:app.uiFont;y:23;text:time(playerSeek.displayPosition);color:"#ccffffff";font.pixelSize:18}
+   Text {font.family:app.uiFont;y:23;width:412;text:"−"+time(Math.max(0,song.duration-playerSeek.displayPosition));horizontalAlignment:Text.AlignRight;color:"#ccffffff";font.pixelSize:18}
    Loader {objectName:"CloudSourceBadge";x:162;y:23;width:88;height:24;sourceComponent:qualityBadge;property var badgeStyle:app.sourceBadge;property int tier:badgeStyle.tier}
    Repeater {model:["heart","previous",(player.running||player.waiting)&&!player.paused?"pause":"play","next","queue"]
     Item {x:index*83-1;y:66;width:80;height:72

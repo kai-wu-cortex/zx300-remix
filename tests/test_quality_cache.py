@@ -21,6 +21,8 @@ class QualityCache(unittest.TestCase):
 #include "cache.h"
 int main(void){
  assert(cache_owned_name("stream-123-456.mp3.quality",false));assert(!cache_owned_name("other.quality",false));
+ assert(cache_owned_name("stream-123-456.mp3.ranges",false));assert(cache_owned_name("stream-123-456.mp3.request.next",false));
+ assert(!cache_owned_name("account.ranges",false));assert(!cache_owned_name("stream-123-456.mp3.request.bad",false));
  int fd=open(NCACHE "/source",O_RDWR|O_CREAT|O_EXCL,0600);assert(fd>=0);assert(write(fd,"old-audio",9)==9);
  cJSON*song=cJSON_Parse("{\"id\":\"123\",\"name\":\"Fixture\"}");assert(cache_commit(fd,song,9));assert(cache_matches("123","default"));assert(!cache_matches("123","lossless"));
  cJSON*q=cJSON_Parse("{\"requested\":\"lossless\",\"level\":\"lossless\",\"format\":\"flac\"}");cJSON_AddItemToObject(song,"quality",q);

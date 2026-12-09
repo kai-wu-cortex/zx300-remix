@@ -1,0 +1,2 @@
+# Host-only container inspection/build dependency; not installed on the player.
+cryptography==50.0.2

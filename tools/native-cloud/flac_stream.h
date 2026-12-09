@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT. Never expose sparse reservation as audio.
  * Requires dr_flac types, available(), and monotonic clock_ms(). */
+#include "stream_ranges.h"
 struct flac_input {
  int fd;uint64_t pos,size,refill;const char*path;
  int (*pump)(void*);void*context;void (*buffer_event)(void*,bool);
@@ -14,6 +15,19 @@ static int flac_wait(struct flac_input*i,uint64_t needed,bool verified){
   if(i->pump&&!i->pump(i->context)){i->interrupted=true;return 0;}
   unsigned long received=0,total=0;int state=available(i->path,&received,&total);
   if(state<0||total!=i->size||needed>total){i->failed=true;return 0;}
+  struct stream_ranges map;int mapped=ranges_load(i->path,total,&map);
+  if(mapped<0){i->failed=true;return 0;}
+  if(mapped&&!verified){
+   uint64_t end=ranges_end(&map,i->pos);
+   if(!waiting&&end<needed){target=needed+(i->refill<i->size-needed?i->refill:i->size-needed);waiting=true;}
+   if(end>=target){flac_buffering(i,false);return 1;}
+   /* Request the first missing block in this read, not the file prefix. Reads
+    * stay small; the worker continues ahead on the same HTTPS connection. */
+   if(state==1||!ranges_request(i->path,total,end)){i->failed=true;return 0;}
+   if(end!=previous){previous=(unsigned long)end;deadline=clock_ms()+120000;}
+   if(clock_ms()>=deadline){i->failed=true;return 0;}
+   flac_buffering(i,true);usleep(20000);continue;
+  }
   /* After an underrun, build a useful lead rather than resume every tiny read.
    * This is a disk availability threshold, never an allocation of refill bytes. */
   if(!verified&&!waiting&&received<needed){target=needed+(i->refill<i->size-needed?i->refill:i->size-needed);waiting=true;}
