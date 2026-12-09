@@ -124,7 +124,9 @@ int main(void){signal(SIGPIPE,SIG_IGN);int s=socket(AF_INET,SOCK_STREAM|SOCK_NON
  check(s,port,"POST /capability/action HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}",409);
  cJSON*j=cJSON_Parse("{\"command\":\"play\",\"index\":0,\"queue\":[{\"id\":\"../x\"}]}");assert(!native_action(j));cJSON_Delete(j);
  j=cJSON_Parse("{\"command\":\"volume\",\"value\":121}");assert(!native_action(j));cJSON_Delete(j);
- native.queue=cJSON_Parse("[{\"id\":\"123\",\"name\":\"中文\",\"artist\":\"test\",\"duration\":1000}]");
- j=cJSON_Parse("{\"command\":\"enqueue\",\"song\":{\"id\":\"456\",\"name\":\"下一首\",\"artist\":\"test\",\"duration\":2000}}");assert(native_action(j));assert(cJSON_GetArraySize(native.queue)==2);cJSON_Delete(j);
+ /* Reconnect/retry fixtures seek as far as 65 seconds. Keep those positions
+  * inside a real track; the dedicated quality test checks end clamping. */
+ native.queue=cJSON_Parse("[{\"id\":\"123\",\"name\":\"中文\",\"artist\":\"test\",\"duration\":120000}]");
+ j=cJSON_Parse("{\"command\":\"enqueue\",\"song\":{\"id\":\"456\",\"name\":\"下一首\",\"artist\":\"test\",\"duration\":180000}}");assert(native_action(j));assert(cJSON_GetArraySize(native.queue)==2);cJSON_Delete(j);
  native.volume=31;native_key(115,0x10000);native_key(115,0x10000);assert(native.volume==32);native_key(115,0);native_key(35,1);native_key(114,1);assert(native.volume==32);native_key(114,0);native_key(35,0);
  check_bluetooth_gate();check_output_resume();native.active=true;check_audio_reconnect();native.active=true;check_download_failure_keeps_track();native.active=true;check_download_recovery_policy();native.active=true;check_player_restore_deadline();check_thumbnails();native.heartbeat=now()-21000;native_tick();assert(!native.active);cJSON_Delete(native.queue);close(s);puts("native API: auth, framing, command validation, queue, isolated thumbnails and lease passed");return 0;}
