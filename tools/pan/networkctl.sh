@@ -94,7 +94,14 @@ case "${1:-}" in
     if test -d "$ROOT/lock" && test "$(cat "$STATE/phone" 2>/dev/null)" != "$2"; then
         "$B" sh "$BASE/networkctl.sh" suspend || exit 3
     fi
-    printf '%s\n' "$2" > "$STATE/phone.new"; $B mv "$STATE/phone.new" "$STATE/phone";;
+    printf '%s\n' "$2" > "$STATE/phone.new"; $B mv "$STATE/phone.new" "$STATE/phone"
+    # Persist a display label separately from pairing keys, bound to this peer.
+    name=$($B awk -v peer="$2" 'BEGIN {prefix="device=" toupper(peer) " name="} index(toupper($0),toupper(prefix))==1 {name=substr($0,length(prefix)+1)} END {print name}' "$ROOT/scan.log" 2>/dev/null || true)
+    if test -z "$name"; then
+        name=$($B awk -v peer="$2" 'NR==1 {matches=(toupper($0)==toupper(peer))} NR==2 && matches {print; exit}' "$STATE/phone-info" 2>/dev/null || true)
+    fi
+    printf '%s\n%s\n' "$2" "$name" > "$STATE/phone-info.new"
+    $B mv "$STATE/phone-info.new" "$STATE/phone-info";;
  scan)
     # Inquiry needs the same radio as PAN. Gracefully pause our own service,
     # then restore the previously selected phone even if inquiry fails.

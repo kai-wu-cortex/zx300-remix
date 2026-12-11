@@ -1,0 +1,202 @@
+{
+  "reference": "https://github.com/CharlesPikachu/musicdl#-supported-music-client",
+  "checked": "2026-12-10",
+  "scope": "catalog subset; third-party download sites pending review",
+  "providers": [
+    {
+      "id": "netease",
+      "name": "网易云音乐",
+      "category": "音乐"
+    },
+    {
+      "id": "qq",
+      "name": "QQ音乐",
+      "category": "音乐"
+    },
+    {
+      "id": "kugou",
+      "name": "酷狗音乐",
+      "category": "音乐"
+    },
+    {
+      "id": "kuwo",
+      "name": "酷我音乐",
+      "category": "音乐"
+    },
+    {
+      "id": "migu",
+      "name": "咪咕音乐",
+      "category": "音乐"
+    },
+    {
+      "id": "bilibili",
+      "name": "Bilibili音乐",
+      "category": "音乐"
+    },
+    {
+      "id": "bodian",
+      "name": "波点音乐",
+      "category": "音乐"
+    },
+    {
+      "id": "fivesing",
+      "name": "5SING",
+      "category": "音乐"
+    },
+    {
+      "id": "moov",
+      "name": "MOOV",
+      "category": "音乐"
+    },
+    {
+      "id": "qianqian",
+      "name": "千千音乐",
+      "category": "音乐"
+    },
+    {
+      "id": "soda",
+      "name": "汽水音乐",
+      "category": "音乐"
+    },
+    {
+      "id": "streetvoice",
+      "name": "街声",
+      "category": "音乐"
+    },
+    {
+      "id": "apple",
+      "name": "AppleMusic",
+      "category": "国际与独立"
+    },
+    {
+      "id": "audius",
+      "name": "Audius",
+      "category": "国际与独立"
+    },
+    {
+      "id": "ccmixter",
+      "name": "ccMixter",
+      "category": "国际与独立"
+    },
+    {
+      "id": "deezer",
+      "name": "Deezer",
+      "category": "国际与独立"
+    },
+    {
+      "id": "fma",
+      "name": "FMA",
+      "category": "国际与独立"
+    },
+    {
+      "id": "jamendo",
+      "name": "Jamendo",
+      "category": "国际与独立"
+    },
+    {
+      "id": "joox",
+      "name": "JOOX",
+      "category": "国际与独立"
+    },
+    {
+      "id": "jiosaavn",
+      "name": "JioSaavn",
+      "category": "国际与独立"
+    },
+    {
+      "id": "opengameart",
+      "name": "OpenGameArt",
+      "category": "国际与独立"
+    },
+    {
+      "id": "qobuz",
+      "name": "Qobuz",
+      "category": "国际与独立"
+    },
+    {
+      "id": "soundcloud",
+      "name": "SoundCloud",
+      "category": "国际与独立"
+    },
+    {
+      "id": "spotify",
+      "name": "Spotify",
+      "category": "国际与独立"
+    },
+    {
+      "id": "suno",
+      "name": "Suno",
+      "category": "国际与独立"
+    },
+    {
+      "id": "tidal",
+      "name": "TIDAL",
+      "category": "国际与独立"
+    },
+    {
+      "id": "wikimedia",
+      "name": "Wikimedia",
+      "category": "国际与独立"
+    },
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "category": "国际与独立"
+    },
+    {
+      "id": "itunes",
+      "name": "苹果播客",
+      "category": "播客与有声"
+    },
+    {
+      "id": "lizhi",
+      "name": "荔枝FM",
+      "category": "播客与有声"
+    },
+    {
+      "id": "lrts",
+      "name": "懒人听书",
+      "category": "播客与有声"
+    },
+    {
+      "id": "qingting",
+      "name": "蜻蜓FM",
+      "category": "播客与有声"
+    },
+    {
+      "id": "ximalaya",
+      "name": "喜马拉雅",
+      "category": "播客与有声"
+    },
+    {
+      "id": "gdstudio",
+      "name": "GD音乐台",
+      "category": "聚合线路"
+    },
+    {
+      "id": "jbsou",
+      "name": "煎饼搜",
+      "category": "聚合线路"
+    },
+    {
+      "id": "mp3juice",
+      "name": "MP3Juice",
+      "category": "聚合线路"
+    },
+    {
+      "id": "myfreemp3",
+      "name": "MyFreeMP3",
+      "category": "聚合线路"
+    },
+    {
+      "id": "tunehub",
+      "name": "TuneHub",
+      "category": "聚合线路"
+    },
+    {
+      "id": "xiaobai",
+      "name": "小白音乐",
+      "category": "聚合线路"
+    }
+  ]
+}

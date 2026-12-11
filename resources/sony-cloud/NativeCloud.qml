@@ -175,6 +175,34 @@ Rectangle {
   if(sessionData.audioOutput===outputMode(mode)){outputFeedback(outputMode(mode));return;}
   requestedOutput=outputMode(mode);action("audio-output",mode);
  }
+ // A saved peer name is not evidence of a live PAN connection.
+ property bool networkConnected:sessionData.network==="connected"
+ property bool networkWorking:sessionData.busy===true||pending
+ property string hotspotName:sessionData.phoneName||""
+ property string hotspotTitle:hotspotName||(networkConnected?"热点名称未获取":sessionData.phone?"已保存的手机":"尚未选择手机")
+ property string hotspotState:networkConnected?"已连接":sessionData.network==="connecting"||sessionData.network==="reconnecting"?"正在连接…":sessionData.network==="dhcp"?"正在获取网络…":sessionData.network==="scanning"?"正在搜索…":"未连接"
+ property color menuSurface:"#18ffffff"
+ property color menuPressed:"#30ffffff"
+ property color menuEdge:"#20ffffff"
+ function openSetting(key){
+  if(key==="connection")go("connection","蓝牙联网");
+  else if(key==="account"){if(account)go("account","账号管理");else login();}
+  else if(key==="cache"){go("cache-settings","播放缓存");offset=0;fetchCache();}
+  else if(key==="output")go("audio-output","音频输出");
+  else if(key==="quality")go("source-quality","音源与音质");
+  else if(key==="sony")closeApp();
+ }
+ function networkAction(kind){
+  if(networkWorking)return;
+  if(sessionData.audioOutput==="sony-bluetooth"){
+   go("audio-output","音频输出");showToast("请先选择可联网的输出方式");return;
+  }
+  if(kind==="scan"){
+   if(networkConnected){showToast("请先断开当前热点，再搜索手机");return;}
+   go("network","选择手机");rows=[];action("scan");
+  }else if(kind==="connect"){if(sessionData.phone&&!networkConnected)action("connect");}
+  else if(kind==="disconnect"&&networkConnected)action("disconnect");
+ }
  property bool clearCacheConfirm:false
  property double cachedBytes:0
  property int cachedCount:0
@@ -547,8 +575,13 @@ Rectangle {
   }
   Text {font.family:app.uiFont;visible:page==="list"&&!sessionData.busy&&rows.length===0&&!notice;y:120;width:432;text:listing==="cached"?"暂无完整缓存的歌曲\n联网播放并缓存完成后，会自动保留在这里":"这里还没有内容\n可先搜索歌曲，或登录后查看收藏";color:secondary;font.pixelSize:24;wrapMode:Text.Wrap;lineHeight:1.5}
   ListView {id:results;objectName:"CloudResults";x:0;y:page==="search"?78:0;width:parent.width;height:parent.height-y;clip:true;visible:page==="list"||page==="search"||(page==="network"||page==="headphones")||page==="queue";model:rows;boundsBehavior:Flickable.StopAtBounds;flickDeceleration:1800;maximumFlickVelocity:2000;pixelAligned:true
-   header:Item {width:results.width;height:page==="headphones"?166:app.coverList?54:0;visible:height>0
-    Text {visible:page!=="headphones";font.family:app.uiFont;x:24;y:14;text:listing==="cached"?"离线可播放":rows.length+" 首歌曲";color:secondary;font.pixelSize:17}
+   spacing:page==="network"?8:0
+   header:Item {width:results.width;height:page==="headphones"?166:page==="network"?100:app.coverList?54:0;visible:height>0
+    Text {visible:page!=="headphones"&&page!=="network";font.family:app.uiFont;x:24;y:14;text:listing==="cached"?"离线可播放":rows.length+" 首歌曲";color:secondary;font.pixelSize:17}
+    Column {visible:page==="network";x:18;width:396;spacing:10
+     Text {font.family:app.uiFont;font.pixelSize:24;color:primary;text:app.networkWorking?"正在搜索手机…":rows.length?"附近的手机":"未发现手机"}
+     Text {width:396;font.family:app.uiFont;font.pixelSize:17;color:secondary;wrapMode:Text.Wrap;text:"打开手机蓝牙共享，保持蓝牙设置页亮屏。选择后请在手机上确认配对。"}
+    }
     Rectangle {visible:app.coverList&&listing!=="playlists";x:parent.width-130;y:2;width:108;height:44;radius:22;color:"#18ffffff";Text {font.family:app.uiFont;anchors.centerIn:parent;text:"封面浏览";color:primary;font.pixelSize:18}MouseArea {objectName:"CloudFlowEntry";anchors.fill:parent;onClicked:openFlow()}}
     Column {visible:page==="headphones";width:432;spacing:12
      Text {width:432;font.family:app.uiFont;font.pixelSize:25;font.bold:true;color:primary;text:audioScanPending?"正在准备蓝牙…":scanState==="scanning"?"正在搜索耳机…":scanState==="error"?"搜索未完成":rows.length?"附近的设备":"未发现耳机"}
@@ -556,16 +589,16 @@ Rectangle {
      Text {width:432;font.family:app.uiFont;font.pixelSize:17;color:secondary;text:scanBusy?"正在搜索时，热点会暂时断开":"Sony 已配对耳机不会自动导入实验模式"}
     }
    }
-   delegate:Rectangle {width:results.width;height:app.coverList?132:listing==="cached"?112:92;color:rowHit.pressed?"#30ffffff":"#0cffffff"
+   delegate:Rectangle {width:results.width;height:app.coverList?132:listing==="cached"?112:92;radius:page==="network"?18:0;border.width:page==="network"?1:0;border.color:menuEdge;color:rowHit.pressed?menuPressed:page==="network"?menuSurface:"#0cffffff"
     Item {x:app.coverList?-10:8;y:app.coverList?(index===0?8:-18):17;width:app.coverList?170:56;height:width;rotation:app.coverList?(index%2?-7:5):0
      Rectangle {anchors.fill:parent;radius:5;color:"#28ffffff"}
      Loader {anchors.centerIn:parent;width:30;height:30;sourceComponent:glyph;property string symbol:(page==="network"||page==="headphones")?"bluetooth":"music";property color ink:secondary}
      Image {anchors.fill:parent;visible:page!=="network"&&page!=="headphones";source:visible?art(modelData.id):"";fillMode:Image.PreserveAspectCrop;asynchronous:true;sourceSize.width:160;sourceSize.height:160;onStatusChanged:if(status===Image.Error)queueArtRetry(modelData.id)}
     }
     Text {font.family:app.uiFont;x:app.coverList?230:80;y:app.coverList?38:17;width:app.coverList?230:272;text:modelData.name;textFormat:Text.PlainText;color:primary;font.pixelSize:app.coverList?22:23;font.bold:app.coverList||modelData.id===song.id;elide:Text.ElideRight}
-    Text {font.family:app.uiFont;x:app.coverList?230:80;y:app.coverList?76:54;width:app.coverList?230:272;text:modelData.artist;color:secondary;font.pixelSize:18;elide:Text.ElideRight}
+    Text {font.family:app.uiFont;x:app.coverList?230:80;y:app.coverList?76:54;width:app.coverList?230:272;text:page==="network"?(modelData.id===sessionData.phone?(app.networkConnected?"当前热点":"已保存的手机"):"轻点连接"):modelData.artist;color:secondary;font.pixelSize:18;elide:Text.ElideRight}
     Loader {objectName:"CloudCachedBadge"+index;visible:listing==="cached";active:visible;x:app.coverList?230:80;y:app.coverList?102:80;width:88;height:24;sourceComponent:qualityBadge;property var badgeStyle:app.sourceBadgeStyle(modelData.quality||{})}
-    Rectangle {x:app.coverList?172:80;y:parent.height-1;width:parent.width-x;height:1;color:line}
+    Rectangle {visible:page!=="network";x:app.coverList?172:80;y:parent.height-1;width:parent.width-x;height:1;color:line}
     MouseArea {id:rowHit;objectName:"CloudTrackRow"+index;anchors.fill:parent;enabled:(page!=="headphones"&&page!=="network")||(!pending&&!sessionData.busy&&!scanBusy);onClicked:{if((page==="network"||page==="headphones"))action(page==="headphones"?"select-headphone":"select-phone",modelData.id);else if(page==="queue"){action("play","",{queue:rows,index:index,offline:player.offlineOnly===true});go("player","正在播放");}else playAt(index);}onPressAndHold:{if(listing!=="playlists"&&page!=="network"&&page!=="headphones"){selectedSong=modelData;modal=true;}}}
    }
    footer:Item {width:results.width;visible:height>0;height:app.coverList?150:(page==="network"||page==="headphones")?80:(total>20?80:0)
@@ -591,23 +624,42 @@ Rectangle {
    }
   }
   Flickable {objectName:"CloudSettingsScroll";visible:page==="settings";anchors.fill:parent;contentHeight:settingsColumn.height+16;clip:true;boundsBehavior:Flickable.StopAtBounds;flickDeceleration:2000
-  Column {id:settingsColumn;width:432;spacing:8
-   Text {font.family:app.uiFont;text:"设备与服务";color:secondary;font.pixelSize:20}
-   Repeater {model:[{name:"蓝牙联网",detail:sessionData.network==="connected"?"已连接 · 自动保活":"查看连接与配对",symbol:"bluetooth"},{name:"网易云账号",detail:account||"未登录",symbol:"user"},{name:"播放缓存",detail:"已缓存音乐 · 清理空间",symbol:"library"},{name:"音频输出",detail:outputName(sessionData.audioOutput),symbol:"bluetooth"},{name:"音源与音质",detail:qualityName(sessionData.quality||"default"),symbol:"music"},{name:"返回 Sony",detail:"关闭网易云并释放音频",symbol:"back"}]
-    Rectangle {width:432;height:68;radius:10;border.width:1;border.color:line;color:settingHit.pressed?"#2d2d2a":"#18ffffff"
-     Loader {x:18;y:18;width:32;height:32;sourceComponent:glyph;property string symbol:modelData.symbol}
-     Text {font.family:app.uiFont;x:70;y:6;text:modelData.name;color:primary;font.pixelSize:24}
-     Text {font.family:app.uiFont;x:70;y:38;width:340;text:modelData.detail;color:secondary;font.pixelSize:18;elide:Text.ElideRight}
-     MouseArea {id:settingHit;anchors.fill:parent;onClicked:{if(index===0)go("connection","蓝牙联网");else if(index===1){if(account)go("account","账号管理");else login();}else if(index===2){go("cache-settings","播放缓存");offset=0;fetchCache();}else if(index===3)go("audio-output","音频输出");else if(index===4)go("source-quality","音源与音质");else closeApp();}}
+   Column {id:settingsColumn;width:432;spacing:12
+    Repeater {model:[
+     {label:"设备与服务",items:[{key:"connection",name:"蓝牙联网",detail:app.networkConnected?app.hotspotTitle+" · 已连接":app.hotspotName?app.hotspotName+" · "+app.hotspotState:"选择手机热点",symbol:"bluetooth"},{key:"account",name:"网易云账号",detail:account||"登录以同步收藏",symbol:"user"}]},
+     {label:"聆听",items:[{key:"output",name:"音频输出",detail:outputName(sessionData.audioOutput),symbol:"volume"},{key:"quality",name:"音源与音质",detail:qualityName(sessionData.quality||"default"),symbol:"music"},{key:"cache",name:"播放缓存",detail:"已缓存音乐与空间管理",symbol:"download"}]}
+    ]
+     Column {id:settingsGroup;width:432;spacing:8;property var group:modelData
+      Text {x:18;font.family:app.uiFont;text:settingsGroup.group.label;color:secondary;font.pixelSize:18}
+      Rectangle {width:432;height:settingRows.height;radius:18;color:menuSurface;border.width:1;border.color:menuEdge
+       Column {id:settingRows;width:432
+        Repeater {model:settingsGroup.group.items
+         Item {width:432;height:64
+          Rectangle {anchors.fill:parent;radius:18;color:settingHit.pressed?menuPressed:"transparent"}
+          Loader {x:18;y:20;width:24;height:24;sourceComponent:glyph;property string symbol:modelData.symbol}
+          Text {x:58;y:7;width:320;font.family:app.uiFont;font.pixelSize:23;color:primary;text:modelData.name}
+          Text {objectName:"CloudSettingDetail_"+modelData.key;x:58;y:36;width:320;font.family:app.uiFont;font.pixelSize:16;color:secondary;text:modelData.detail;textFormat:Text.PlainText;elide:Text.ElideRight}
+          Loader {x:394;y:23;width:18;height:18;sourceComponent:glyph;property string symbol:"chevron";property color ink:secondary}
+          Rectangle {x:58;y:63;width:356;height:1;color:line;visible:index<settingsGroup.group.items.length-1}
+          MouseArea {id:settingHit;objectName:"CloudSetting_"+modelData.key;anchors.fill:parent;onClicked:openSetting(modelData.key)}
+         }
+        }
+       }
+      }
+     }
     }
+    Rectangle {width:432;height:54;radius:18;color:sonyReturnHit.pressed?menuPressed:menuSurface;border.width:1;border.color:menuEdge
+     Loader {x:18;y:15;width:24;height:24;sourceComponent:glyph;property string symbol:"back"}
+     Text {x:58;anchors.verticalCenter:parent.verticalCenter;font.family:app.uiFont;font.pixelSize:23;color:primary;text:"返回 Sony"}
+     MouseArea {id:sonyReturnHit;objectName:"CloudSetting_sony";anchors.fill:parent;onClicked:openSetting("sony")}
+    }
+    Text {x:18;font.family:app.uiFont;text:"实体音量键随时可用";color:secondary;font.pixelSize:16}
    }
-   Text {font.family:app.uiFont;width:432;text:"硬件音量键 · 0–120 级音量";color:secondary;font.pixelSize:19;lineHeight:1.6;wrapMode:Text.Wrap}
-  }
   }
   Flickable {objectName:"CloudQualityPage";visible:page==="source-quality";anchors.fill:parent;contentHeight:qualityColumn.height+24;clip:true;boundsBehavior:Flickable.StopAtBounds
    Column {id:qualityColumn;width:432;spacing:16
     Text {width:432;font.family:app.uiFont;font.pixelSize:18;color:secondary;wrapMode:Text.Wrap;text:"网易云音源 · 使用当前登录账号。可用音质取决于歌曲及会员权限，切换后下次播放生效。"}
-    Rectangle {width:432;height:qualityModes.height;radius:18;color:"#34323c"
+    Rectangle {width:432;height:qualityModes.height;radius:18;color:menuSurface;border.width:1;border.color:menuEdge
      Column {id:qualityModes;width:432
       Repeater {model:app.qualityOptions
        Item {width:432;height:84
@@ -628,11 +680,11 @@ Rectangle {
   Flickable {objectName:"CloudAudioPage";visible:page==="audio-output";anchors.fill:parent;contentHeight:audioColumn.height+24;clip:true;boundsBehavior:Flickable.StopAtBounds
   Column {id:audioColumn;width:432;spacing:14
    Text {x:16;font.family:app.uiFont;text:"输出方式";color:secondary;font.pixelSize:18}
-   Rectangle {width:432;height:audioModes.height;radius:18;color:"#34323c"
+   Rectangle {width:432;height:audioModes.height;radius:18;color:menuSurface;border.width:1;border.color:menuEdge
     Column {id:audioModes;width:432
      Repeater {model:app.outputOptions
       Item {width:432;height:78
-       Rectangle {anchors.fill:parent;radius:18;color:audioHit.pressed?"#484650":"transparent"}
+       Rectangle {anchors.fill:parent;radius:18;color:audioHit.pressed?menuPressed:"transparent"}
        Text {x:18;y:13;width:338;font.family:app.uiFont;font.pixelSize:24;color:primary;text:modelData.name}
        Text {x:18;y:45;width:348;font.family:app.uiFont;font.pixelSize:17;color:secondary;text:requestedOutput===outputMode(modelData.mode)?"正在切换…":modelData.hint}
        Text {objectName:"CloudAudioSelected_"+modelData.mode;x:386;y:23;font.family:app.uiFont;font.pixelSize:26;color:accent;text:"✓";visible:sessionData.audioOutput===outputMode(modelData.mode)}
@@ -644,7 +696,7 @@ Rectangle {
    }
    Text {x:16;width:400;font.family:app.uiFont;font.pixelSize:18;color:secondary;text:"切换后保留歌曲进度与暂停状态";wrapMode:Text.Wrap}
    Text {x:16;font.family:app.uiFont;text:"设备连接";color:secondary;font.pixelSize:18}
-   Rectangle {width:432;height:audioDevice.height+32;radius:18;color:"#34323c"
+   Rectangle {width:432;height:audioDevice.height+32;radius:18;color:menuSurface;border.width:1;border.color:menuEdge
     Column {id:audioDevice;x:18;y:16;width:396;spacing:12
      Text {objectName:"CloudHeadphoneName";width:396;font.family:app.uiFont;font.pixelSize:22;color:primary;wrapMode:Text.Wrap;textFormat:Text.PlainText
       text:sessionData.audioOutput==="sony-bluetooth"?"在 Sony 中连接耳机":sessionData.audioOutput==="pan-bluetooth"?(sessionData.headphoneName||"蓝牙耳机")+" · "+headphoneStatus():"连接对应接口的有线耳机"}
@@ -672,13 +724,42 @@ Rectangle {
    Rectangle {width:432;height:76;radius:12;color:"#242424";Text {font.family:app.uiFont;anchors.centerIn:parent;text:"打开已缓存音乐";color:primary;font.pixelSize:24}MouseArea {anchors.fill:parent;onClicked:load("cached","已缓存音乐")}}
    Rectangle {width:432;height:76;radius:12;color:"#242424";Text {font.family:app.uiFont;anchors.centerIn:parent;text:"清除播放缓存";color:"#edb2b2";font.pixelSize:24}MouseArea {anchors.fill:parent;enabled:!pending&&!sessionData.busy;onClicked:clearCacheConfirm=true}}
   }
-  Column {visible:page==="connection"||page==="account";width:432;spacing:18
-   Text {font.family:app.uiFont;width:432;text:page==="account"?(account||"未登录"):(sessionData.network==="connected"?"蓝牙网络已连接":"蓝牙网络未连接");color:primary;font.pixelSize:30;font.bold:true;wrapMode:Text.Wrap}
-   Text {font.family:app.uiFont;width:432;text:page==="account"?"账号授权保存在播放器中。退出账号会移除本机授权。":"iPhone：个人热点 → 允许其他人加入。\n安卓：开启蓝牙网络共享。\n保持手机蓝牙设置页亮屏，首次连接请确认 ZX300 Remix 配对。";color:secondary;font.pixelSize:22;lineHeight:1.4;wrapMode:Text.Wrap}
-   Repeater {model:page==="account"?["退出账号"]:["连接已保存的手机","选择附近手机","断开连接"]
-    Rectangle {width:432;height:72;radius:14;color:connectionHit.pressed?"#353531":"#1d1d1d";Text {font.family:app.uiFont;anchors.centerIn:parent;text:modelData;color:primary;font.pixelSize:24}
-     MouseArea {id:connectionHit;anchors.fill:parent;onClicked:{if(page==="account"){action("logout");back();}else if(sessionData.audioOutput==="sony-bluetooth"){go("audio-output","音频输出");notice="请先切回有线模式，再连接热点";}else if(index===0)action("connect");else if(index===1){if(sessionData.network==="connected"){notice="请先断开当前连接，再扫描其他手机";}else{go("network","选择手机");rows=[];action("scan");}}else action("disconnect");}}
+  Flickable {objectName:"CloudConnectionPage";visible:page==="connection";anchors.fill:parent;contentHeight:connectionColumn.height+24;clip:true;boundsBehavior:Flickable.StopAtBounds;flickDeceleration:2000
+   Column {id:connectionColumn;width:432;spacing:14
+    Rectangle {objectName:"CloudHotspotCard";width:432;height:120;radius:18;color:menuSurface;border.width:1;border.color:menuEdge
+     Text {x:18;y:14;font.family:app.uiFont;font.pixelSize:17;color:secondary;text:app.networkConnected?"当前热点":"手机热点"}
+     Text {objectName:"CloudHotspotName";x:18;y:41;width:396;font.family:app.uiFont;font.pixelSize:27;font.bold:true;color:primary;text:app.hotspotTitle;textFormat:Text.PlainText;elide:Text.ElideRight}
+     Rectangle {x:19;y:91;width:7;height:7;radius:4;color:app.networkConnected?"#addac4":secondary}
+     Text {objectName:"CloudHotspotState";x:36;y:82;width:378;font.family:app.uiFont;font.pixelSize:17;color:secondary;text:app.hotspotState+(app.networkConnected?" · 蓝牙网络共享":"")}
     }
+    Text {x:18;font.family:app.uiFont;font.pixelSize:18;color:secondary;text:"连接管理"}
+    Rectangle {width:432;height:networkActions.height;radius:18;color:menuSurface;border.width:1;border.color:menuEdge
+     Column {id:networkActions;width:432
+      Repeater {model:[{key:"connect",name:"连接已保存的手机",detail:app.networkConnected?"当前热点已连接":sessionData.phone?"使用已保存的配对":"先选择附近手机",enabled:!!sessionData.phone&&!app.networkConnected},{key:"scan",name:"选择附近手机",detail:app.networkConnected?"断开后可搜索其他手机":"搜索开启蓝牙共享的手机",enabled:true},{key:"disconnect",name:"断开连接",detail:"已缓存的音乐仍可播放",enabled:app.networkConnected}]
+       Item {width:432;height:68;opacity:networkHit.enabled?1:0.4
+        Rectangle {anchors.fill:parent;radius:18;color:networkHit.pressed?menuPressed:"transparent"}
+        Text {x:18;y:9;width:350;font.family:app.uiFont;font.pixelSize:23;color:modelData.key==="disconnect"?"#edb2b2":primary;text:modelData.name}
+        Text {x:18;y:41;width:350;font.family:app.uiFont;font.pixelSize:16;color:secondary;text:modelData.detail;elide:Text.ElideRight}
+        Loader {x:392;y:25;width:20;height:20;sourceComponent:glyph;property string symbol:"chevron";property color ink:secondary;visible:modelData.key==="scan"}
+        Rectangle {x:18;y:67;width:396;height:1;color:line;visible:index<2}
+        MouseArea {id:networkHit;objectName:"CloudNetwork_"+modelData.key;anchors.fill:parent;enabled:!app.networkWorking&&modelData.enabled;onClicked:app.networkAction(modelData.key)}
+       }
+      }
+     }
+    }
+    Column {x:18;width:396;spacing:10
+     Text {width:396;font.family:app.uiFont;font.pixelSize:18;color:primary;text:"连接前，在手机上"}
+     Text {width:396;font.family:app.uiFont;font.pixelSize:17;color:secondary;wrapMode:Text.Wrap;lineHeight:1.25;text:"iPhone：打开个人热点，允许其他人加入。\n安卓：打开蓝牙网络共享。\n首次配对时保持蓝牙设置页亮屏，并确认配对请求。"}
+     Text {width:396;font.family:app.uiFont;font.pixelSize:17;color:secondary;wrapMode:Text.Wrap;visible:sessionData.audioOutput==="sony-bluetooth";text:"Sony 蓝牙耳机模式下，请先在音频输出中切换到可联网的方式。"}
+    }
+   }
+  }
+  Column {visible:page==="account";width:432;spacing:18
+   Text {font.family:app.uiFont;width:432;text:account||"未登录";color:primary;font.pixelSize:30;font.bold:true;wrapMode:Text.Wrap;textFormat:Text.PlainText}
+   Text {font.family:app.uiFont;width:432;text:"账号授权保存在播放器中。退出账号会移除本机授权。";color:secondary;font.pixelSize:22;lineHeight:1.4;wrapMode:Text.Wrap}
+   Rectangle {width:432;height:64;radius:18;color:logoutHit.pressed?menuPressed:menuSurface;border.width:1;border.color:menuEdge
+    Text {font.family:app.uiFont;anchors.centerIn:parent;text:"退出账号";color:primary;font.pixelSize:24}
+    MouseArea {id:logoutHit;anchors.fill:parent;enabled:!pending&&!sessionData.busy;onClicked:{action("logout");back();}}
    }
   }
   Column {visible:page==="login";width:432;spacing:20

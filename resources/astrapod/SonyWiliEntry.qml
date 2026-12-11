@@ -6,6 +6,9 @@ Rectangle {
  property var swipe
  property var nativeApp
  property var homeItem:null
+ property var libraryPager:null
+ property var scrollingPager:null
+ property int librarySlot:-1
  property string api:""
  property string phase:"idle"
  property string notice:""
@@ -31,9 +34,34 @@ Rectangle {
  property int requestEpoch:0
  property double connectStarted:0
  property double nextCheck:0
- x:365;y:4;width:107;height:100;z:91;color:hit.pressed?"#202020":"black"
- visible:homeItem!==null && homeItem.visible && nativeApp && !nativeApp.visible
- function refresh(){try{var c=swipe.children[0].children[0].children;for(var i=0;i<c.length;i++){var p=c[i].item;if(p&&typeof p.daIconClicked==="function"&&p.icon_list!==undefined){homeItem=p;parent=p;return;}}}catch(e){}homeItem=null;}
+ x:libraryPager&&librarySlot>=0?libraryPager.width+librarySlot%libraryPager.columnCount*width:0
+ y:libraryPager&&librarySlot>=0?Math.floor((librarySlot%libraryPager.iconCountPerPage)/libraryPager.columnCount)*height:0
+ width:libraryPager?libraryPager.cellWidth:240;height:libraryPager?libraryPager.cellHeight:100;z:91;color:hit.pressed?"#202020":"transparent"
+ visible:homeItem!==null && librarySlot>=0 && homeItem.visible && libraryPager && !libraryPager.iconAnimation && nativeApp && !nativeApp.visible
+ function placeInLibrary(home){
+  var queue=[home],grid=null,pager=null;
+  for(var n=0;n<queue.length&&n<250;n++){
+   var item=queue[n];if(item===entry)continue;
+   if(typeof item.gridViewBinding==="function"&&item.contentItem)grid=item;
+   if(item.objectName==="ZX300SonyHomeMotion")pager=item;
+   var children=item.children||[];for(var j=0;j<children.length;j++)queue.push(children[j]);
+  }
+  librarySlot=-1;
+  if(!grid||!home.icon_list||typeof home.icon_list.get!=="function")return false;
+  var model=home.icon_list,count=typeof model.count==="function"?model.count():model.count;
+  for(var i=0;i<count;i++){
+   var row=model.get(i);
+   if(!/sens.?me/i.test(String(row.file_name)+" "+String(row.icon_name)))continue;
+   var slot=i+grid.columnCount;
+   // Use only the empty cell below SensMe on page two. Never cover a stock
+   // item after the user reorders the library or adds another native entry.
+   if(Math.floor(i/grid.iconCountPerPage)!==1||Math.floor(slot/grid.iconCountPerPage)!==1||slot<count)return false;
+   homeItem=home;libraryPager=grid;scrollingPager=pager||grid;
+   parent=scrollingPager.contentItem;librarySlot=slot;return true;
+  }
+  return false;
+ }
+ function refresh(){try{var c=swipe.children[0].children[0].children;for(var i=0;i<c.length;i++){var p=c[i].item;if(p&&typeof p.daIconClicked==="function"&&p.icon_list!==undefined){homeItem=p;placeInLibrary(p);return;}}}catch(e){}homeItem=null;librarySlot=-1;}
  function restore(){queuedNetworkOp="";diagOpen=false;requestEpoch++;handoff.stop();networkOpen=false;networkWaiting=false;if(rootItem)rootItem.visible=savedVisible;phase="idle";pending=false;}
  function request(method,path,done){
   var epoch=requestEpoch;var xhr=new XMLHttpRequest();xhr.open(method,api+path);xhr.onreadystatechange=function(){if(xhr.readyState!==4||epoch!==requestEpoch)return;pending=false;var data=null;try{data=JSON.parse(xhr.responseText);}catch(e){}if(xhr.status>=200&&xhr.status<300){lastReply=Date.now();done(data);}else done(null);};pending=true;xhr.send();
@@ -178,16 +206,16 @@ Rectangle {
   Text{x:24;y:530;width:432;text:"详细日志用于复现问题，测试结束后可关闭。基本启动与异常记录始终保留，日志自动轮换限制大小。";wrapMode:Text.Wrap;font.pixelSize:21;color:"#aaaaaa"}
   Rectangle{x:24;y:parent.height-80;width:432;height:60;radius:8;color:"#333333";Text{anchors.centerIn:parent;text:"返回";font.pixelSize:23;color:"white"}MouseArea{anchors.fill:parent;onClicked:entry.diagOpen=false}}
  }
- Timer {interval:1500;repeat:true;running:homeItem===null;onTriggered:refresh()}
- Item {x:16;y:8;width:64;height:64
+ Timer {interval:1500;repeat:true;running:!homeItem||(homeItem.visible&&nativeApp&&!nativeApp.visible);onTriggered:refresh()}
+ Item {x:12;y:(entry.height-height)/2;width:64;height:64
   Image {id:ring;x:-26;y:-12;width:115;height:88;source:entry.homeItem?entry.homeItem.function_icon_info["dac_icon_normal"]:"";smooth:false}
   Rectangle {anchors.fill:parent;radius:32;color:"transparent";border.color:"#aaaaaa";border.width:1;visible:ring.status!==Image.Ready;antialiasing:true}
   Rectangle {x:4;y:4;width:56;height:56;radius:28;color:"black";antialiasing:true}
   Canvas {anchors.centerIn:parent;width:36;height:36;onPaint:{var c=getContext("2d");c.reset();c.strokeStyle="#cccccc";c.fillStyle="#cccccc";c.lineWidth=2;c.lineJoin="round";c.strokeRect(3,7,30,22);c.beginPath();c.moveTo(15,12);c.lineTo(24,18);c.lineTo(15,24);c.closePath();c.fill();}}
  }
- Text {x:0;y:76;width:101;text:"wiliwili";horizontalAlignment:Text.AlignHCenter;color:"#eeeeee";font.pixelSize:14}
- MouseArea {id:hit;anchors.fill:parent;enabled:!entry.busy;onClicked:entry.openApp()}
- Rectangle {visible:entry.notice!=="";x:-355;y:104;width:460;height:64;color:"#282c33";z:200
+ Text {x:84;width:entry.width-96;anchors.verticalCenter:parent.verticalCenter;text:"wiliwili";color:"#eeeeee";font.pixelSize:24}
+ MouseArea {id:hit;objectName:"SonyWiliLibraryHit";anchors.fill:parent;enabled:!entry.busy;onClicked:entry.openApp()}
+ Rectangle {parent:entry.rootItem;visible:entry.notice!==""&&entry.homeItem&&entry.homeItem.visible;x:10;y:108;width:460;height:64;color:"#282c33";z:200
   Text {anchors.fill:parent;anchors.margins:10;text:entry.notice;wrapMode:Text.Wrap;color:"white";font.pixelSize:20}
   MouseArea {anchors.fill:parent;onClicked:entry.notice=""}
  }

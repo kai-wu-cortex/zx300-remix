@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: MIT. Read only; never opens pairing-key storage. */
+/* SPDX-License-Identifier: MIT. Shared headphone/phone display-name lookup.
+ * Read only; never opens pairing-key storage. */
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
