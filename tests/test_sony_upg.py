@@ -98,6 +98,14 @@ class UpgTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'size'):
             sony_upg.pack([b'x', b'y'], max_size=8000)
 
+    def test_larger_limit_is_explicit_and_still_bounded(self):
+        self.assertEqual(sony_upg.MAX_SIZE, 256 * 1024 * 1024)
+        self.assertEqual(sony_upg.pack([b'x', b'y'], max_size=512 * 1024 * 1024),
+                         sony_upg.pack([b'x', b'y']))
+        for limit in (512 * 1024 * 1024 + 1, True, -1):
+            with self.subTest(limit=limit), self.assertRaises(ValueError):
+                sony_upg.pack([b'x', b'y'], max_size=limit)
+
     def test_cli_reports_format_only_and_does_not_modify_input(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'sample.upg'

@@ -17,6 +17,7 @@ import hmac
 import struct
 
 MAX_SIZE = 256 * 1024 * 1024
+HARD_MAX_SIZE = 512 * 1024 * 1024  # Build-time opt-in for complete application payloads.
 MAX_ENTRIES = 64
 _IV = b'6063ce1efa1d543a'
 _KAS = bytes.fromhex('3ab5bbcb999463c50aaa957496b066c6b76a25f4505bf5b42c0bc4815cbe3db6')
@@ -35,7 +36,7 @@ def _keysig():
 
 
 def _limit(max_size):
-    if type(max_size) is not int or not 80 <= max_size <= MAX_SIZE:
+    if type(max_size) is not int or not 80 <= max_size <= HARD_MAX_SIZE:
         raise ValueError('Invalid UPG size limit')
 
 
