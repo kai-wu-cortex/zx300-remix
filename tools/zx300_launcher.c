@@ -121,7 +121,10 @@ static bool audio_idle(void)
     }
     return found;
 }
+#define ZX_ANALYZER
+#include "native-cloud/analyzer_link.h"
 #include "native-cloud/service.h"
+#include "native-cloud/analyzer_service.h"
 #include "native-cloud/http.h"
 
 int main(void)
@@ -161,6 +164,7 @@ int main(void)
             }
         }
         native_prefetch_tick();native_tick();
+        az_drain();
         if(listener>=0)cloud_accept(listener,child);
         if(!native.active)power_passthrough=false;
         if(fd>=0 && grabbed!=(native.active&&!power_passthrough)) {

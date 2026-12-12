@@ -29,6 +29,8 @@
 static volatile sig_atomic_t stopping;
 static void stop(int sig){(void)sig;stopping=1;}
 static uint64_t clock_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
+#define ZX_ANALYZER_PLAYER
+#include "analyzer_link.h"
 #include "sony_bt_pcm.h"
 #include "pan_bt_pcm.h"
 static bool bluetooth,pan_bluetooth,balanced;
@@ -132,6 +134,7 @@ int main(int argc,char **argv){
  bool local=false;if(!strncmp(path,offline,strlen(offline))){const char*id=path+strlen(offline);size_t n=strspn(id,"0123456789");local=n>0&&n<=18&&!strcmp(id+n,".mp3");}
  if((!local&&strncmp(path,prefix,strlen(prefix)))||strstr(path,"..")||strlen(path)>450)return 2;
  pid_t parent=getppid();if(parent==1||prctl(PR_SET_PDEATHSIG,SIGTERM)||getppid()!=parent)return 2;
+ az_connect();
  signal(SIGTERM,stop);signal(SIGINT,stop);signal(SIGPIPE,stop);setvbuf(stdout,NULL,_IOLBF,0);
  int fd=local?library_open(path):open(path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);if(fd<0)return 2;
  fcntl(0,F_SETFL,fcntl(0,F_GETFL)|O_NONBLOCK);
@@ -158,6 +161,7 @@ int main(int argc,char **argv){
     if(sscanf(command,"pause %ld",&n)==1){paused=n!=0;if(pcm)snd_pcm_drop(pcm);if(bluetooth)bt_close();}
     else if(sscanf(command,"volume %ld",&n)==1 && n>=0&&n<=120)player_volume((int)n);
     else if(sscanf(command,"seek %ld",&n)==1&&n>=0&&n<=86400000){
+     az_epoch++;
      seek_ms=n;seek_pending=true;buffered=0;kbps=0;refill=false;mp3dec_init(&decoder);if(pcm)snd_pcm_drop(pcm);if(bluetooth)bt_close();
     }
    }else if(commands<sizeof(command)-1)command[commands++]=c;else{stopping=1;break;}
@@ -206,6 +210,7 @@ int main(int argc,char **argv){
   if(index_valid&&!seek_index.toc_valid&&info.bitrate_kbps!=(int)seek_index.kbps)index_valid=false;
   if(rate!=info.hz||channels!=info.channels){fprintf(stderr,"player_failure=format_change offset=%llu rate=%d next_rate=%d channels=%d next_channels=%d\n",(unsigned long long)offset,rate,info.hz,channels,info.channels);failed=1;break;}
   if(samples*1000/rate<seek_ms){samples+=frames;continue;}
+  az_submit(output,frames,rate,channels,16,0,kbps);
   if(bluetooth){
    if(bt_fd<0&&(pan_bluetooth?pan_bt_open():bt_open(rate))<0){fprintf(stderr,"Bluetooth PCM unavailable (rate=%d)\n",rate);if(!stopping&&(pan_bluetooth||rate==44100||rate==48000))puts("{\"transportError\":true}");failed=1;break;}
    int n=pan_bluetooth?pan_bt_write(output,frames,channels,rate,volume):bt_write(output,frames,channels,rate,volume);if(n<0){if(!stopping)puts("{\"transportError\":true}");failed=!stopping;break;}samples+=n;continue;
@@ -217,7 +222,7 @@ int main(int argc,char **argv){
    snd_pcm_sframes_t n=snd_pcm_writei(pcm,output+written*channels,frames-written);
    if(n>0){written+=n;samples+=n;}
    else if(n==-EAGAIN){snd_pcm_wait(pcm,20);}
-   else if(n==-EPIPE||n==-ESTRPIPE){if(snd_pcm_recover(pcm,n,1)<0){failed=1;stopping=1;}}
+   else if(n==-EPIPE||n==-ESTRPIPE){az_drops++;if(snd_pcm_recover(pcm,n,1)<0){failed=1;stopping=1;}}
    else {failed=1;stopping=1;}
   }
  }

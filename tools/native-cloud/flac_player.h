@@ -60,6 +60,7 @@ static int play_flac(int fd,const char*path){
  while(!stopping){
   flac_commands(&controls);
   if(controls.seek_pending){
+   az_epoch++;
    seek_frame=(uint64_t)controls.seek_ms*rate/1000;if(f->totalPCMFrameCount&&seek_frame>f->totalPCMFrameCount)seek_frame=f->totalPCMFrameCount;
    controls.seek_pending=false;input.interrupted=false;input.failed=false;
    /* Reopening discards buffered old-position bytes. Range-aware callbacks
@@ -88,6 +89,8 @@ static int play_flac(int fd,const char*path){
   while(controls.paused&&!stopping&&!controls.seek_pending){flac_commands(&controls);usleep(10000);}
   if(stopping)break;if(controls.seek_pending)continue;
   for(unsigned i=0;i<frames;i++)flac_stereo(decoded+i*channels,channels,stereo+i*2);
+  az_submit(stereo,frames,rate,channels,bits,1,
+            f->totalPCMFrameCount?(unsigned)((uint64_t)total*8*rate/f->totalPCMFrameCount/1000):0);
   if(bluetooth){
    unsigned count=0;for(unsigned i=0;i<frames;i++){if(rate>48000)flac_filter_frame(&filter,stereo+2*i);int16_t pair[12];unsigned n=pcm_resample(&rs,rate,(int16_t)(stereo[2*i]>>16),(int16_t)(stereo[2*i+1]>>16),pair);for(unsigned k=0;k<n*2;k++)wire[count++]=pair[k];}
    if(bt_fd<0&&(pan_bluetooth?pan_bt_open():bt_open(48000))<0){puts("{\"transportError\":true}");failed=1;break;}
@@ -95,7 +98,7 @@ static int play_flac(int fd,const char*path){
   }else{
    if(!pcm){if(route()<0||open_pcm_format(rate,2,SND_PCM_FORMAT_S32_LE)<0){puts("{\"formatError\":true}");failed=1;break;}}
    if(snd_pcm_state(pcm)==SND_PCM_STATE_SETUP)snd_pcm_prepare(pcm);unsigned written=0;
-   while(written<frames&&!stopping){snd_pcm_sframes_t n=snd_pcm_writei(pcm,stereo+written*2,frames-written);if(n>0)written+=n;else if(n==-EAGAIN)snd_pcm_wait(pcm,20);else if(n==-EPIPE||n==-ESTRPIPE){if(snd_pcm_recover(pcm,n,1)<0){failed=1;stopping=1;}}else{failed=1;stopping=1;}}
+   while(written<frames&&!stopping){snd_pcm_sframes_t n=snd_pcm_writei(pcm,stereo+written*2,frames-written);if(n>0)written+=n;else if(n==-EAGAIN)snd_pcm_wait(pcm,20);else if(n==-EPIPE||n==-ESTRPIPE){az_drops++;if(snd_pcm_recover(pcm,n,1)<0){failed=1;stopping=1;}}else{failed=1;stopping=1;}}
   }
   samples+=frames;
  }

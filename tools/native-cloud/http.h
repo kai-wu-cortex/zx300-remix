@@ -39,6 +39,10 @@ static void cloud_accept(int server,pid_t child){
     int n=native_qr_encode(url,bits,sizeof(bits));
     if(n){native_reply(fd,200,"text/plain",bits,(size_t)n*n);close(fd);return;}
    }
+#ifdef ZX_ANALYZER
+  }else if(!strcmp(method,"GET")&&!strcmp(route,"analysis")&&native.active){
+   payload=az_report();code=payload?200:503;
+#endif
   }else if(!strcmp(method,"GET")&&!strcmp(route,"status")){
    native.heartbeat=now();cJSON*j=native_state();payload=cJSON_PrintUnformatted(j);cJSON_Delete(j);code=200;
   }else if(!strcmp(method,"POST")&&!strcmp(route,"action")){
