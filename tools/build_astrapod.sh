@@ -7,6 +7,7 @@ source=${ZX300_SOURCE_DIR:-$project/sources/astrapod}
 output=${ZX300_BUILD_DIR:-$project/build/astrapod-arm}
 test -x "$stage/bin/zx300-gcc"
 test -f "$source/apps-ipod/hosted/zx300.c"
+cp "$project/resources/astrapod/zx300_output_route.h" "$source/firmware/export/zx300_output_route.h"
 mkdir -p "$output"
 cd "$output"
 RB_ZX300_TEMP_TEST=1 RB_HAGOROMO_PREFIX="$stage/bin/zx300-" \

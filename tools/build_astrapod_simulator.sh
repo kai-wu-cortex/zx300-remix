@@ -2,6 +2,7 @@
 # Native macOS UI build; device binaries are kept separate.
 set -eu
 project=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cp "$project/resources/astrapod/zx300_output_route.h" "$project/sources/astrapod/firmware/export/zx300_output_route.h"
 mkdir -p "$project/build/astrapod-simulator"
 # Rockbox's make rules require paths without spaces.
 for pair in source:sources/astrapod sim:build/astrapod-simulator host-tools:tools; do
