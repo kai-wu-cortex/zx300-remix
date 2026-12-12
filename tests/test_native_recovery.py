@@ -91,9 +91,12 @@ class NativeRecovery(unittest.TestCase):
             name='system/vendor/rockbox-zx300/firmware-checksums.sha256'
             verify='system/vendor/rockbox-zx300/firmware-verify.sh'
             content={verify:(ROOT/'installer/native/device-verify.sh').read_bytes().replace(b'\r\n',b'\n'),
-                     'system/vendor/rockbox-zx300/launcher':b'checked fixture\n'}
+                     'system/vendor/rockbox-zx300/launcher':b'checked fixture\n',
+                     'contents/.wiliwili-zx300/ca.pem':b'already installed asset\n'*10000}
             content[name]=''.join(self.m.sha(data)+'  /'+path+'\n' for path,data in sorted(content.items())).encode()
             rows=[dict(path=path,before=None,after=self.m.sha(data),size=len(data),mode=0o644) for path,data in content.items()]
+            reused=next(f for f in rows if f['path'].endswith('/ca.pem'))
+            reused['before']=reused['after']
             with tarfile.open(archive,'w:gz') as tar:
                 for path,data in [('manifest.json',b'{}')]+[('payload/'+path,data) for path,data in content.items()]:
                     member=tarfile.TarInfo(path);member.size=len(data);member.mode=0o644
@@ -101,6 +104,16 @@ class NativeRecovery(unittest.TestCase):
             package=root/'package'
             meta=self.m.build(self.profile(),archive,rows,package)
             self.assertEqual(self.m.verify_built_package(package),meta)
+            self.assertEqual(meta['space_budget']['reused_files'],1)
+            self.assertLess(meta['space_skip_bytes'],1024**3)
+            self.assertNotIn('/ca.pem',(package/'engine.sh').read_text())
+            self.assertIn('/ca.pem',(package/'update.sh').read_text())
+            from sony_upg import unpack
+            packed=unpack((package/'NW_WM_FW.UPG').read_bytes())
+            spec=json.loads((package/'manifest.json').read_text())['archive']
+            delta=b''.join(data[:row['size']] for data,row in zip(packed[4:],spec['chunks']))
+            with tarfile.open(fileobj=io.BytesIO(delta)) as tar:
+                self.assertNotIn('payload/'+reused['path'],tar.getnames())
             original=(package/'NW_WM_FW.UPG').read_bytes()
             for field,value in [('manifest_sha256','0'*64),('id','b'*16),('model_id','0x21000000'),
                                 ('space_skip_bytes',1024**3),('stock_first_install',True)]:

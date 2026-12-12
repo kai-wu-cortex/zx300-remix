@@ -27,7 +27,7 @@ def validate(files):
             if key == 'before' and f[key] is None: continue
             if not isinstance(f[key], str) or not re.fullmatch('[0-9a-f]{64}', f[key]):
                 raise ValueError('Invalid content digest')
-        if type(f['size']) is not int or not 0 < f['size'] <= 128*1024*1024:
+        if type(f['size']) is not int or not 0 <= f['size'] <= 128*1024*1024:
             raise ValueError('Invalid file size')
         if type(f['mode']) is not int or f['mode'] not in (0o644, 0o755):
             raise ValueError('Invalid mode')

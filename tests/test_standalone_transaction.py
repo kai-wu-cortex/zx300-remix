@@ -64,6 +64,20 @@ class StandaloneTransaction(unittest.TestCase):
             self.assertFalse((device/TARGETS[1]).exists())
             self.assertEqual((device/TARGETS[2]).read_bytes(), b'original 2')
 
+    def test_empty_owned_placeholder_is_hashed_and_restorable(self):
+        with tempfile.TemporaryDirectory(prefix='rx-fixture-') as t:
+            root=Path(t);tx,device,rows=self.prepare(root)
+            rows[0].update(size=0,after=sha(b''))
+            try:self.m.validate(rows)
+            except ValueError:self.fail('Authenticated empty payload must be accepted')
+            (tx/'new'/TARGETS[0]).write_bytes(b'')
+            result=self.execute(root,rows)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual((device/TARGETS[0]).read_bytes(),b'')
+            result=self.execute(root,rows,rollback=True)
+            self.assertEqual(result.returncode,10,result.stderr)
+            self.assertEqual((device/TARGETS[0]).read_bytes(),b'original 0')
+
     def test_bad_payload_and_unknown_transaction_do_not_write(self):
         for fault in ('payload', 'state', 'existing-new', 'changed-original'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory(prefix='rx-fixture-') as t:

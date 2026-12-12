@@ -1,0 +1,236 @@
+/* Headless RX1/RXR1 bridge. Sony's unchanged executable owns ALL visible UI,
+ * firmware transfer and activation. This module never issues do_fw_upgrade.
+ * Compile with function/data section GC so the unused custom UI/activation
+ * implementation included for shared receipt/identity primitives is absent. */
+#define RX_SONY_BRIDGE 1
+#define wWinMain rx_unused_gui_main
+#define rx_entry rx_unused_gui_entry
+#include "windows.c"
+#undef wWinMain
+#undef rx_entry
+#include <aclapi.h>
+
+typedef struct {const wchar_t *name;const char *sha;} SonyFile;
+static const SonyFile sony_files[]={RX_SONY_FILES};
+typedef struct {wchar_t path[MAX_PATH];PSECURITY_DESCRIPTOR original;} SonyProtection;
+static SonyProtection sony_protection[128];
+static unsigned sony_protection_count;
+static int sony_lock_path(const wchar_t *path,int directory_path) {
+    BYTE everyone[SECURITY_MAX_SID_SIZE];DWORD bytes=sizeof(everyone),rc;
+    EXPLICIT_ACCESSW entry;PACL old_acl=NULL,new_acl=NULL;PSECURITY_DESCRIPTOR original=NULL;unsigned i;
+    for(i=0;i<sony_protection_count;i++)if(!wcscmp(path,sony_protection[i].path))return 1;
+    if(sony_protection_count>=128)return 0;
+    {DWORD attributes=GetFileAttributesW(path);
+     if(attributes==INVALID_FILE_ATTRIBUTES||(attributes&FILE_ATTRIBUTE_REPARSE_POINT))return 0;}
+    if(!CreateWellKnownSid(WinWorldSid,NULL,everyone,&bytes))return 0;
+    rc=GetNamedSecurityInfoW((LPWSTR)path,SE_FILE_OBJECT,DACL_SECURITY_INFORMATION,NULL,NULL,&old_acl,NULL,&original);
+    if(rc!=ERROR_SUCCESS||!old_acl){if(original)LocalFree(original);return 0;}
+    ZeroMemory(&entry,sizeof(entry));
+    entry.grfAccessPermissions=FILE_WRITE_DATA|FILE_APPEND_DATA|FILE_WRITE_EA|FILE_WRITE_ATTRIBUTES|DELETE;
+    if(directory_path)entry.grfAccessPermissions|=FILE_DELETE_CHILD;
+    entry.grfAccessMode=DENY_ACCESS;entry.grfInheritance=NO_INHERITANCE;
+    entry.Trustee.TrusteeForm=TRUSTEE_IS_SID;entry.Trustee.TrusteeType=TRUSTEE_IS_WELL_KNOWN_GROUP;
+    entry.Trustee.ptstrName=(LPWSTR)everyone;
+    rc=SetEntriesInAclW(1,&entry,old_acl,&new_acl);
+    if(rc==ERROR_SUCCESS)rc=SetNamedSecurityInfoW((LPWSTR)path,SE_FILE_OBJECT,DACL_SECURITY_INFORMATION,NULL,NULL,new_acl,NULL);
+    if(new_acl)LocalFree(new_acl);
+    if(rc!=ERROR_SUCCESS){LocalFree(original);return 0;}
+    wcscpy(sony_protection[sony_protection_count].path,path);
+    sony_protection[sony_protection_count++].original=original;
+    return 1;
+}
+static int sony_release(void) {
+    int ok=1;BOOL present,defaulted;PACL acl;
+    while(sony_protection_count){SonyProtection *p=&sony_protection[--sony_protection_count];
+        if(!GetSecurityDescriptorDacl(p->original,&present,&acl,&defaulted)||!present||
+           SetNamedSecurityInfoW(p->path,SE_FILE_OBJECT,DACL_SECURITY_INFORMATION,NULL,NULL,acl,NULL)!=ERROR_SUCCESS)ok=0;
+        LocalFree(p->original);
+    }
+    return ok;
+}
+
+/* A recorded launch is ambiguous even if the child fails or the user cancels.
+ * Never restart Sony's activation path automatically after any launch intent. */
+static int sony_action(int intent_exists,int intent_valid,int device_valid,int roots_clean) {
+    if(intent_exists)return intent_valid?2:0;
+    return device_valid&&roots_clean?1:0;
+}
+static void sony_wait_for_exit(HANDLE child) {
+    /* A timeout is not permission to release SFX files under an active UI. */
+    while(WaitForSingleObject(child,1000)!=WAIT_OBJECT_0)Sleep(100);
+}
+static int sony_protect(const wchar_t *base) {
+    size_t i,j,base_length=wcslen(base);wchar_t path[MAX_PATH];char actual[65];
+    /* Sony uses exclusive CFile readers. Protect the private launch tree with
+     * temporary deny-write/delete ACLs instead of conflicting read handles.
+     * Keep READ_CONTROL/WRITE_DAC unchanged so original ACLs can be restored. */
+    if(!sony_lock_path(base,1))return 0;
+    for(i=0;i<sizeof(sony_files)/sizeof(sony_files[0]);i++) {
+        if(!join(path,base,sony_files[i].name)||!regular(path))return 0;
+        for(j=base_length+1;path[j];j++)if(path[j]==L'\\'){
+            path[j]=0;if(!sony_lock_path(path,1))return 0;path[j]=L'\\';
+        }
+        if(!sony_lock_path(path,0)||!hash_file(path,actual)||strcmp(actual,sony_files[i].sha))return 0;
+    }
+    return 1;
+}
+static int sony_bridge_main(void) {
+    wchar_t base[MAX_PATH],exe[MAX_PATH],path[MAX_PATH],part[MAX_PATH],request[MAX_PATH],lock_path[MAX_PATH],command[MAX_PATH+3];
+    char record[512],hash[65];DWORD n;size_t i;int length,result=40;
+    STARTUPINFOW start;PROCESS_INFORMATION child;
+    instance=GetModuleHandleW(NULL);skip_system=RX_SONY_SKIP;
+    ZeroMemory(&child,sizeof(child));
+    if(!RX_PACKAGE_READY||!IsUserAnAdmin()||!initialize_paths())return 30;
+    if(!join(journal,home,L"sony-launch-intent.txt"))return 31;
+    status(L"原版 Sony 界面模式：本助手只检查设备、准备请求并核验回执，不发送更新命令。",0);
+    n=GetModuleFileNameW(NULL,base,MAX_PATH);
+    if(!n||n>=MAX_PATH)goto done;
+    i=n;while(i&&base[i-1]!=L'\\')i--;if(!i)goto done;base[i-1]=0;
+    if(!sony_protect(base)||!extract_tool())goto done;
+    if(!join(lock_path,home,L"host.lock")||(!absent(lock_path)&&!regular(lock_path)))goto done;
+    host_lock=CreateFileW(lock_path,GENERIC_READ|GENERIC_WRITE,0,NULL,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(host_lock==INVALID_HANDLE_VALUE)goto done;
+    if(!absent(journal)) {
+        int valid=read_small(journal,record,sizeof(record))&&parse_request(record,nonce,serial_hash,&skip_system);
+        if(sony_action(1,valid,0,0)!=2)goto done;
+#ifdef RX_RETRY_BEFORE_TRANSFER
+        {
+            wchar_t retry[MAX_PATH],root_request[MAX_PATH],root_upg[MAX_PATH],tx[MAX_PATH],result_path[MAX_PATH],command_retry[MAX_PATH+3];
+            char on_device[512],journal_hash[65];wchar_t id[17];size_t j;
+            for(j=0;j<16;j++)id[j]=(wchar_t)RX_PACKAGE_ID[j];id[16]=0;
+            if(!find_device(drive,hash)||strcmp(hash,serial_hash)||!space_ready(drive))goto done;
+            if(!join(retry,home,L"sony-retry-intent.txt")||!absent(retry)||
+               !join(root_request,drive,L"ZX300-Remix.request")||
+               !join(root_upg,drive,L"NW_WM_FW.UPG")||
+               RX_W(tx,MAX_PATH,drive,L"RX",id)<0||
+               !join(result_path,tx,L"result.txt")||
+               !absent(root_upg)||!absent(tx)||!absent(result_path)||
+               !read_small(root_request,on_device,sizeof(on_device))||strcmp(record,on_device)||
+               !hash_file(journal,journal_hash)||strcmp(journal_hash,RX_RETRY_REQUEST_SHA)||
+               !device_identity(drive,hash)||strcmp(hash,serial_hash))goto done;
+            /* This second launch is explicitly linked to the unchanged RX1.
+             * Persist a separate attempt before starting Sony; a crash cannot
+             * produce an automatic third launch. */
+            if(!new_file(retry,(const BYTE*)record,(DWORD)strlen(record))||!flush_drive())goto done;
+            if(!join(exe,base,L"SoftwareUpdateTool.exe")||RX_W(command_retry,MAX_PATH+3,L"\"",exe,L"\"")<0)goto done;
+            ZeroMemory(&start,sizeof(start));start.cb=sizeof(start);
+            start.dwFlags=STARTF_USESHOWWINDOW;start.wShowWindow=SW_SHOWNORMAL;
+            if(!CreateProcessW(exe,command_retry,NULL,NULL,FALSE,0,NULL,base,&start,&child))goto done;
+            CloseHandle(child.hThread);child.hThread=NULL;
+            status(L"已关联保留的传输前失败记录，使用同一请求重新打开 Sony 窗口。",0);
+            state=RX_WAITING;result=wait_receipt()?0:42;goto done;
+        }
+#endif
+        status(L"检测到原官方窗口启动意图记录。只继续核验，不再次启动更新界面。",0);
+        state=RX_WAITING;result=wait_receipt()?0:42;goto done;
+    }
+    if(!find_device(drive,serial_hash)) {
+        status(L"未找到唯一受支持的 USB 存储设备。请先连接播放器并开启 USB 存储；尚未启动 Sony 界面或更新。",0);goto done;
+    }
+    if(!space_ready(drive))goto done;
+    if(!join(path,drive,L"NW_WM_FW.UPG")||!join(part,drive,L"NW_WM_FW.UPG.remix-part")||!join(request,drive,L"ZX300-Remix.request"))goto done;
+    if(sony_action(0,0,1,absent(path)&&absent(part)&&absent(request))!=1) {
+        status(L"存在旧更新文件或请求。已停止，未删除或覆盖旧记录。",0);goto done;
+    }
+    if(!device_identity(drive,hash)||strcmp(hash,serial_hash)||!random_nonce())goto done;
+    length=RX_A(record,sizeof(record),"RX1\n",RX_PACKAGE_ID,"\n",nonce,"\n",skip_system?"explicit-skip":"full","\n",serial_hash,"\n",RX_PACKAGE_SHA,"\n");
+    if(length<=0||!new_file(request,(const BYTE*)record,(DWORD)length)||!flush_drive())goto done;
+    if(!new_file(journal,(const BYTE*)record,(DWORD)length))goto done;
+    /* Persist before CreateProcess: a crash cannot produce a second activation. */
+    if(!join(exe,base,L"SoftwareUpdateTool.exe")||RX_W(command,MAX_PATH+3,L"\"",exe,L"\"")<0)goto done;
+    ZeroMemory(&start,sizeof(start));start.cb=sizeof(start);
+    start.dwFlags=STARTF_USESHOWWINDOW;start.wShowWindow=SW_SHOWNORMAL;
+    if(!CreateProcessW(exe,command,NULL,NULL,FALSE,0,NULL,base,&start,&child))goto done;
+    status(L"已启动原版 Sony 安装窗口。由该窗口决定是否更新；官方退出码不作为 Remix 成功依据。",0);
+    CloseHandle(child.hThread);child.hThread=NULL;
+    state=RX_WAITING;result=wait_receipt()?0:42;
+done:
+    if(result)status(L"本次尚无已核验的安装成功结果。请保留本机和播放器记录，不清理事务或重复刷写。",0);
+    if(child.hProcess) {
+        status(L"等待官方窗口退出；期间保留安装文件和事务锁，窗口退出不代表安装成功。",0);
+        sony_wait_for_exit(child.hProcess);
+        CloseHandle(child.hProcess);
+    }
+    if(child.hThread)CloseHandle(child.hThread);
+    if(host_lock!=INVALID_HANDLE_VALUE)CloseHandle(host_lock);
+    if(!sony_release()){status(L"安装目录权限恢复失败，请保留目录用于诊断。",0);result=43;}
+    return result;
+}
+static int sony_self_test(void) {
+    if(sony_action(0,0,1,1)!=1||sony_action(0,0,0,1)||sony_action(0,0,1,0))return 51;
+    if(sony_action(1,1,0,0)!=2||sony_action(1,1,1,1)!=2||sony_action(1,0,1,1))return 52;
+    return 0;
+}
+#ifdef RX_ENABLE_FIXTURE_TESTS
+static int sony_ui_fixture(void) {
+    wchar_t base[MAX_PATH],exe[MAX_PATH],payload[MAX_PATH],command[MAX_PATH+3];
+    DWORD n,code=0;size_t i;STARTUPINFOW start;PROCESS_INFORMATION child;
+    n=GetModuleFileNameW(NULL,base,MAX_PATH);if(!n||n>=MAX_PATH)return 80;
+    i=n;while(i&&base[i-1]!=L'\\')i--;if(!i)return 80;base[i-1]=0;
+    if(!join(payload,base,L"Data\\Device\\NW_WM_FW.UPG")||!absent(payload))return 81;
+    if(!sony_protect(base)){sony_release();return 82;}
+    if(!join(exe,base,L"SoftwareUpdateTool.exe")||RX_W(command,MAX_PATH+3,L"\"",exe,L"\"")<0){sony_release();return 83;}
+    ZeroMemory(&start,sizeof(start));ZeroMemory(&child,sizeof(child));start.cb=sizeof(start);
+    start.dwFlags=STARTF_USESHOWWINDOW;start.wShowWindow=SW_SHOWNORMAL;
+    if(!CreateProcessW(exe,command,NULL,NULL,FALSE,0,NULL,base,&start,&child)){sony_release();return 84;}
+    CloseHandle(child.hThread);sony_wait_for_exit(child.hProcess);
+    GetExitCodeProcess(child.hProcess,&code);CloseHandle(child.hProcess);
+    return sony_release()?(int)code:85;
+}
+static int sony_sharing_test(void) {
+    wchar_t base[MAX_PATH],path[MAX_PATH],renamed[MAX_PATH];DWORD n;size_t i;HANDLE reader,writer;
+    n=GetModuleFileNameW(NULL,base,MAX_PATH);if(!n||n>=MAX_PATH)return 70;
+    i=n;while(i&&base[i-1]!=L'\\')i--;if(!i)return 70;base[i-1]=0;
+    if(!sony_protect(base)||!join(path,base,L"protected.bin")||!join(renamed,base,L"renamed.bin"))return 71;
+    reader=CreateFileW(path,GENERIC_READ,0,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(reader==INVALID_HANDLE_VALUE)return 72;
+    CloseHandle(reader);
+    writer=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(writer!=INVALID_HANDLE_VALUE){CloseHandle(writer);return 73;}
+    if(GetLastError()!=ERROR_ACCESS_DENIED||DeleteFileW(path))return 74;
+    if(MoveFileW(path,renamed))return 76;
+    writer=CreateFileW(renamed,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(writer!=INVALID_HANDLE_VALUE){CloseHandle(writer);return 77;}
+    if(!sony_release())return 75;
+    writer=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(writer==INVALID_HANDLE_VALUE)return 75;
+    /* A writer opened before protection must prevent admission too. */
+    if(sony_protect(base)){CloseHandle(writer);sony_release();return 78;}
+    CloseHandle(writer);if(!sony_release())return 79;
+    return 0;
+}
+static int sony_lifetime_test(void) {
+    wchar_t exe[MAX_PATH],command[MAX_PATH+32],guard[MAX_PATH];
+    STARTUPINFOW start;PROCESS_INFORMATION child;DWORD begin,code;HANDLE held;size_t n;
+    if(!GetModuleFileNameW(NULL,exe,MAX_PATH))return 61;
+    wcscpy(guard,exe);n=wcslen(guard);while(n&&guard[n-1]!=L'\\')n--;if(!n)return 62;guard[n]=0;
+    if(RX_W(command,MAX_PATH+32,L"\"",exe,L"\" --lifetime-child")<0)return 63;
+    if(n+sizeof(L"lifetime-protected.tmp")/sizeof(wchar_t)>MAX_PATH)return 63;
+    wcscpy(guard+n,L"lifetime-protected.tmp");
+    held=CreateFileW(guard,GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(held==INVALID_HANDLE_VALUE)return 64;
+    ZeroMemory(&start,sizeof(start));ZeroMemory(&child,sizeof(child));start.cb=sizeof(start);
+    if(!CreateProcessW(exe,command,NULL,NULL,FALSE,CREATE_NO_WINDOW,NULL,NULL,&start,&child)){CloseHandle(held);return 65;}
+    begin=GetTickCount();
+    if(WaitForSingleObject(child.hProcess,0)!=WAIT_TIMEOUT||DeleteFileW(guard)){CloseHandle(held);return 66;}
+    sony_wait_for_exit(child.hProcess);
+    if(GetTickCount()-begin<250||!GetExitCodeProcess(child.hProcess,&code)||code!=0){CloseHandle(held);return 67;}
+    if(DeleteFileW(guard)){CloseHandle(held);return 68;}
+    CloseHandle(held);CloseHandle(child.hThread);CloseHandle(child.hProcess);
+    return DeleteFileW(guard)?0:69;
+}
+#endif
+void __cdecl rx_entry(void) {
+    int count=0,result=2;LPWSTR *argv=CommandLineToArgvW(GetCommandLineW(),&count);
+    if(argv&&count==2&&!wcscmp(argv[1],L"--self-test"))result=self_test();
+#ifdef RX_ENABLE_FIXTURE_TESTS
+    else if(argv&&count==2&&!wcscmp(argv[1],L"--ack-self-test"))result=ack_self_test();
+    else if(argv&&count==2&&!wcscmp(argv[1],L"--bridge-self-test"))result=sony_self_test();
+    else if(argv&&count==2&&!wcscmp(argv[1],L"--lifetime-self-test"))result=sony_lifetime_test();
+    else if(argv&&count==2&&!wcscmp(argv[1],L"--sharing-self-test"))result=sony_sharing_test();
+    else if(argv&&count==2&&!wcscmp(argv[1],L"--ui-fixture"))result=sony_ui_fixture();
+    else if(argv&&count==2&&!wcscmp(argv[1],L"--lifetime-child")){Sleep(350);result=0;}
+#endif
+    else if(argv&&count==1&&sony_self_test()==0)result=sony_bridge_main();
+    if(argv)LocalFree(argv);ExitProcess((UINT)result);
+}

@@ -32,7 +32,7 @@ class RecoveryFlow(unittest.TestCase):
             def mapped(text):
                 # One pass over absolute roots: never remap /bin inside an
                 # already mapped /system/bin, and include shell delimiters.
-                pattern=r'''(?<![A-Za-z0-9_./-])/(system|contents|data|proc|sys|bin|xbin|install_update_script)(?=/|[\s;"'])'''
+                pattern=r'''(?<![A-Za-z0-9_./-])/(system|contents|data|proc|sys|bin|xbin|install_update_script)(?=/|[\s;"')])'''
                 result=re.sub(pattern,lambda m:mapping['/'+m.group(1)],text)
                 result=re.sub(r'(?<![A-Za-z0-9_./-])/emmc@',unix(root)+'/emmc@',result)
                 self.assertIsNone(re.search(pattern,result),'Unmapped absolute root in fixture')
@@ -61,8 +61,11 @@ class RecoveryFlow(unittest.TestCase):
             launcher='system/vendor/rockbox-zx300/launcher'
             checksum='system/vendor/rockbox-zx300/firmware-checksums.sha256'
             put(device/launcher,b'old')
-            files=[dict(path=launcher,before=sha(b'old'),after=sha(b'new'),size=3,mode=0o755),
-                   dict(path=checksum,before=None,after=sha(b'fixture checks\n'),size=15,mode=0o644)]
+            kept='system/vendor/rockbox-zx300/retained.txt'
+            put(device/kept,b'kept')
+            files=[dict(path=launcher,before=sha(b'old'),before_size=3,after=sha(b'new'),size=3,mode=0o755),
+                   dict(path=checksum,before=None,after=sha(b'fixture checks\n'),size=15,mode=0o644),
+                   dict(path=kept,before=sha(b'kept'),after=sha(b'kept'),size=4,mode=0o644,before_mode=0o644)]
             archive=root/'payload.tar.gz'
             with tarfile.open(archive,'w:gz') as tar:
                 for path,data in [('manifest.json',b'{}'),('payload/'+launcher,b'new'),('payload/'+checksum,b'fixture checks\n')]:
@@ -70,8 +73,8 @@ class RecoveryFlow(unittest.TestCase):
                     tar.addfile(member,io.BytesIO(data))
             chunks,spec=split_archive(archive)
             txs=unix(tx)
-            engine=script(files,root=unix(device),transaction=txs,checkpoint='write-0' if fault=='interrupted' else None)
-            rollback=script(files,root=unix(device),transaction=txs,rollback=True)
+            engine=script(recovery.install_files(files),root=unix(device),transaction=txs,checkpoint='write-0' if fault=='interrupted' else None)
+            rollback=script(recovery.install_files(files),root=unix(device),transaction=txs,rollback=True)
             engine=engine.replace('B=/xbin/busybox','B='+unix(bb)).encode()
             rollback=rollback.replace('B=/xbin/busybox','B='+unix(bb)).encode()
             for index,data in [(2,engine),(3,rollback)]+list(enumerate(chunks,4)):
@@ -88,9 +91,18 @@ class RecoveryFlow(unittest.TestCase):
                    installed_receipt_sha256=sha(receipt.read_bytes()),system_bytes=838860800,
                    space_skip_bytes=2500*1024*1024,space_full_bytes=3500*1024*1024)
             code=mapped(recovery.wrapper(p,files,spec,engine,rollback,'c'*64,files[1]['after']))
+            # NTFS permissions do not model device POSIX modes; provide only
+            # this stat field in the host adapter, retaining real hashes/sizes.
+            bb.write_bytes(bb.read_bytes().replace(b'exec "$@"',b'if test "$1" = stat && test "$3" = %a; then echo 644;exit 0;fi\nexec "$@"'))
+            # Adapter bytes are an authenticated interface, regenerate guards.
+            old_bb_hash=p['recovery']['/xbin/busybox']
+            code=code.replace(old_bb_hash,sha(bb.read_bytes()))
+            if fault=='space':code=code.replace('need='+str(recovery.space_budget(files,spec['size'],len(engine)+len(rollback))['skip_bytes']), 'need=999999999999')
+            if fault=='size':code=code.replace('stat -c %s '+mapped('/'+launcher)+')" = 3','stat -c %s '+mapped('/'+launcher)+')" = 4')
             runner=put(root/'update.sh',code.encode())
             if fault=='history':put(root/'contents/ZX300-KEEP/state',b'changed evidence')
             if fault=='interface':put(physical('/system/vendor/sony/lib/libBtMw.so'),b'changed interface')
+            if fault=='retained':put(device/kept,b'changed retained asset')
             result=subprocess.run(['C:/Program Files/Git/bin/bash.exe','-x',str(runner)],capture_output=True,text=True,timeout=90)
             if fault=='none' or fault.startswith('metadata:'):
                 self.assertEqual(result.returncode,0,result.stderr[-7000:])
@@ -98,6 +110,9 @@ class RecoveryFlow(unittest.TestCase):
                 self.assertEqual((tx/'state').read_text().strip(),'committed')
                 self.assertEqual((root/'data/zx300-remix-native/pending').stat().st_size,217)
                 self.assertFalse((tx/'result.txt').exists(),'Recovery must never publish normal-boot success')
+                self.assertFalse((tx/'payload.tar.gz').exists())
+                self.assertFalse((tx/'backup/2').exists())
+                self.assertEqual((device/kept).read_bytes(),b'kept')
                 metadata=None
                 if fault.startswith('metadata:'):
                     metadata=root/'data/zx300-remix-native'/fault.split(':',1)[1]
@@ -125,7 +140,7 @@ class RecoveryFlow(unittest.TestCase):
         for name in ('boot.sha256','backups.sha256','pending.part','pending'):
             with self.subTest(name=name):self.run_case('metadata:'+name)
     def test_history_and_interface_changes_stop_before_transaction(self):
-        for fault in ('history','interface'):
+        for fault in ('history','interface','retained','space','size'):
             with self.subTest(fault=fault):self.run_case(fault)
 
 if __name__=='__main__':unittest.main()

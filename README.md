@@ -6,6 +6,8 @@ Sony Walkman ZX300 系列的社区适配工程：保留 Sony 原生界面，加�
 
 默认保留 Sony 系统，**不要求先刷 Walkman One**。安装前必须核对机型、固件接口、备份策略和既有事务。
 
+原版 Sony Windows EXE 壳的 Remix 升级目前仅在一台已装 Remix 的 ZX300A 上完成绑定实测，仍是开发候选；干净原厂首装和 Windows 7 尚未验收。见[原版外壳开发状态](docs/OFFICIAL_STYLE_INSTALLER.md)。
+
 | 发布 | 适用范围 | 下载与指导 |
 | --- | --- | --- |
 | **v0.5.7 通用安装器** | Windows GUI、macOS GUI、CLI；核心 v0.4.0，仍须通过设备兼容检查 | [Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.5.7) · [Windows](docs/ONE_CLICK.md) · [Mac](docs/MACOS.md) · [CLI](docs/FIRST_INSTALL.md) |

@@ -19,8 +19,8 @@
 #define RX_SUPERSEDED_SHA ""
 #define RX_USB_SHA ""
 #define RX_MODEL "0x23000004"
-#define RX_NEED_SKIP (2500ULL*1024*1024)
-#define RX_NEED_FULL (3500ULL*1024*1024)
+#define RX_NEED_SKIP 0ULL /* Preview has no installable package. */
+#define RX_NEED_FULL 0ULL
 #endif
 #define RX_SCSI_SHA "71893c46299d0465cad41c8dcd4fcf630e003e578648b32512760ef4a43e284a"
 #define WM_RX_STATUS (WM_APP+1)
@@ -65,8 +65,34 @@ static int join(wchar_t *out, const wchar_t *base, const wchar_t *name) {
     return RX_W(out,MAX_PATH,base,L"\\",name)>0;
 }
 static void status(const wchar_t *text, int value) {
+#ifdef RX_SONY_BRIDGE
+    wchar_t path[MAX_PATH];char utf8[2048];DWORD written;HANDLE f;int n;
+    (void)value;
+    if(!home[0]||!join(path,home,L"sony-bridge.log"))return;
+    if(!absent(path)&&!regular(path))return;
+    n=WideCharToMultiByte(CP_UTF8,0,text,-1,utf8,sizeof(utf8)-2,NULL,NULL);
+    if(n<=0)return;utf8[n-1]='\r';utf8[n]='\n';
+    f=CreateFileW(path,FILE_APPEND_DATA,FILE_SHARE_READ,NULL,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(f!=INVALID_HANDLE_VALUE){WriteFile(f,utf8,(DWORD)n+1,&written,NULL);FlushFileBuffers(f);CloseHandle(f);}
+#else
     wchar_t *copy=(wchar_t*)malloc((wcslen(text)+1)*sizeof(wchar_t));
     if(copy) { wcscpy(copy,text); if(!PostMessageW(window,WM_RX_STATUS,(WPARAM)value,(LPARAM)copy)) free(copy); }
+#endif
+}
+static int space_ready(const wchar_t *root) {
+    ULARGE_INTEGER available; DWORD sectors,bytes,free_clusters,clusters;
+    ULONGLONG need=skip_system?RX_NEED_SKIP:RX_NEED_FULL;
+    wchar_t needed[11],have[11],message[256];
+    if(!GetDiskFreeSpaceW(root,&sectors,&bytes,&free_clusters,&clusters)||
+       !sectors||!bytes||(ULONGLONG)sectors*bytes>65536||
+       !GetDiskFreeSpaceExW(root,&available,NULL,NULL)) {
+        status(L"无法确认存储空间或分配单元，已停止安装。",0);return 0;
+    }
+    if(available.QuadPart>=need) return 1;
+    rx_decimal_w(needed,(unsigned)((need+1048575)>>20));
+    rx_decimal_w(have,(unsigned)(available.QuadPart>>20));
+    RX_W(message,256,L"本次安装需 ",needed,L" MiB，可用 ",have,L" MiB。空间含回退备份；请保留已有事务。仅写入有变化的文件。");
+    status(message,0);return 0;
 }
 static int hash_handle(HANDLE input, const BYTE *memory, DWORD bytes, char out[65]) {
     HCRYPTPROV provider=0; HCRYPTHASH hash=0; BYTE buffer[65536], digest[32];
@@ -274,7 +300,7 @@ static int wait_receipt(void) {
     rx_step(&state,RX_TIMEOUT); status(L"等待超时，结果尚未确认。重新打开可继续核验，不会再次触发更新。",90); return 0;
 }
 static DWORD WINAPI detect_worker(void *unused) {
-    const BYTE *data; DWORD size; char hash[65],record[512]; wchar_t lock_path[MAX_PATH]; ULARGE_INTEGER available; (void)unused;
+    const BYTE *data; DWORD size; char hash[65],record[512]; wchar_t lock_path[MAX_PATH]; (void)unused;
     status(L"正在检查安装包…",2);
     if(preview||!RX_PACKAGE_READY) {status(L"界面验证版：尚未装入通过准入的固件，安装功能已禁用。",0);goto done;}
     if(!initialize_paths()||!extract_tool()||!resource_data(101,&data,&size)||!hash_handle(INVALID_HANDLE_VALUE,data,size,hash)||strcmp(hash,RX_PACKAGE_SHA)) {
@@ -293,23 +319,21 @@ static DWORD WINAPI detect_worker(void *unused) {
     }
     status(L"请连接一台 ZX300，并在播放器上开启 USB 存储。正在检测…",3);
     if(!find_device(drive,serial_hash)) {status(L"未找到唯一受支持的播放器。请检查 USB 存储、机型与连接。",0);goto done;}
-    if(!GetDiskFreeSpaceExW(drive,&available,NULL,NULL)||available.QuadPart<(skip_system?RX_NEED_SKIP:RX_NEED_FULL)) {
-        status(L"播放器可用空间不足。请移走部分音乐，保留全部安装事务和备份。",0);goto done;
-    }
+    if(!space_ready(drive)) goto done;
     if(!absent(journal)) {status(L"检测到已请求的更新。请保留记录，使用本次事务继续核验。",0);goto done;}
     if(rx_step(&state,RX_PACKAGE_AND_DEVICE_OK)==RX_ENABLE_INSTALL) {status(L"播放器与安装包检测通过，可以开始安装。",5);PostMessageW(window,WM_RX_READY,0,0);}
 done: InterlockedExchange(&busy,0);PostMessageW(window,WM_RX_STOPPED,0,0);return 0;
 }
 static DWORD WINAPI install_worker(void *unused) {
     wchar_t path[MAX_PATH],part[MAX_PATH],request[MAX_PATH],lock_path[MAX_PATH],args[256];
-    char request_text[512],output[16384],hash[65]; ULARGE_INTEGER available; int length; (void)unused;
+    char request_text[512],output[16384],hash[65]; int length; (void)unused;
     if(preview||!RX_PACKAGE_READY||!IsUserAnAdmin()) {status(L"安装需要管理员权限。请以管理员身份重新打开。尚未触发更新。",0);goto failed;}
     join(lock_path,home,L"host.lock");
     if(!absent(lock_path)&&!regular(lock_path)) goto failed;
     host_lock=CreateFileW(lock_path,GENERIC_READ|GENERIC_WRITE,0,NULL,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
     if(host_lock==INVALID_HANDLE_VALUE) {status(L"另一个安装器正在操作此事务。请等待它结束。",0);goto failed;}
     if(!absent(journal)||!device_identity(drive,hash)||strcmp(hash,serial_hash)) goto failed;
-    if(!GetDiskFreeSpaceExW(drive,&available,NULL,NULL)||available.QuadPart<(skip_system?RX_NEED_SKIP:RX_NEED_FULL)) goto failed;
+    if(!space_ready(drive)) goto failed;
     join(path,drive,L"NW_WM_FW.UPG"); join(part,drive,L"NW_WM_FW.UPG.remix-part"); join(request,drive,L"ZX300-Remix.request");
     if(!absent(path)||!absent(part)||!absent(request)) {status(L"播放器存在旧更新文件或请求。已停止；请保留并核对旧事务。",0);goto failed;}
     if(!random_nonce()||!copy_resource(part,101,RX_PACKAGE_SHA)) goto failed;

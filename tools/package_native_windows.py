@@ -42,7 +42,7 @@ def build(zig, output, package=None, scsi=None):
             for field in ('usb_serial_sha256','superseded_upg_sha256'):
                 if spec.get(field) and not re.fullmatch('[0-9a-f]{64}',spec[field]): raise ValueError('Invalid binding')
             for field in ('space_skip_bytes','space_full_bytes'):
-                if type(spec.get(field)) is not int or not 1024**3 <= spec[field] <= 16*1024**3:
+                if type(spec.get(field)) is not int or not 64*1024**2 <= spec[field] <= 16*1024**3:
                     raise ValueError('Invalid space admission limit')
             upg=package/'NW_WM_FW.UPG'
             if upg.is_symlink() or not upg.is_file() or upg.stat().st_size>HARD_MAX_SIZE or sha(upg)!=spec['upg_sha256']:

@@ -5,6 +5,8 @@ does not bootstrap stock firmware: stock installation uses the pinned two-stage
 boot updater plus the same payload/transaction components.
 """
 import hashlib
+import gzip
+import io
 import json
 from pathlib import Path
 import re
@@ -43,6 +45,59 @@ NORMAL_REQUIRED={'/emmc@bootimg','/system/xbin/busybox','/system/bin/fwpchk',
 def sha(data): return hashlib.sha256(data).hexdigest()
 
 
+COMPLETION_FILES={'system/vendor/rockbox-zx300/firmware-checksums.sha256',
+                  'system/vendor/rockbox-zx300/firmware-verify.sh'}
+ALLOCATION=65536  # Supported FAT allocation unit ceiling; runtime checks it.
+
+
+def install_files(files):
+    """Reuse only hash-identical files whose effective permissions are retained."""
+    return [f for f in files if f['path'] in COMPLETION_FILES or f['before']!=f['after']
+            or (f['path'].startswith('system/') and f.get('before_mode')!=f['mode'])]
+
+
+def allocated(size):
+    return (size+ALLOCATION-1)//ALLOCATION*ALLOCATION
+
+
+def space_budget(files, archive_bytes, script_bytes):
+    """Bound one forward attempt and its rollback; never credit deleted old TXs.
+
+    Keep UPG throughout. Remove only the verified current compressed scratch
+    after all staged files verify, before backups/writes. Reserve both a failed
+    temporary copy and a rollback temporary copy; round all files to FAT units.
+    """
+    active=install_files(files)
+    for f in active:
+        if f['before'] and (type(f.get('before_size')) is not int or not 0<=f['before_size']<=128*1024**2):
+            raise ValueError('Missing/invalid original file size for space admission')
+    if not 0<archive_bytes<=480*1024**2 or not 0<script_bytes<=16*1024**2:
+        raise ValueError('Invalid bounded archive/scripts')
+    staged=sum(allocated(f['size']) for f in active)
+    backup=sum(allocated(f['before_size']) for f in active if f['before'])
+    contents=[f for f in active if f['path'].startswith('contents/')]
+    growth=sum(max(0,allocated(f['size'])-allocated(f['before_size'] if f['before'] else 0)) for f in contents)
+    new_temp=max((allocated(f['size']) for f in active),default=0)
+    old_temp=max((allocated(f['before_size']) for f in active if f['before']),default=0)
+    parents=set()
+    for f in active:
+        parts=f['path'].split('/')[:-1]
+        parents.update('/'.join(parts[:i]) for i in range(1,len(parts)+1))
+    # Both staging and target directories, metadata and small journal files.
+    overhead=(2*len(parents)+64)*ALLOCATION+2*allocated(script_bytes)
+    extract_peak=allocated(archive_bytes)+staged+8*1024**2
+    write_peak=staged+backup+growth+2*new_temp+old_temp
+    work=16*1024**2+overhead+max(extract_peak,write_peak)
+    # Conservative bounded script envelope avoids a manifest/script size cycle.
+    upg=allocated(archive_bytes)+16*1024**2
+    skip=allocated(upg+work+64*1024**2)
+    return dict(schema=1,allocation_bytes=ALLOCATION,upg_bound_bytes=upg,
+                staged_bytes=staged,backup_bytes=backup,growth_bytes=growth,
+                peak_work_bytes=work,safety_bytes=64*1024**2,
+                skip_bytes=skip,full_bytes=skip+838860800,
+                installed_files=len(active),reused_files=len(files)-len(active))
+
+
 def validate(p):
     if not re.fullmatch('[0-9a-f]{16}',p.get('id','')) or p.get('model_id')!='0x23000004':
         raise ValueError('Invalid identity/model profile')
@@ -56,9 +111,8 @@ def validate(p):
             if not re.fullmatch('[0-9a-f]{64}',digest):raise ValueError('Bad interface hash')
     if p.get('system_bytes')!=838860800:raise ValueError('Unvalidated system partition geometry')
     if p.get('history_schema')!=2:raise ValueError('Incomplete historical transaction inventory')
-    for field in ('space_skip_bytes','space_full_bytes'):
-        if type(p.get(field)) is not int or not 1024**3<=p[field]<=16*1024**3:
-            raise ValueError('Invalid space admission')
+    # Space limits are derived from the authenticated file inventory, not supplied
+    # by the caller. Legacy values in research profiles are ignored.
 
 
 def request_script(p,manifest_sha):
@@ -162,12 +216,14 @@ fi
 def backup_checks(p,files):
     tx='/contents/RX'+p['id']
     rows=[p['normal']['/emmc@bootimg']+'  '+tx+'/boot-before.img']
-    rows += [f['before']+'  '+tx+'/backup/'+str(i) for i,f in enumerate(files) if f['before']]
+    rows += [f['before']+'  '+tx+'/backup/'+str(i) for i,f in enumerate(install_files(files)) if f['before']]
     return '\n'.join(rows)+'\n'
 
 
 def wrapper(p,files,spec,engine,rollback,manifest_sha,checks_hash):
     validate(p);validate_files(files)
+    active=install_files(files)
+    budget=space_budget(files,spec['size'],len(engine)+len(rollback))
     tx='/contents/RX'+p['id']
     early=['test "$($B id -u)" = 0',
            '$B grep -Eq "(^| )icx_pm_helper.icx_modelid='+p['model_id']+'( |$)" /proc/cmdline',
@@ -179,6 +235,12 @@ def wrapper(p,files,spec,engine,rollback,manifest_sha,checks_hash):
     for path,digest in sorted(p['normal'].items()):
         normal.append(f'test "$($B sha256sum {path} | $B cut -d \' \' -f1)" = {digest}')
     before=[]
+    parents=set()
+    for row in files:
+        parts=row['path'].split('/')[:-1]
+        parents.update('/'+'/'.join(parts[:i]) for i in range(1,len(parts)+1))
+    for parent in sorted(parents):
+        before += [f'test ! -L {parent}',f'if test -e {parent}; then test -d {parent}; fi']
     space=['system_need=16777216']
     for row in files:
         path='/'+row['path']
@@ -186,13 +248,17 @@ def wrapper(p,files,spec,engine,rollback,manifest_sha,checks_hash):
         if row['before']:
             before.append(f'test -f {path}')
             before.append(f'test "$($B sha256sum {path} | $B cut -d \' \' -f1)" = {row["before"]}')
+            if row in active:
+                before.append(f'test "$($B stat -c %s {path})" = {row["before_size"]}')
+            elif path.startswith('/system/'):
+                before.append(f'test "$($B stat -c %a {path})" = {row["mode"]:o}')
         else:before.append(f'test ! -e {path}')
-        if row['path'].startswith('system/'):
+        if row in active and row['path'].startswith('system/'):
             if row['before']:
                 space += [f'old_size=$($B stat -c %s {path})',f'growth=$(({row["size"]} - old_size))',
                           'if test "$growth" -gt 0; then system_need=$((system_need + growth)); fi']
             else:space.append(f'system_need=$((system_need + {row["size"]}))')
-    largest=max((f['size'] for f in files if f['path'].startswith('system/')),default=0)
+    largest=max((max(f['size'],f.get('before_size',0)) for f in active if f['path'].startswith('system/')),default=0)
     space += [f'system_need=$((system_need + {largest}))',
               'system_free=$($B df -k /system | $B awk \'END{print $4}\')',
               'case "$system_free" in \'\'|*[!0-9]*) exit 39;; esac',
@@ -278,11 +344,16 @@ test ! -e /data/zx300-remix-native
 test ! -L /data/zx300-remix-native
 @@BEFORE@@
 @@SYSTEMSPACE@@
+allocation=$($B stat -f -c %S /contents)
+case "$allocation" in ''|*[!0-9]*) exit 34;; esac
+test "$allocation" -gt 0
+test "$allocation" -le 65536
 need=@@SKIPSPACE@@
 if test "$backup_mode" = full; then need=@@FULLSPACE@@; fi
 free=$($B df -k /contents | $B awk 'END{print $4}')
 case "$free" in ''|*[!0-9]*) exit 34;; esac
 upg_size=$($B stat -c %s /contents/NW_WM_FW.UPG)
+test "$upg_size" -le @@UPGBOUND@@
 test "$((free * 1024 + upg_size))" -ge "$need"
 $B mkdir "$TX"
 owned=1
@@ -310,6 +381,11 @@ $B tar xzf "$TX/payload.tar.gz" -C "$TX/staging"
 test ! -e "$TX/new"
 test ! -L "$TX/new"
 $B mv "$TX/staging/payload" "$TX/new"
+@@STAGEDCHECKS@@
+# This is authenticated scratch of this new transaction, never an old backup.
+$B sync
+$B rm "$TX/payload.tar.gz"
+$B sync
 $B mount -o remount,rw /system
 system_rw=1
 set +e
@@ -374,7 +450,9 @@ fi
                   'SYSTEMSPACE':'\n'.join(space),
                   'NATIVEOWNER':native_owner,'REENTRY':reentry_script(rollback,'\n'.join(before)),
                   'BACKUPCHECKS':backup_checks(p,files),
-                  'SKIPSPACE':str(p['space_skip_bytes']),'FULLSPACE':str(p['space_full_bytes']),
+                  'SKIPSPACE':str(budget['skip_bytes']),'FULLSPACE':str(budget['full_bytes']),
+                  'UPGBOUND':str(budget['upg_bound_bytes']),
+                  'STAGEDCHECKS':'\n'.join(f'test "$($B sha256sum "$TX/new/{f["path"]}" | $B cut -d \' \' -f1)" = {f["after"]}' for f in active),
                   'BOOT':p['normal']['/emmc@bootimg'],'CHECKSHASH':checks_hash,
                   'SCRIPTS':extract_entry(2,engine,'engine.sh')+extract_entry(3,rollback,'rollback.sh'),
                   'PAYLOAD':extract_script(spec,transaction=tx,first_index=4)}
@@ -383,21 +461,23 @@ fi
     return head
 
 
-def validate_archive(archive,files):
+def validate_archive(archive,files,*,delta=False):
     validate_files(files)
     checksum_path='system/vendor/rockbox-zx300/firmware-checksums.sha256'
     verifier_path='system/vendor/rockbox-zx300/firmware-verify.sh'
     canonical_checks=''.join(f['after']+'  /'+f['path']+'\n' for f in sorted(files,key=lambda row:row['path']) if f['path']!=checksum_path).encode()
     verifier=(Path(__file__).resolve().parents[1]/'installer/native/device-verify.sh').read_bytes().replace(b'\r\n',b'\n')
     # Validate every tar member and byte against the fixed destination inventory.
-    expected={'payload/'+f['path']:f for f in files}
+    expected={'payload/'+f['path']:f for f in (install_files(files) if delta else files)}
     with tarfile.open(archive) as tar:
         members=tar.getmembers()
         if len(members)!=len(expected)+1 or {m.name for m in members}!={'manifest.json'}|set(expected):
             raise ValueError('Archive inventory mismatch')
         for member in members:
             if not member.isfile():raise ValueError('Non-regular payload entry')
-            if member.name=='manifest.json':continue
+            if member.name=='manifest.json':
+                if member.size>8*1024**2:raise ValueError('Oversized payload metadata')
+                continue
             f=expected[member.name]
             data=tar.extractfile(member).read()
             if member.size!=f['size'] or member.mode!=f['mode'] or sha(data)!=f['after']:
@@ -406,6 +486,19 @@ def validate_archive(archive,files):
             if f['path']==verifier_path and data!=verifier:raise ValueError('Unrecognized normal-boot verifier')
     if not {checksum_path,verifier_path}<={f['path'] for f in files}:
         raise ValueError('Missing normal-boot checksum inventory')
+
+
+def delta_archive(source,files,output):
+    """Derive a deterministic subset only after validating the COMPLETE input."""
+    validate_archive(source,files)
+    keep={'manifest.json'}|{'payload/'+f['path'] for f in install_files(files)}
+    with tarfile.open(source) as src, Path(output).open('xb') as raw:
+        with gzip.GzipFile(filename='',mode='wb',fileobj=raw,mtime=0) as gz:
+            with tarfile.open(fileobj=gz,mode='w|',format=tarfile.USTAR_FORMAT) as dst:
+                for member in src.getmembers():
+                    if member.name in keep:
+                        dst.addfile(member,io.BytesIO(src.extractfile(member).read()))
+    validate_archive(output,files,delta=True)
 
 
 def verify_built_package(directory):
@@ -429,21 +522,24 @@ def verify_built_package(directory):
     validate(p);validate_files(files);validate_spec(spec,4)
     if metadata.get('schema')!=1 or metadata.get('route')!='self-contained-native' or metadata.get('completion')!='RXR1':
         raise ValueError('Invalid native metadata')
+    active=install_files(files)
+    tx='/contents/RX'+p['id']
+    engine=transaction_script(active,transaction=tx).encode()
+    rollback=transaction_script(active,transaction=tx,rollback=True).encode()
+    budget=space_budget(files,spec['size'],len(engine)+len(rollback))
     expected={'manifest_sha256':identity,'id':p['id'],'model_id':p['model_id'],
-              'space_skip_bytes':p['space_skip_bytes'],'space_full_bytes':p['space_full_bytes'],
+              'space_skip_bytes':budget['skip_bytes'],'space_full_bytes':budget['full_bytes'],
+              'space_budget':budget,
               'usb_serial_sha256':p.get('usb_serial_sha256',''),
               'superseded_upg_sha256':p.get('superseded_upg_sha256',''),
               'files':len(files),'stock_first_install':False}
     if any(metadata.get(k)!=v for k,v in expected.items()):raise ValueError('Manifest/metadata binding mismatch')
     path=directory/'NW_WM_FW.UPG'
-    if not 0<path.stat().st_size<=HARD_MAX_SIZE:raise ValueError('UPG outside supported size')
+    if not 0<path.stat().st_size<=min(HARD_MAX_SIZE,budget['upg_bound_bytes']):raise ValueError('UPG outside supported size')
     raw=path.read_bytes()
     if sha(raw)!=metadata.get('upg_sha256'):raise ValueError('UPG hash mismatch')
     entries=unpack(raw,max_size=HARD_MAX_SIZE)
     if len(entries)!=4+len(spec['chunks']):raise ValueError('UPG entry count mismatch')
-    tx='/contents/RX'+p['id']
-    engine=transaction_script(files,transaction=tx).encode()
-    rollback=transaction_script(files,transaction=tx,rollback=True).encode()
     checks=next((f['after'] for f in files if f['path']=='system/vendor/rockbox-zx300/firmware-checksums.sha256'),None)
     if checks is None:raise ValueError('Missing completion checksums')
     expected_entries=[wrapper(p,files,spec,engine,rollback,identity,checks).encode(),
@@ -462,7 +558,7 @@ def verify_built_package(directory):
                 out.write(data);digest.update(data)
         if archive.stat().st_size!=spec['size'] or digest.hexdigest()!=spec['sha256']:
             raise ValueError('UPG payload mismatch')
-        validate_archive(archive,files)
+        validate_archive(archive,files,delta=True)
     return metadata
 
 
@@ -472,14 +568,20 @@ def build(profile,archive,files,output):
     validate_archive(archive,files)
     checks=next(f['after'] for f in files if f['path']=='system/vendor/rockbox-zx300/firmware-checksums.sha256')
     tx='/contents/RX'+profile['id']
-    engine=transaction_script(files,transaction=tx).encode()
-    rollback=transaction_script(files,transaction=tx,rollback=True).encode()
-    chunks,spec=split_archive(archive)
+    active=install_files(files)
+    engine=transaction_script(active,transaction=tx).encode()
+    rollback=transaction_script(active,transaction=tx,rollback=True).encode()
+    with tempfile.TemporaryDirectory(prefix='rx-delta-') as tmp:
+        delta=Path(tmp)/'payload.tar.gz'
+        delta_archive(archive,files,delta)
+        chunks,spec=split_archive(delta)
+    budget=space_budget(files,spec['size'],len(engine)+len(rollback))
     manifest=json.dumps({'schema':1,'route':'installed-remix-self-contained','profile':profile,
                          'files':files,'archive':spec},sort_keys=True,separators=(',',':')).encode()
     identity=sha(manifest)
     code=wrapper(profile,files,spec,engine,rollback,identity,checks).encode()
     raw=pack([code,b'Remix standalone file update; normal boot receipt required\n',engine,rollback]+chunks,max_size=HARD_MAX_SIZE)
+    if len(raw)>budget['upg_bound_bytes']:raise ValueError('UPG exceeds calculated space envelope')
     if unpack(raw,max_size=HARD_MAX_SIZE)[0].rstrip(b'\0')!=code:raise ValueError('UPG roundtrip failure')
     output.mkdir(exist_ok=False)
     for name,data in [('NW_WM_FW.UPG',raw),('manifest.json',manifest),('update.sh',code),('engine.sh',engine),('rollback.sh',rollback)]:
@@ -488,7 +590,8 @@ def build(profile,archive,files,output):
             'model_id':profile['model_id'],'upg_sha256':sha(raw),'manifest_sha256':identity,
             'usb_serial_sha256':profile.get('usb_serial_sha256',''),
             'superseded_upg_sha256':profile.get('superseded_upg_sha256',''),
-            'space_skip_bytes':profile['space_skip_bytes'],'space_full_bytes':profile['space_full_bytes'],
+            'space_skip_bytes':budget['skip_bytes'],'space_full_bytes':budget['full_bytes'],
+            'space_budget':budget,
             'stock_first_install':False,'device_tested':False,'files':len(files)}
     (output/'native-package.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
     return result
