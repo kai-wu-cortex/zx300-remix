@@ -12,7 +12,7 @@ REQUIRED=['system/vendor/rockbox-zx300/'+n for n in ['launcher','supervisor','pa
  'sony-cloud-body.js','sony-cloud-entry.sh','sony-qt-probe-patch','sony-probe-send','wiliwili-controller',
  'wiliwili-network-probe','network/client','network/cloud-music','network/cloud-player','network/state',
  'network/btmw-handoff','network/networkctl.sh','network/service.sh','network/restore.sh','network/watchdog.sh',
- 'network/worker.sh','network/dhcp-hook.sh','network/ca.pem']]+SYSTEM_FILES+[WAMPY,
+ 'network/worker.sh','network/dhcp-hook.sh','network/stream_power.sh','network/ca.pem']]+SYSTEM_FILES+[WAMPY,
  'system/vendor/sony/fonts-zx300/NotoSansCJKsc-Regular.otf',
  'contents/.wiliwili-zx300/wiliwili','contents/.wiliwili-zx300/ca.pem','contents/.wiliwili-zx300/alsa.conf',
  'contents/.astrapod-zx300/fonts-r14/26-noto-sans-medium.pbf']

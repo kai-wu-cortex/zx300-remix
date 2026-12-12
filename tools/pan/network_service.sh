@@ -4,6 +4,7 @@ B=/system/xbin/busybox
 BASE=/system/vendor/rockbox-zx300/network
 STATE=/data/rockbox-zx300/network
 ROOT=/tmp/zx300-pan-r22
+. "$BASE/stream_power.sh"
 umask 077
 test ! -f "$STATE/sony-audio" || { echo sony_audio_active >&2; exit 5; }
 $B mkdir "$ROOT/lock" || exit 2
@@ -110,6 +111,13 @@ connect_attempt() {
     heartbeat=0
     gateway=$($B awk -F= '/^router=/ {print $2}' "$ROOT/lease.txt" | $B awk '{print $1}')
     while test ! -f "$session/stop"; do
+        # The cloud worker covers online streams for 3.5 mm, 4.4 mm and
+        # PAN+A2DP. Cached playback does not need the second CPU.
+        if $B pidof cloud-music >/dev/null 2>&1; then
+            stream_cpu_update "$session" 1
+        else
+            stream_cpu_update "$session" 0
+        fi
         $B kill -0 "$child" 2>/dev/null || return 4
         $B kill -0 "$dhcp" 2>/dev/null || return 5
         heartbeat=$((heartbeat+1))
