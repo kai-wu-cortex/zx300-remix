@@ -17,6 +17,7 @@
 #endif
 #define NETEASE_KEEP_SONGS 1
 #include "playback_service.h"
+#include "cache_delete.h"
 static void native_lookup_like(const char *id){native_job_start(3,"liked","ui-liked",id,false);}
 static cJSON*native_state(void){
  cJSON*j=cJSON_CreateObject();char net[64],phone[64];native_line("/tmp/zx300-pan-r22/status",net,sizeof(net));native_line("/data/rockbox-zx300/network/phone",phone,sizeof(phone));
@@ -56,34 +57,56 @@ static cJSON*native_state(void){
  cJSON_AddStringToObject(cache,"songId",next?native.prefetch_id:nstr(song,"id"));
  cJSON_AddNumberToObject(cache,"received",received);cJSON_AddNumberToObject(cache,"total",total);
  cJSON_AddNumberToObject(cache,"percent",total?(int)((uint64_t)received*100/total):-1);
+ batch_state(j);
  if(native.queue)cJSON_AddItemToObject(j,"queue",cJSON_Duplicate(native.queue,true));return j;
 }
-static bool native_cache_job(bool clear,unsigned offset){
+static bool native_cache_job(bool clear,unsigned offset,const cJSON *ids){
  struct native_job*j=&native.jobs[0];if(j->pid)return false;
+ if((clear||ids)&&batch.running)return false;
+ if(ids&&(!cache_selection_valid(ids)||cache_saves[0].pid||cache_saves[1].pid))return false;
  if(clear){
   /* Give complete streams to the writer before removing their private names. */
   native_stop_audio();native_drop_prefetch();native.clearing=true;
   cJSON_Delete(native.queue);native.queue=NULL;native.index=0;native.offline_only=false;
  }
- snprintf(j->kind,sizeof(j->kind),"%s",clear?"clear-cache":"cached");snprintf(j->out,sizeof(j->out),NROOT "/job0.out");snprintf(j->err,sizeof(j->err),NROOT "/job0.err");
+ snprintf(j->kind,sizeof(j->kind),"%s",ids?"delete-cache":clear?"clear-cache":"cached");snprintf(j->out,sizeof(j->out),NROOT "/job0.out");snprintf(j->err,sizeof(j->err),NROOT "/job0.err");
+ j->arg[0]=0;unlink(j->err);
  j->pid=fork();if(!j->pid){
   int fd=open(j->out,O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW,0600);if(fd<0)_exit(1);
-  int failed=0;if(clear)failed=cache_clear_temporary();else cache_import_legacy();
-  cJSON*result=cache_catalog(offset);cJSON_AddNumberToObject(result,"failed",failed);char*data=cJSON_PrintUnformatted(result);bool ok=data&&write(fd,data,strlen(data))==(ssize_t)strlen(data);free(data);cJSON_Delete(result);close(fd);_exit(ok?0:1);
+  cJSON *result;
+  if(ids){
+   const char *playing=(native_playback_pending()||native.stream.pid||*native.stream_path)?nstr(native_song(),"id"):"";
+   result=cache_delete_selected(ids,offset,playing,native.prefetch_id);
+  }else{
+   int failed=0;if(clear)failed=cache_clear_temporary();else cache_import_legacy();
+   result=cache_catalog(offset);cJSON_AddNumberToObject(result,"failed",failed);
+  }
+  if(!result)_exit(1);
+  char*data=cJSON_PrintUnformatted(result);bool ok=data&&write(fd,data,strlen(data))==(ssize_t)strlen(data);free(data);cJSON_Delete(result);close(fd);_exit(ok?0:1);
  }
  if(j->pid<0){j->pid=0;native.clearing=false;return false;}return true;
 }
 static bool native_action(cJSON*j){
  const char*cmd=nstr(j,"command"),*arg=nstr(j,"arg");if(strlen(arg)>256)return false;
  if(!strcmp(cmd,"close")){native_close();return true;}
+ if(!strcmp(cmd,"batch-hide")){if(batch.running)return false;batch.status=NULL;return true;}
+ if(!strcmp(cmd,"batch-stop")){batch_stop();return true;}
+ if(batch.running&&(!strcmp(cmd,"logout")||!strcmp(cmd,"quality")||!strcmp(cmd,"disconnect")||!strcmp(cmd,"audio-output")))return false;
  if(!strcmp(cmd,"audio-output"))return native_select_output(arg);
  if(!native.active)return false;
  if(native.output_resume&&strcmp(cmd,"toggle")&&strcmp(cmd,"volume")&&strcmp(cmd,"seek"))return false;
- if(!strcmp(cmd,"cached")){char*end;unsigned long offset=strtoul(*arg?arg:"0",&end,10);if(*end||offset>1000000)return false;return native_cache_job(false,offset);}
- if(!strcmp(cmd,"clear-cache")){if(!cJSON_IsTrue(cJSON_GetObjectItem(j,"confirm")))return false;return native_cache_job(true,0);}
+ if(!strcmp(cmd,"cache-batch"))return cJSON_IsTrue(cJSON_GetObjectItem(j,"confirm"))&&batch_start(arg);
+ if(!strcmp(cmd,"delete-cache")){
+  int offset=nint(j,"offset");
+  cJSON *ids=cJSON_GetObjectItemCaseSensitive(j,"ids");
+  if(offset<0||offset>1000000||!ids||!cJSON_IsTrue(cJSON_GetObjectItem(j,"confirm")))return false;
+  return native_cache_job(false,(unsigned)offset,ids);
+ }
+ if(!strcmp(cmd,"cached")){char*end;unsigned long offset=strtoul(*arg?arg:"0",&end,10);if(*end||offset>1000000)return false;return native_cache_job(false,offset,NULL);}
+ if(!strcmp(cmd,"clear-cache")){if(!cJSON_IsTrue(cJSON_GetObjectItem(j,"confirm")))return false;return native_cache_job(true,0,NULL);}
  if(native.clearing)return false;
  if(!strcmp(cmd,"thumbnail"))return native_thumbnail(arg);
- if(!strcmp(cmd,"cancel")){if(!strcmp(native.jobs[0].kind,"audio-output"))return false;native_cancel(&native.jobs[0].pid);return true;}
+ if(!strcmp(cmd,"cancel")){if(!strcmp(native.jobs[0].kind,"audio-output")||!strcmp(native.jobs[0].kind,"delete-cache"))return false;native_cancel(&native.jobs[0].pid);return true;}
  if(!strcmp(cmd,"art")){
   if(strcmp(arg,nstr(native_song(),"id"))||!native_id(arg))return false;
   bool bad=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j,"bad"));

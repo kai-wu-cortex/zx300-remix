@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: MIT. Run from a fresh temporary directory. */
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #define main previous_service_main
 #define NROOT "./session"
 #define NCACHE "./session/cloud"
@@ -39,10 +42,22 @@ int main(void){
  assert(!access(LIBRARY_DIR "/mine.mp3",F_OK));verify_song("123","fLaC-test");
  verify_song("456","ID3-test");verify_song("789","old");
  j=cache_catalog(0);assert(nint(j,"total")==3);cJSON_Delete(j);
+ cJSON *invalid=cJSON_Parse("[\"123\",\"../456\"]");assert(!cache_delete_selected(invalid,0,"",""));cJSON_Delete(invalid);
+ invalid=cJSON_Parse("[\"123\",\"123\"]");assert(!cache_delete_selected(invalid,0,"",""));cJSON_Delete(invalid);
+ cJSON *ids=cJSON_Parse("[\"123\",\"456\",\"789\"]");
+ j=cache_delete_selected(ids,20,"123","456");assert(j&&nint(j,"protected")==2&&nint(j,"removed")==1&&nint(j,"offset")==0);
+ cJSON_Delete(j);assert(access(OFFLINE "/789.mp3",F_OK));verify_song("123","fLaC-test");verify_song("456","ID3-test");
  assert(cache_write(OFFLINE "/123.mp3.state","9 9 1\n../source\n"));
  assert(!cache_metadata("123"));assert(library_open(OFFLINE "/123.mp3")<0);
  assert(!unlink(LIBRARY_DIR "/Artist - Track [456-default].mp3"));assert(!cache_metadata("456"));
  assert(!symlink("../../song",LIBRARY_DIR "/Artist - Track [456-default].mp3"));assert(!cache_metadata("456"));
+ j=cache_delete_selected(ids,0,"","");assert(j&&nint(j,"failed")==3&&!nint(j,"removed"));cJSON_Delete(j);
+ assert(!access("source",F_OK)&&!access("song",F_OK));
+ assert(cache_write(OFFLINE "/123.mp3.state","9 9 1\n歌手 - a_b [123-hires-2].flac\n"));
+ j=cache_delete_selected(ids,0,"","");assert(j&&nint(j,"removed")==1&&nint(j,"failed")==2);cJSON_Delete(j);cJSON_Delete(ids);
+ assert(access(LIBRARY_DIR "/歌手 - a_b [123-hires-2].flac",F_OK));
+ assert(!access(LIBRARY_DIR "/歌手 - a_b [123-hires].flac",F_OK));
+ assert(!access(LIBRARY_DIR "/mine.mp3",F_OK)&&!access(NCACHE "/account.json",F_OK));
  puts("Music library persistence, collisions, offline lookup and scoped cleanup passed");
  return 0;
 }

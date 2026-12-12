@@ -36,7 +36,7 @@ static bool library_name_valid(const char *name,const char *id){
     }
     return !strcmp(q,"].flac")||!strcmp(q,"].mp3");
 }
-static int library_open(const char *key){
+static int library_resolve(const char *key,char *resolved,size_t capacity){
     const size_t prefix=sizeof(OFFLINE "/")-1;
     if(strncmp(key,OFFLINE "/",prefix))return -1;
     const char *base=key+prefix;
@@ -70,6 +70,11 @@ static int library_open(const char *key){
     if(f>=0&&(fstat(f,&st)||!S_ISREG(st.st_mode)||st.st_size!=(off_t)total)){
         close(f);return -1;
     }
+    if(f>=0&&resolved){
+        if(strlen(path)>=capacity){close(f);return -1;}
+        memcpy(resolved,path,strlen(path)+1);
+    }
     return f;
 }
+static int library_open(const char *key){return library_resolve(key,NULL,0);}
 #endif

@@ -93,6 +93,9 @@ static bool cache_legacy_hash(int fd,const char*expected){
 static void cache_import_legacy(void){
  DIR*d=opendir(NCACHE);if(!d)return;struct dirent*e;
  while((e=readdir(d))){char id[24],path[512];if(!cache_filename(e->d_name,".mp3",id)||cache_ready(id,path,sizeof(path)))continue;
+  /* An explicit removal must not be undone by the legacy importer. */
+  snprintf(path,sizeof(path),OFFLINE "/%s.removed",id);
+  if(!access(path,F_OK))continue;
   snprintf(path,sizeof(path),NCACHE "/%s.md5",id);int h=cache_open(path);if(h<0)continue;char hash[34]={0};ssize_t n=read(h,hash,33);close(h);if(n<32||strspn(hash,"0123456789abcdef")!=32)continue;
   snprintf(path,sizeof(path),NCACHE "/%s.mp3",id);int fd=cache_open(path);if(fd<0)continue;struct stat st;
   if(!fstat(fd,&st)&&cache_legacy_hash(fd,hash)){cJSON*j=cJSON_CreateObject();cJSON_AddStringToObject(j,"id",id);char name[48];snprintf(name,sizeof(name),"已缓存歌曲 %s",id);cJSON_AddStringToObject(j,"name",name);

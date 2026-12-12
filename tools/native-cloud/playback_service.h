@@ -187,8 +187,15 @@ static void native_play(int index){
  else {native_art_start();native_job_start(2,"lyrics","ui-lyrics",id,false);native_lookup_like(id);}
  if(!native.waiting){native.stream_failed=true;snprintf(native.message,sizeof(native.message),native_bluetooth()?"蓝牙耳机模式仅播放已缓存音乐；请先切回有线模式缓存歌曲":native.offline_only?"该歌曲缓存不完整，请联网重新播放后再试":"无法连接音源，请重试");}
 }
+#ifdef NETEASE_KEEP_SONGS
+#include "cache_batch.h"
+static void cache_prune_queue(void);
+#endif
 static void native_close(void){
- native_stop_audio();native_drop_prefetch();for(int i=0;i<5;i++)native_cancel(&native.jobs[i].pid);
+#ifdef NETEASE_KEEP_SONGS
+ batch_stop();
+#endif
+ native_stop_audio();native_drop_prefetch();for(int i=0;i<5;i++)if(strcmp(native.jobs[i].kind,"delete-cache"))native_cancel(&native.jobs[i].pid);
  native.active=false;native.clearing=false;native.hold=false;native.qr_size=0;memset(native.key_down,0,sizeof(native.key_down));
 }
 static void native_toggle(void){
@@ -251,6 +258,9 @@ static const char*native_error(const char*s){
 }
 #include "playback_engine.h"
 static void native_tick(void){
+#ifdef NETEASE_KEEP_SONGS
+ batch_tick();
+#endif
  native_wake(native_should_wake());
  native_save_tick();
  /* A missing UI heartbeat expires only idle sessions, not ongoing playback,
@@ -266,6 +276,9 @@ static void native_tick(void){
   if(i==2){native_read(j->out,native.lrc,sizeof(native.lrc));if(!ok)native.lrc[0]=0;native.lyric_revision++;continue;}
   native.revision++;snprintf(native.kind,sizeof(native.kind),"%s",j->kind);
   if(ok){native_read(j->out,native.result,sizeof(native.result));native.message[0]=0;if(!strcmp(j->kind,"clear-cache"))native.clearing=false;
+#ifdef NETEASE_KEEP_SONGS
+   if(!strcmp(j->kind,"delete-cache"))cache_prune_queue();
+#endif
    if(!strcmp(j->kind,"audio-output"))native_load_volume();
    if(!strcmp(j->kind,"login")||!strcmp(j->kind,"verify")){
     char *url=strchr(native.result,'\t');if(url){url++;url[strcspn(url,"\r\n")]=0;native_qr(url);}
