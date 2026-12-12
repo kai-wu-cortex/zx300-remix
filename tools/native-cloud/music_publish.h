@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT. Called in the cache worker under .write.lock. */
 #include "music_library.h"
+#include "music_tags.h"
 #ifndef _WIN32
 #include <sys/syscall.h>
 #endif
@@ -60,17 +61,22 @@ static int library_install(const char *part,const char *path){
     if(!lstat(path,&after)&&before.st_dev==after.st_dev&&before.st_ino==after.st_ino&&!after.st_size)unlink(path);
     errno=error;return -1;
 }
+static bool library_filename(char *name,const char *artist,const char *title,
+                             const char *ext,unsigned copy){
+    char a[81],t[137],suffix[8]="";
+    library_text(a,artist,sizeof(a)-1,"未知歌手");library_text(t,title,sizeof(t)-1,"未命名歌曲");
+    if(copy>1)snprintf(suffix,sizeof(suffix)," (%u)",copy);
+    int len=snprintf(name,LIBRARY_NAME_SIZE,"%s - %s%s.%s",a,t,suffix,ext);
+    return len>0&&len<LIBRARY_NAME_SIZE&&library_safe_name(name);
+}
 static bool library_publish(int source,const char *part,const char *id,const char *quality,
                             const char *artist,const char *title,unsigned bytes,char *name){
     const char *ext=library_extension(source);
     if(!ext||!cloud_quality_valid(quality)||!library_dirs(true))return false;
-    char a[65],t[113],path[512];
-    library_text(a,artist,sizeof(a)-1,"未知歌手");library_text(t,title,sizeof(t)-1,id);
+    if(!library_marked(source,id))return false;
+    char path[512];
     for(unsigned copy=1;copy<=99;copy++){
-        char suffix[8]="";
-        if(copy>1)snprintf(suffix,sizeof(suffix),"-%u",copy);
-        int len=snprintf(name,LIBRARY_NAME_SIZE,"%s - %s [%s-%s%s].%s",a,t,id,quality,suffix,ext);
-        if(len<=0||len>=LIBRARY_NAME_SIZE||!library_name_valid(name,id))return false;
+        if(!library_filename(name,artist,title,ext,copy))return false;
         snprintf(path,sizeof(path),LIBRARY_DIR "/%s",name);
         if(!library_install(part,path))return true;
         if(errno!=EEXIST)return false;

@@ -16,9 +16,26 @@ static bool library_directory(const char *path,bool create){
 static bool library_dirs(bool create){
     return library_directory(NETEASE_MUSIC_ROOT,create)&&library_directory(LIBRARY_DIR,create);
 }
-static bool library_name_valid(const char *name,const char *id){
+static bool library_safe_name(const char *name){
     if(!*name||*name=='.'||strlen(name)>=LIBRARY_NAME_SIZE||strpbrk(name,"/\\:*?\"<>|"))return false;
     for(const unsigned char *p=(const unsigned char*)name;*p;p++)if(*p<32||*p==127)return false;
+    const char *ext=strrchr(name,'.');
+    return ext&&(!strcmp(ext,".flac")||!strcmp(ext,".mp3"));
+}
+/* New records keep technical IDs inside the audio. Require the exact
+ * first private field so a forged path cannot target an unrelated song. */
+static bool library_marked(int fd,const char *id){
+    unsigned char buf[104];size_t n=strlen(id);
+    ssize_t got=pread(fd,buf,sizeof(buf),0);
+    if(got>=32+(ssize_t)n&&!memcmp(buf,"ID3\3\0\0",6))
+        return !memcmp(buf+10,"PRIV\0\0\0",7)&&buf[17]==12+n&&!buf[18]&&!buf[19]&&
+               !memcmp(buf+20,"zx300-remix",12)&&!memcmp(buf+32,id,n);
+    return got>=80+(ssize_t)n&&!memcmp(buf,"fLaC\0\0\0\42",8)&&(buf[42]&127)==4&&
+           !memcmp(buf+46,"\13\0\0\0ZX300 Remix",15)&&buf[65]==11+n&&!buf[66]&&!buf[67]&&!buf[68]&&
+           !memcmp(buf+69,"NETEASE_ID=",11)&&!memcmp(buf+80,id,n);
+}
+static bool library_name_valid(const char *name,const char *id){
+    if(!library_safe_name(name))return false;
     const char *tag=strrchr(name,'[');
     if(!tag||tag==name||tag[-1]!=' '||strncmp(tag+1,id,strlen(id)))return false;
     const char *q=tag+1+strlen(id);
@@ -59,15 +76,21 @@ static int library_resolve(const char *key,char *resolved,size_t capacity){
     int status;char extra;
     if(sscanf(data,"%9lu %9lu %d%c",&got,&total,&status,&extra)!=3||
        status!=1||!got||got!=total||total>CLOUD_AUDIO_MAX)return -1;
+    bool tagged=false;
     if(name&&*name){
         size_t len=strlen(name);
         if(name[len-1]!='\n')return -1;
         name[len-1]=0;
-        if(!library_name_valid(name,id)||!library_dirs(false))return -1;
+        char *version=strchr(name,'\n');
+        if(version){
+            if(strcmp(version,"\nRX2"))return -1;
+            *version=0;tagged=true;
+        }
+        if(!(tagged?library_safe_name(name):library_name_valid(name,id))||!library_dirs(false))return -1;
         snprintf(path,sizeof(path),LIBRARY_DIR "/%s",name);
     }else snprintf(path,sizeof(path),"%s",key);
     f=open(path,flags);
-    if(f>=0&&(fstat(f,&st)||!S_ISREG(st.st_mode)||st.st_size!=(off_t)total)){
+    if(f>=0&&(fstat(f,&st)||!S_ISREG(st.st_mode)||st.st_size!=(off_t)total||(tagged&&!library_marked(f,id)))){
         close(f);return -1;
     }
     if(f>=0&&resolved){

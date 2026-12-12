@@ -37,6 +37,21 @@ static const char*cache_requested(const cJSON*j){cJSON*q=cJSON_GetObjectItemCase
 static bool cache_matches(const char*id,const char*quality){cJSON*j=cache_metadata(id);bool ok=j&&!strcmp(cache_requested(j),quality);cJSON_Delete(j);return ok;}
 static bool cache_ready(const char*id,char*path,size_t size){cJSON*j=cache_metadata(id);if(!j)return false;cJSON_Delete(j);snprintf(path,size,OFFLINE "/%s.mp3",id);return true;}
 static bool cache_write(const char*path,const char*data){int fd=open(path,O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_CLOEXEC,0600);if(fd<0)return false;size_t n=strlen(data);bool ok=write(fd,data,n)==(ssize_t)n&&!fsync(fd);if(close(fd))ok=false;return ok;}
+#ifdef NETEASE_MUSIC_ROOT
+static void cache_song_tags(struct song_tags *t,const char *id,const cJSON *song){
+ char path[512];snprintf(path,sizeof(path),NCACHE "/%s.json",id);
+ int fd=cache_open(path);struct stat st;cJSON *detail=NULL;
+ if(fd>=0){
+  if(!fstat(fd,&st)&&st.st_size>0&&st.st_size<=131072){
+   size_t n=(size_t)st.st_size;char *raw=malloc(n+1);
+   if(raw&&tag_read(fd,0,raw,n)){raw[n]=0;detail=cJSON_ParseWithOpts(raw,NULL,1);}
+   free(raw);
+  }
+  close(fd);
+ }
+ tag_collect(t,id,song,detail);cJSON_Delete(detail);
+}
+#endif
 /* Run in a worker. The source fd stays valid if playback unlinks its stream. */
 static bool cache_commit_unlocked(int source,const cJSON*song,unsigned bytes){
  const cJSON*v=cJSON_GetObjectItemCaseSensitive(song,"id");const char*id=cJSON_IsString(v)?v->valuestring:"";
@@ -46,22 +61,44 @@ static bool cache_commit_unlocked(int source,const cJSON*song,unsigned bytes){
  char part[512],audio[512],state[540],meta[512],metapart[540];
  snprintf(part,sizeof(part),OFFLINE "/%s.part.%ld",id,(long)getpid());snprintf(audio,sizeof(audio),OFFLINE "/%s.mp3",id);
  snprintf(state,sizeof(state),"%s.state",audio);snprintf(meta,sizeof(meta),OFFLINE "/%s.json",id);snprintf(metapart,sizeof(metapart),"%s.part.%ld",meta,(long)getpid());
- int out=open(part,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);if(out<0)return false;
+ int out=open(part,O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);if(out<0)return false;
+#ifdef NETEASE_MUSIC_ROOT
+ struct song_tags tags;cache_song_tags(&tags,id,song);
+ bool ok=tag_audio(source,out,bytes,&tags)&&!fstat(out,&st)&&st.st_size>0&&
+         (uint64_t)st.st_size<=CACHE_AUDIO_MAX&&library_marked(out,id);
+ if(ok)bytes=(unsigned)st.st_size;
+#else
  unsigned copied=0;char block[65536];bool ok=true;
  while(copied<bytes){size_t want=bytes-copied;if(want>sizeof(block))want=sizeof(block);ssize_t n=pread(source,block,want,copied);if(n<0&&errno==EINTR)continue;if(n<=0){ok=false;break;}size_t at=0;while(at<(size_t)n){ssize_t w=write(out,block+at,n-at);if(w<0&&errno==EINTR)continue;if(w<=0){ok=false;break;}at+=w;}if(!ok)break;copied+=n;}
- if(fsync(out))ok=false;if(close(out))ok=false;
+#endif
+ if(fsync(out))ok=false;
+#ifndef NETEASE_MUSIC_ROOT
+ if(close(out))ok=false;
+#endif
  cJSON*j=cJSON_CreateObject();if(!j)ok=false;
- if(j){cJSON_AddStringToObject(j,"id",id);for(int k=0;k<2;k++){const char*key=k?"artist":"name";v=cJSON_GetObjectItemCaseSensitive(song,key);cJSON_AddStringToObject(j,key,cJSON_IsString(v)?v->valuestring:k?"未知歌手":id);}v=cJSON_GetObjectItemCaseSensitive(song,"duration");cJSON_AddNumberToObject(j,"duration",cJSON_IsNumber(v)?v->valuedouble:0);cJSON_AddNumberToObject(j,"bytes",bytes);cJSON_AddBoolToObject(j,"cached",true);v=cJSON_GetObjectItemCaseSensitive(song,"quality");if(cJSON_IsObject(v))cJSON_AddItemToObject(j,"quality",cJSON_Duplicate(v,true));}
+ if(j){
+  cJSON_AddStringToObject(j,"id",id);
+#ifdef NETEASE_MUSIC_ROOT
+  cJSON_AddStringToObject(j,"name",tags.title);
+  cJSON_AddStringToObject(j,"artist",tags.artist);
+  if(*tags.album)cJSON_AddStringToObject(j,"album",tags.album);
+  if(*tags.track)cJSON_AddStringToObject(j,"track",tags.track);
+  if(*tags.disc)cJSON_AddStringToObject(j,"disc",tags.disc);
+#else
+  for(int k=0;k<2;k++){const char*key=k?"artist":"name";v=cJSON_GetObjectItemCaseSensitive(song,key);cJSON_AddStringToObject(j,key,cJSON_IsString(v)?v->valuestring:k?"未知歌手":id);}
+#endif
+  v=cJSON_GetObjectItemCaseSensitive(song,"duration");cJSON_AddNumberToObject(j,"duration",cJSON_IsNumber(v)?v->valuedouble:0);cJSON_AddNumberToObject(j,"bytes",bytes);cJSON_AddBoolToObject(j,"cached",true);v=cJSON_GetObjectItemCaseSensitive(song,"quality");if(cJSON_IsObject(v))cJSON_AddItemToObject(j,"quality",cJSON_Duplicate(v,true));}
  char*json=j?cJSON_PrintUnformatted(j):NULL;char progress[80];snprintf(progress,sizeof(progress),"%u %u 1\n",bytes,bytes);
 #ifdef NETEASE_MUSIC_ROOT
  char name[LIBRARY_NAME_SIZE],record[320],statepart[540];
  snprintf(statepart,sizeof(statepart),OFFLINE "/%s.state.part.%ld",id,(long)getpid());
  if(ok)ok=json&&strlen(json)<4095&&cache_write(metapart,json)&&
-   library_publish(source,part,id,cache_requested(song),
+   library_publish(out,part,id,cache_requested(song),
                    cJSON_GetStringValue(cJSON_GetObjectItem(j,"artist")),
                    cJSON_GetStringValue(cJSON_GetObjectItem(j,"name")),bytes,name);
+ if(close(out))ok=false;
  if(ok){
-   snprintf(record,sizeof(record),"%s%s\n",progress,name);
+   snprintf(record,sizeof(record),"%s%s\nRX2\n",progress,name);
    ok=cache_write(statepart,record)&&!rename(statepart,state)&&!rename(metapart,meta);
  }
  unlink(statepart);

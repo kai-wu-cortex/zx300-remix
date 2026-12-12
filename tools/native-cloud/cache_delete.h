@@ -23,7 +23,16 @@ static bool cache_delete_one(const char *id){
     snprintf(record,sizeof(record),OFFLINE "/%s.json",id);
 #ifdef NETEASE_MUSIC_ROOT
     int fd=library_resolve(key,path,sizeof(path));
-    if(fd>=0&&strcmp(path,key)){
+    if(fd>=0&&strcmp(path,key)&&library_marked(fd,id)){
+        const char *name=strrchr(path,'/'),*ext=library_extension(fd);
+        bool matched=false;
+        for(unsigned i=1;name&&ext&&i<=99;i++){
+            char expected_name[LIBRARY_NAME_SIZE];
+            if(library_filename(expected_name,nstr(meta,"artist"),nstr(meta,"name"),ext,i)&&
+               !strcmp(name+1,expected_name)){matched=true;break;}
+        }
+        if(!matched){close(fd);fd=-1;}
+    }else if(fd>=0&&strcmp(path,key)){
         /* A state file alone cannot authorize an arbitrary library filename. */
         char artist[65],title[113],prefix[LIBRARY_NAME_SIZE];
         library_text(artist,nstr(meta,"artist"),sizeof(artist)-1,"未知歌手");
