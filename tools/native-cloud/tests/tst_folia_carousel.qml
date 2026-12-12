@@ -32,7 +32,8 @@ Item {
   }
   function test_full_rotation_one_surface(){
    var expected=["still","classic","partita","tilt","cadenza","fume","claddagh","monet","pendolo",
-                 "cappella","sonnet","tempera","lumiere","hanabi","machi","nebbia","metaphor","diorama"];
+                 "cappella","sonnet","tempera","lumiere","hanabi","machi","nebbia","metaphor","diorama",
+                 "cloudyClassic","cloudyPartita","cloudyTilt"];
    var original=app.lyrics, stage=null;
    for(var i=0;i<expected.length;i++){
     tap(i%2?455:30,i%2?404:115);
@@ -71,11 +72,55 @@ Item {
    verify(!surface().playing);compare(surface().translation,"");
    compare(findChild(app,"FoliaText3").textFormat,Text.PlainText);
   }
+  function test_cloudy_clock_interlude_and_fallback(){
+   var d=state("8",1000,"[00:02]海风绕过街角\n[00:19]尾声");
+   d.player.paused=true;app.consume(d);app.lyricStyle="cloudyClassic";
+   tryVerify(function(){return !!findChild(app,"CloudyStage");});
+   var panel=findChild(app,"CloudyStage");
+   verify(panel.quiet);compare(panel.nextText,"海风绕过街角");
+   d.player.elapsed=2180;app.consume(d);
+   tryVerify(function(){return !!panel.burst;});
+   compare(panel.burst.text,"海");verify(!panel.quiet);compare(panel.nextText,"尾声");
+   compare(panel.plan.words.length,6);compare(panel.plan.words[1].at,2850);
+   var x=findChild(app,"CloudyWord0").x;wait(120);
+   compare(findChild(app,"CloudyWord0").x,x);
+   d.player.elapsed=12000;app.consume(d);verify(panel.quiet);
+   d.player.elapsed=3100;app.consume(d);verify(!panel.quiet);compare(panel.burst.text,"风");
+   app.lyricStyle="cloudyPartita";
+   tryVerify(function(){return panel.plan.guides.length===1;});
+   app.lyricStyle="cloudyTilt";tryCompare(panel,"tilt",true);
+   d=state("9",3000,"");app.consume(d);compare(panel.plan.words.length,0);compare(panel.nextText,"");
+   var longLine=new Array(90).join("月");
+   app.consume(state("9",3000,"[00:02]"+longLine));
+   compare(panel.plan.words.length,0);compare(findChild(app,"CloudyFallback").text,longLine);
+   app.lyricStyle="classic";tryVerify(function(){return !findChild(app,"CloudyStage");});
+  }
+  function test_cloudy_yrc_exact_match_and_stale_timing(){
+   var d=state("10",2650,"[00:02]海风");d.player.paused=true;
+   d.wordLyrics="[2000,1500](2000,450,0)海(2600,900,0)风";
+   app.consume(d);app.lyricStyle="cloudyPartita";
+   tryVerify(function(){return !!findChild(app,"CloudyStage");});
+   var panel=findChild(app,"CloudyStage");
+   compare(panel.plan.words[1].at,2600);compare(panel.burst.text,"风");
+   d.wordLyrics="[2000,1500](2000,450,0)海(2600,900,0)浪";d.lyricRevision++;
+   app.consume(d);compare(panel.plan.words[1].at,4550);compare(panel.plan.words[1].text,"风");
+   d=state("11",2650,"");d.wordLyrics="[2000,1500](2000,450,0)夜(2600,900,0)色";
+   app.consume(d);compare(panel.plan.words[1].at,2600);compare(panel.plan.words[1].text,"色");
+  }
   function test_long_mixed_line_stays_visible(){
    var txt="这里有一段比较长的中英文歌词 wandering far across the sea";
    var data=state("7",2700,"[00:02]"+txt);data.player.paused=true;app.consume(data);
    for(var i=1;i<app.lyricStyles.length;i++){
     app.cycleLyricStyle();wait(24);
+    var panel=findChild(app,"CloudyStage");
+    if(panel){
+     var joined="";
+     for(var j=0;j<panel.plan.words.length;j++){
+      var word=findChild(panel,"CloudyWord"+j);
+      verify(word.visible);verify(!word.truncated);joined+=word.text;
+     }
+     compare(joined,txt,app.lyricStyle);continue;
+    }
     var label=findChild(app,"FoliaText3");
     compare(label.text,txt);verify(label.visible);verify(!label.truncated,app.lyricStyle);
    }

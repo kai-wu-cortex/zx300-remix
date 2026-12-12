@@ -35,7 +35,10 @@ Rectangle {
   {key:"machi",name:"町景"},
   {key:"nebbia",name:"雾笺"},
   {key:"metaphor",name:"隐喻"},
-  {key:"diorama",name:"镜台"}
+  {key:"diorama",name:"镜台"},
+  {key:"cloudyClassic",name:"Cloudy · 流光"},
+  {key:"cloudyPartita",name:"Cloudy · 云阶"},
+  {key:"cloudyTilt",name:"Cloudy · 倾诉"}
  ]
  readonly property int lyricStyleIndex:{
   for(var i=0;i<lyricStyles.length;i++)if(lyricStyle===lyricStyles[i].key)return i;
@@ -233,6 +236,7 @@ Rectangle {
  property color menuEdge:"#20ffffff"
  property var aboutProjects:[
   {name:"Folia",repo:"chthollyphile/folia-major",role:"歌词排版与动效 · AGPL-3.0"},
+  {name:"Cloudy",repo:"nya-owo/cloudy",role:"律动歌词 v1.4.2 · AGPL-3.0"},
   {name:"Netease_url",repo:"Suxiaoqinx/Netease_url",role:"音源与音质请求参考"},
   {name:"minimp3",repo:"lieff/minimp3",role:"MP3 解码"},
   {name:"dr_flac",repo:"mackron/dr_libs",role:"FLAC 解码"},

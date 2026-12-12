@@ -8,6 +8,8 @@ Item {
  objectName:"FoliaCarousel"
  property var cloud:null
  readonly property string mode:cloud?cloud.lyricStyle:"still"
+ readonly property bool cloudy:mode==="cloudyClassic"||mode==="cloudyPartita"||mode==="cloudyTilt"
+ function springAt(ms){return ms>=700?1:Layout.spring(ms);}
  readonly property var lines:cloud?cloud.lyrics:[]
  readonly property var ink:Layout.style(mode)
  readonly property string face:cloud?cloud.uiFont:"sans-serif"
@@ -42,7 +44,7 @@ Item {
  }
  clip:true
  Timer {
-  interval:80;repeat:true
+  interval:stage.cloudy?50:80;repeat:true
   running:stage.visible&&stage.playing&&stage.lines.length>0&&stage.mode!=="still"
   onTriggered:stage.tick=Date.now()
  }
@@ -89,7 +91,7 @@ Item {
   text:stage.lines.length?(stage.cursor+1)+"   /   "+stage.lines.length:""
  }
  Repeater {
-  id:rows;model:7
+  id:rows;model:stage.cloudy?0:7
   delegate:Item {
    id:row
    readonly property int distance:index-3
@@ -141,6 +143,10 @@ Item {
    Rectangle {visible:stage.mode==="monet"&&row.selected;x:-19;y:8;width:3;height:parent.height-16;radius:2;color:stage.ink[2]}
   }
  }
+ Loader {
+  id:cloudyLoader;anchors.fill:parent;active:stage.cloudy
+  sourceComponent:Component { CloudyStage { timeline:stage } }
+ }
  // At most 12 plain glyphs, with no texture or blur per glyph. A compact
  // projection follows Claddagh's depth curve and preserves reading order.
  Repeater {
@@ -162,7 +168,7 @@ Item {
   font.pixelSize:25;font.family:stage.face;color:stage.ink[3]
  }
  Text {
-  x:35;y:636;width:410;height:60;text:stage.translation;textFormat:Text.PlainText
+  x:35;y:636;width:410;height:60;text:cloudyLoader.item&&cloudyLoader.item.quiet?"":stage.translation;textFormat:Text.PlainText
   font.family:stage.face;font.pixelSize:20;color:stage.ink[3];opacity:.78
   horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter
   wrapMode:Text.Wrap;maximumLineCount:2;elide:Text.ElideRight

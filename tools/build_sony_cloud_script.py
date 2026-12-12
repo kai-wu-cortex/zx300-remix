@@ -24,13 +24,20 @@ def inline_js(qml, alias, slot, exports, anchor):
 
 app=inline_js(app,'FoliaTimeline','foliaTimeline',['currentIndex','trackLines','positionAt'],'id: app;')
 stage=(source/'FoliaCarousel.qml').read_text(encoding='utf-8')
+cloudy=(source/'CloudyStage.qml').read_text(encoding='utf-8')
+cloudy=inline_js(cloudy,'CloudyMotion','cloudyMotion',
+                 ['arrange','latest','random','ease','swell'],'id:sky')
+child='CloudyStage { timeline:stage }'
+if stage.count(child)!=1 or cloudy.count('property var timeline:null')!=1:
+    raise ValueError('Unexpected Cloudy loader structure')
+stage=stage.replace(child,cloudy[cloudy.index('Item {'):].replace('property var timeline:null','property var timeline:stage'))
 stage=inline_js(stage,'FoliaLayout','foliaLayout',
                 ['row','style','out','pulse','breath','ringText','paint','spring'],'id:stage')
 marker='FoliaCarousel { cloud:app }'
 if app.count(marker)!=1 or stage.count('property var cloud:null')!=1:
     raise ValueError('Unexpected lyric loader structure')
 app=app.replace(marker,stage[stage.index('Item {'):].replace('property var cloud:null','property var cloud:app'))
-if 'FoliaCarousel {' in app or 'import "Folia' in app:
+if any(ref in app for ref in ('FoliaCarousel {','import "Folia','CloudyStage {','import "Cloudy','CloudyMotion.')):
     raise ValueError('Unresolved external lyric dependency')
 guard=(r/'resources/sony-cloud/SonyBluetoothGuard.qml').read_text()
 motion=(r/'resources/astrapod/SonyScrollMotion.qml').read_text()
@@ -48,6 +55,7 @@ assert motion.count('SonyAlbumFlow{}') == 1
 motion=motion.replace('SonyAlbumFlow{}',album[album.index('Item {'):])
 out.write_text('''// SPDX-License-Identifier: AGPL-3.0-only
 // Includes adapted Folia UI by chthollyphile and contributors. See third_party/folia.
+// Includes adapted Cloudy stage by nya-owo and contributors. See third_party/cloudy.
 try {
 var root=swipeItem.parent;
 function collect(p,d,a){if(!p||d>12)return;if(p.objectName==="ZX300SonyBluetoothGuard"||p.objectName==="ZX300SonyWiliEntry"||p.objectName==="ZX300SonyCloudEntry"||p.objectName==="ZX300NativeCloud"||p.objectName==="ZX300SonyScrollMotion"||p.objectName==="ZX300SonyPageMotion"||p.objectName==="ZX300SonyTrackRows"){a.push(p);return;}var c=p.children||[];for(var i=0;i<c.length;i++)collect(c[i],d+1,a);}

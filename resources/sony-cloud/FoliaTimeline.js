@@ -30,9 +30,19 @@ function currentIndex(lines,elapsed) {
 
 function trackLines(text,translation,yrc,wordTranslation) {
     var lines=parseLrc(text);
-    // The displayed LRC is authoritative. Only a YRC-only response needs the
-    // more expensive word parser. No synthetic per-character timestamps.
-    if(!lines.length&&yrc)lines=parseYrc(yrc).lines;
+    // Preserve the scrolling page's text and timing. Only attach word cues
+    // to identical lines, never to a nearby timestamp or a different version.
+    if(yrc){
+        var timed=parseYrc(yrc).lines;
+        if(!lines.length)lines=timed;
+        else for(var i=0;i<timed.length;i++){
+            var cue=timed[i],j=currentIndex(lines,cue.at);
+            if(j>=0&&lines[j].at===cue.at&&lines[j].text===cue.text){
+                lines[j].words=cue.words;
+                lines[j].end=cue.end;
+            }
+        }
+    }
     if(!translation&&!wordTranslation)return lines;
     return withTranslations(lines,parseLrc(wordTranslation),parseLrc(translation));
 }

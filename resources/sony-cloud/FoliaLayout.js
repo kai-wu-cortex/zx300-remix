@@ -113,6 +113,9 @@ function style(mode) {
     case "nebbia": return ["#142230","#2a4148","#a3d3d7","#f0ffff"];
     case "metaphor": return ["#141418","#202026","#e4d7bc","#fafafa"];
     case "diorama": return ["#0e1928","#182844","#92bfff","#ecf6ff"];
+    case "cloudyClassic": return ["#231d38","#101220","#ffcea1","#fff6ea"];
+    case "cloudyPartita": return ["#11282e","#0b1521","#81ebd4","#f1fffc"];
+    case "cloudyTilt": return ["#321e31","#171223","#ffa6bd","#fff6fc"];
     default: return ["#25232d","#1a1921","#ccc8d5","#ffffff"];
     }
 }
@@ -139,6 +142,12 @@ function paint(c,mode,seed,accent) {
     }
     c.globalAlpha=.18;
     switch(mode){
+    case "cloudyClassic":
+    case "cloudyPartita":
+    case "cloudyTilt":
+        light(56,101,124,accent,.15);
+        light(204,198,112,mode==="cloudyPartita"?"#577dff":"#aa73ff",.19);
+        break;
     case "classic":
         light(116,110,108,"#efac78",.28);
         light(208,214,110,"#9575ee",.18);break;
