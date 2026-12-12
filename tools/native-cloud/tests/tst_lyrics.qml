@@ -44,6 +44,17 @@ Item {
   function test_before_first_line(){app.sessionData=state(0);app.lyrics=[{at:10000,text:"First line"}];open();compare(app.activeLine,-1);verify(centered(0));}
   function test_manual_scroll_and_resume(){open();mousePress(list(),210,230);for(var i=1;i<=6;i++)mouseMove(list(),210,230-i*22,30);mouseRelease(list(),210,98);verify(!app.lyricFollowing);tryVerify(function(){return !list().moving;},2000);verify(!centered(12));wait(400);verify(!app.lyricFollowing);tryVerify(function(){return app.lyricFollowing&&centered(12);},4500);}
   function test_cover_tap_and_hold(){wait(100);var cover=findChild(app,"ZX300CoverHit");mouseClick(cover,200,160);compare(app.page,"lyrics");verify(!app.coverMode);var n=app.history.length;mouseClick(cover,200,160);compare(app.history.length,n);tryVerify(function(){return centered(12);});app.back();compare(app.page,"player");mousePress(cover,200,160);wait(1000);mouseRelease(cover,200,160);verify(app.coverMode);compare(app.page,"player");mouseClick(findChild(app,"ZX300FullCover"),200,300);verify(!app.coverMode);}
+  function test_repeated_cover_taps_keep_scrolling_lyrics(){
+   open();
+   var cover=findChild(app,"ZX300CoverHit"),depth=app.history.length;
+   for(var i=0;i<4;i++){
+    mouseClick(cover,200,150);wait(30);
+    compare(app.page,"lyrics");compare(app.history.length,depth);
+    verify(list().visible&&list().enabled);compare(list().opacity,1);
+   }
+   app.consume(state(65000));tryVerify(function(){return centered(13);},1200);
+   mouseClick(list(),170,list().height/2);compare(command,"seek");compare(body.value,65000);
+  }
   function test_tap_lyric_seeks(){open();mouseClick(list(),170,list().height/2);compare(command,"seek");compare(body.value,60000);}
  }
 }
