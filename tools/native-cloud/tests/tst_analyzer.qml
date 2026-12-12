@@ -20,6 +20,9 @@ Item {
   property int total_playback_time:250
   property int output_device_connect:0
   property int entry_id:2
+  property int currentry_playtrack_num:3
+  property int total_playtrack_num:9
+  property var meta_data:({play_title:"曲目测试",artist_name:"歌手",is_high_resolution:true})
   Item {
    property var spectrumIndexList:[0,1,2,3,4,5,20,30,31,100,12,5]
    property var peakholdIndexList:spectrumIndexList
@@ -74,7 +77,7 @@ Item {
   function test_history_and_expiry(){
    app.openAnalyzer(null);var v=panel();
    for(var i=0;i<101;i++)v.accept(dataPoint(i));wait(60);
-   compare(v.history.length,80);compare(v.traces.length,7);compare(v.trend.length,87);
+   compare(v.history.length,80);compare(v.traces.length,4);compare(v.trend.length,87);
    v.accept(dataPoint(101));wait(40);
    var next=dataPoint(1);next.series=2;v.accept(next);compare(v.history.length,1);
    v.reply(503,"");verify(!v.live);compare(v.history.length,0);compare(v.value(0),"--");
@@ -97,6 +100,26 @@ Item {
    compare(v.history.length,4);compare(v.advance,3);verify(!v.history[1].left);
    d=dataPoint(3);d.stamp=4410;v.accept(d);compare(v.history.length,4);
   }
+  function test_pressure_recovery(){
+   app.openAnalyzer(null);var v=panel();v.accept(dataPoint(1));
+   v.healthReply(200,'{"pressure":1}');compare(v.history.length,0);
+   for(var i=0;i<40;i++)v.accept(dataPoint(i));
+   compare(v.traces.length,1);compare(v.history.length,0);
+   v.healthReply(200,'{"pressure":2}');verify(v.suspended);verify(!v.live);
+   wait(50);verify(!findChild(v,"AnalyzerMetric0"));
+   v.accept(dataPoint(4));verify(!v.live);
+   v.healthReply(200,'{"pressure":0}');v.accept(dataPoint(5));wait(70);
+   verify(v.live);compare(v.history.length,1);verify(!!findChild(v,"AnalyzerMetric0"));
+  }
+  function test_swipe_and_stale_replies(){
+   app.openAnalyzer(null);var v=panel();v.switchTab(1);
+   v.reply(200,JSON.stringify(dataPoint(10)),0);verify(!v.live);
+   v.reply(200,JSON.stringify(dataPoint(11)),1);verify(v.live);
+   for(var i=0;i<30;i++){v.switchTab(i%3);v.accept(dataPoint(i));wait(12);}
+   compare(v.tab,2);verify(findChild(v,"AnalyzerGlitch").visible);
+   wait(350);compare(v.transitionPhase,1);verify(!findChild(v,"AnalyzerGlitch").visible);
+   var bad=dataPoint(77);bad.trace=new Array(5000);v.accept(bad);compare(v.sample.seq,29);
+  }
   function test_sony(){
    app.visible=false;dialog.visible=true;title.firstLine="设置";bridge.refresh();verify(!bridge.panel);
    title.firstLine="更改播放画面";bridge.refresh();verify(!!bridge.panel);
@@ -104,7 +127,12 @@ Item {
    verify(!dialog.visible);bridge.refresh();verify(app.analysisOpen);verify(!app.visible);
    var v=panel();verify(v.visible);v.refresh();wait(80);
    compare(v.sample.mono.length,12);compare(v.sample.mono[0],1);compare(v.sample.mono[9],0);
-   compare(v.value(0),"--");v.switchTab(1);compare(v.value(0),"--");wait(40);
+   compare(v.value(0),"31");compare(v.value(1),"31");compare(v.value(2),"10");
+   compare(v.value(3),"49");compare(v.details(0)[0],"曲目测试");compare(v.details(0)[1],"Hi-Res");
+   verify(v.sample.lufs===undefined&&v.sample.trace===undefined);
+   v.switchTab(1);compare(v.value(0),"31");wait(40);
+   var key=v.sample.series;playerPage.entry_id++;v.refresh();verify(v.sample.series!==key);
+   v.switchTab(2);compare(v.value(0),"3");compare(v.value(1),"9");
    playerPage.output_device_connect=4;v.refresh();verify(!v.live);compare(v.route()[0],"BLUETOOTH");
    mouseClick(findChild(v,"AnalyzerBack"));verify(!app.analysisOpen);verify(!app.visible);
   }

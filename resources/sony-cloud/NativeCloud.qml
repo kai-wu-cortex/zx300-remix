@@ -382,7 +382,7 @@ Rectangle {
  function submitSearch(){finishComposition();keyboard=false;listing="search";rows=[];action("search",searchText.text);}
  function createRequest(){return new XMLHttpRequest();}
  function request(method,route,body,callback) {
-  var r=createRequest(),done=false,entry={until:Date.now()+(route==="analysis"?850:route==="status"?3000:12000)};
+  var r=createRequest(),done=false,entry={until:Date.now()+(route.indexOf("analysis")===0?850:route==="status"?3000:12000)};
   function finish(code,text){if(done)return;done=true;r.onreadystatechange=null;var next=[];for(var n=0;n<inflight.length;n++)if(inflight[n]!==entry)next.push(inflight[n]);inflight=next;if(callback)callback(code,text);}
   entry.fail=function(){try{finish(0,"");}finally{r.abort();}};
   inflight=inflight.concat([entry]);
@@ -1085,9 +1085,12 @@ Rectangle {
   analysisOpen=true;
  }
  function closeAnalyzer(){analysisOpen=false;analysisSony=null;}
- function fetchAnalysis(panel){
-  request("GET","analysis",null,function(code,text){
-   if(panel&&analyzerLoader.item===panel)panel.reply(code,text);
+ function fetchAnalysis(panel,tab,health){
+  request("GET",health?"analysis-health":"analysis/"+tab,null,function(code,text){
+   if(panel&&analyzerLoader.item===panel){
+    if(health)panel.healthReply(code,text);
+    else panel.reply(code,text,tab);
+   }
   });
  }
  onVisibleChanged:{if(analysisOpen&&visible===!!analysisSony)closeAnalyzer();if(!visible){cachePrompt=null;exitCacheSelection();}}

@@ -25,16 +25,52 @@ Rectangle {
  property int revision:0
  property int generation:0
  property bool busy:false
+ property bool probing:false
+ property bool gpuFailed:false
+ property int pressure:0
+ property bool admitted:!host||!host.api
+ property int systemCpu:-1
+ property int direction:1
+ property real transitionPhase:1
+ property real drag:0
+ property int lastTab:-1
+ property real lastStamp:0
+ readonly property bool suspended:pressure===2||!admitted
+ readonly property bool compact:pressure>0
+ readonly property int cadence:compact?125:tab===2?125:sony?33:66
+ function probe(){
+  if(!visible||probing||!host||!host.api)return;
+  probing=true;host.fetchAnalysis(instrument,tab,true);
+ }
+ function healthReply(code,text){
+  probing=false;
+  var d={};
+  if(code===200&&text.length<160){try{d=JSON.parse(text)||{};}catch(e){}}
+  if(d.pressure===0||d.pressure===1||d.pressure===2){
+   pressure=d.pressure;admitted=true;
+   if(d.cpu>=0&&d.cpu<=100)systemCpu=d.cpu;
+  }else if(pressure<2){pressure=1;admitted=true;}
+ }
+ onPressureChanged:{
+  if(pressure>0){slide.stop();transitionPhase=1;drag=0;enlarged=false;clear();sample=({});revision++;}
+ }
+ Timer {interval:1000;repeat:true;running:instrument.visible&&!!instrument.host&&!!instrument.host.api;triggeredOnStart:true;onTriggered:instrument.probe()}
  property real seen:0
  signal dismissed()
  readonly property bool live:!!sample.live
  readonly property bool empty:!live&&!history.length
- readonly property var names:["SPECTRUM","STEREO","SIGNAL"]
- readonly property var captions:tab===0?["响度   LUFS","真峰值   dBTP","速度   BPM","调性   KEY"]:
+ readonly property var names:sony?["SPECTRUM","PEAK HOLD","SIGNAL"]:["SPECTRUM","STEREO","SIGNAL"]
+ readonly property var captions:sony?
+  (tab===0?["当前最高   /31","峰值保持   /31","活跃频段   /12","播放进度   %"]:
+   tab===1?["当前最高   /31","峰值保持   /31"]:["当前曲序","总曲数","CPU   %","播放进度   %"]):tab===0?["响度   LUFS","真峰值   dBTP","速度   BPM","调性   KEY"]:
                                 tab===1?["相关性   CORR","宽度   WIDTH"]:["码率   kbps","缓冲   s","CPU   %","中断   DROP"]
  function val(n,precision){return typeof n==="number"&&isFinite(n)?n.toFixed(precision):"--";}
  function value(index){
   var d=sample;
+  if(sony){
+   var pct=d.duration?100*d.elapsed/d.duration:undefined;
+   return val((tab===2?[d.trackNo,d.tracks,systemCpu>=0?systemCpu:undefined,pct]:[d.maxStep,d.heldStep,d.bands,pct])[index],0);
+  }
   if(tab===0){
    if(index===0)return val(d.lufs,1);
    if(index===1)return val(d.peak,1);
@@ -55,62 +91,99 @@ Rectangle {
  }
  function details(i){
   var d=sample;
+  if(sony){
+   if(i===0)return [d.title||"SONY MUSIC",d.hires?"Hi-Res":""];
+   if(i===1)return ["SONY PLAYER",""];
+   if(i===2)return [d.mono?"12 BAND":"--",d.mono?"PEAK HOLD":""];
+   return d.output?route():["SONY",""];
+  }
   if(i===0)return [d.format||"--",(d.bits?d.bits+" bit / ":"")+(d.rate?Number((d.rate/1000).toFixed(2))+" kHz":"")];
   if(i===1)return [sony?"--":d.format?"SOFTWARE":"--",""];
   if(i===2)return [sony?"SONY PLAYER":!d.output?"--":d.output==="sony-bluetooth"?"Sony Bluetooth":d.output==="pan-bluetooth"?"PAN Audio":"ALSA PCM",""];
   return route();
  }
  function clear(){
-  history=[];historyStart=-1;historyRow=-1;advance=0;traces=[];trend=[];peaks=[];generation++;seen=0;
+  history=[];historyStart=-1;historyRow=-1;advance=0;traces=[];trend=[];peaks=[];generation++;seen=0;lastStamp=0;lastTab=-1;
  }
  function accept(d){
-  if(hold||!visible||!d)return;
-  if(d.series!==sample.series){clear();sample=({});}
+  if(hold||suspended||!visible||!d)return;
+  if((d.left&&d.left.length>64)||(d.right&&d.right.length>64)||(d.water&&d.water.length>218)||
+     (d.trace&&d.trace.length>320)||(d.mono&&d.mono.length!==12))return;
+  if(d.series!==sample.series)clear();
   if(!d.live){
-   if(live)clear();
+   if(live&&lastTab!==-1)clear();
    sample=d;revision++;return;
   }
-  if(d.seq!==undefined&&sample.seq===d.seq){if(Date.now()-seen>650){clear();sample=({});revision++;}return;}
-  seen=Date.now();sample=d;
+  if(tab===lastTab&&d.seq!==undefined&&sample.seq===d.seq){if(Date.now()-seen>650){clear();sample=({});revision++;}return;}
+  seen=Date.now();lastTab=tab;
+  var stamp=typeof d.stamp==="number"?d.stamp:seen;
+  var decay=Math.min(1,Math.max(0,stamp-lastStamp)*.00036);
+  lastStamp=stamp;
   var i,src=d.mono||d.left||[];
-  for(i=0;i<src.length;i++)peaks[i]=Math.max(d.mono?(d.hold||src)[i]:Plot.energy(src[i]),(peaks[i]||0)-.045);
+  for(i=0;i<src.length;i++)peaks[i]=Math.max(d.mono?(d.hold||src)[i]:Plot.energy(src[i]),(peaks[i]||0)-decay);
+  sample=d;
   // Clock the waterfall by sample time. Lost intervals stay dark.
-  var row=historyRow+1;
-  if(typeof d.stamp==="number"){
-   if(historyStart<0)historyStart=d.stamp;
-   row=Math.max(historyRow,Math.round((d.stamp-historyStart)/125));
+  if(src.length&&!compact){
+   var row=historyRow+1;
+   if(typeof d.stamp==="number"){
+    if(historyStart<0)historyStart=d.stamp;
+    row=Math.max(historyRow,Math.round((d.stamp-historyStart)/125));
+   }
+   advance=Math.min(80,row-historyRow);
+   for(i=0;i<advance;i++)history.push({});
+   if(history.length>80)history.splice(0,history.length-80);
+   history[history.length-1]={water:d.water||null,left:d.water?null:(d.left||null),mono:d.mono||null};
+   historyRow=row;
   }
-  advance=Math.min(80,row-historyRow);
-  for(i=0;i<advance;i++)history.push({});
-  if(history.length>80)history.splice(0,history.length-80);
-  history[history.length-1]={water:d.water||null,left:d.left||null,mono:d.mono||null};
-  historyRow=row;
-  if(d.trace){traces.push(d.trace);if(traces.length>7)traces.shift();}
+  if(d.trace){traces.push(d.trace);if(traces.length>(compact?1:4))traces.shift();}
   if(typeof d.buffer==="number"){trend.push(d.buffer);if(trend.length>87)trend.shift();}
   revision++;
  }
  function refresh(){
-  if(!visible||hold||busy)return;
+  if(!visible||hold||busy||suspended)return;
   if(sony){accept(sony.sample());return;}
   if(!host||!host.api)return;
   busy=true;
-  host.fetchAnalysis(instrument);
+  host.fetchAnalysis(instrument,tab,false);
  }
- function reply(code,text){
+ function reply(code,text,page){
   busy=false;
-  if(hold||!visible)return;
-  if(code===200){try{accept(JSON.parse(text));return;}catch(e){}}
+  if(hold||!visible||suspended||(page!==undefined&&page!==tab))return;
+  if(code===200&&text.length<=8192){try{accept(JSON.parse(text));return;}catch(e){}}
   accept({live:false});
  }
  function closeView(){if(enlarged)enlarged=false;else dismissed();}
- function switchTab(n){enlarged=false;tab=(n+3)%3;}
+ function switchTab(n){
+  var next=(n+3)%3;drag=0;
+  if(next===tab)return;
+  direction=(next-tab+3)%3===1?1:-1;
+  enlarged=false;tab=next;
+  if(!compact&&!suspended)slide.restart();
+  refresh();
+ }
+ NumberAnimation {id:slide;target:instrument;property:"transitionPhase";from:0;to:1;duration:245;easing.type:Easing.OutCubic}
+ // One live page and a handful of displaced scan lines, no page-sized snapshots.
+ Item {
+  objectName:"AnalyzerGlitch";visible:slide.running;z:4;y:90;width:480;height:646
+  opacity:1-instrument.transitionPhase
+  Repeater {model:8
+   Rectangle {
+    width:100+index*37;height:index%3===1?5:2;y:25+index*76+index%2*21
+    color:index%3===0?"#ff6433":index%3===1?"#bdeeff":"#ffffff"
+    x:(index%2?1:-1)*instrument.direction*(1-instrument.transitionPhase)*190+(index%2?12:110)
+   }
+  }
+ }
  onTabChanged:revision++
- Timer {interval:125;repeat:true;running:instrument.visible&&!instrument.hold;triggeredOnStart:true;onTriggered:instrument.refresh()}
+ Timer {interval:instrument.cadence;repeat:true;running:instrument.visible&&!instrument.hold&&!instrument.suspended;triggeredOnStart:true;onTriggered:instrument.refresh()}
  MouseArea {
   objectName:"AnalyzerGesture";anchors.fill:parent
   property real sx;property real sy
   onPressed:{sx=mouse.x;sy=mouse.y;}
+  onPositionChanged:if(pressed&&!instrument.compact&&Math.abs(mouse.x-sx)>14)instrument.drag=Math.max(-80,Math.min(80,(mouse.x-sx)*.4))
+  onCanceled:instrument.drag=0
   onReleased:{
+   instrument.drag=0;
    var x=mouse.x-sx,y=mouse.y-sy;
    if(Math.abs(x)>55&&Math.abs(x)>Math.abs(y)*1.3)instrument.switchTab(instrument.tab+(x<0?1:-1));
    else if(Math.abs(x)<14&&Math.abs(y)<14&&sy>92&&sy<(instrument.enlarged?800:530))
@@ -143,23 +216,26 @@ Rectangle {
   }
  }
  Text {x:22;y:91;height:33;verticalAlignment:Text.AlignVCenter;color:instrument.ink;font.family:instrument.face;font.pixelSize:22;font.bold:true
-  text:instrument.tab===0?(instrument.sony?"原生频谱":"立体声频谱"):instrument.tab===1?"相位示波器":"信号链路"}
+  text:instrument.tab===0?(instrument.sony?"原生频谱":"立体声频谱"):instrument.tab===1?(instrument.sony?"频段峰值保持":"相位示波器"):"信号链路"}
  Text {x:283;y:97;width:174;horizontalAlignment:Text.AlignRight;color:"#bbb";font.pixelSize:16;font.family:instrument.mono
-  text:instrument.tab===0?(instrument.sony?"12 BAND":"dBFS"):instrument.tab===1?"L / R":""}
+  text:instrument.tab===0?(instrument.sony?"12 BAND":"dBFS"):instrument.tab===1?(instrument.sony?"NOW / HOLD":"L / R"):""}
  Loader {
-  id:graph;x:22;width:436;height:instrument.tab===1?492:416
+  id:graph;active:!instrument.suspended
+  x:22+instrument.drag+instrument.direction*(1-instrument.transitionPhase)*(175+(Math.floor(instrument.transitionPhase*10)%2)*26);width:436;height:instrument.tab===1?492:416
   z:2
   rotation:instrument.enlarged&&instrument.tab!==1?90:0
   y:rotation?435-height/2:126
   transform:Scale {origin.x:218;origin.y:208;xScale:graph.rotation?1.06:1;yScale:graph.rotation?1.38:1}
-  sourceComponent:instrument.tab===0?spectrum:instrument.tab===1?stereo:signalPage
+  sourceComponent:instrument.tab===0?spectrum:instrument.tab===1?(instrument.sony?nativePeaks:stereo):signalPage
  }
+ Text {visible:instrument.suspended;anchors.centerIn:parent;color:"#bbb";font.pixelSize:20
+  text:instrument.pressure===2?"内存紧张，图表已暂停":"正在检测可用内存"}
  Rectangle {visible:instrument.enlarged;z:1;y:123;width:480;height:618;color:instrument.color}
  Rectangle {x:22;y:instrument.tab===1?641:541;width:436;height:1;color:"#595959"}
  Rectangle {x:240;y:instrument.tab===1?650:548;width:1;height:instrument.tab===1?94:194;color:"#525252"}
  Rectangle {visible:instrument.tab!==1;x:22;y:640;width:436;height:1;color:"#525252"}
  Repeater {
-  model:instrument.captions.length
+  model:instrument.suspended?0:instrument.captions.length
   Item {
    x:index%2?264:26;y:(instrument.tab===1?653:548)+Math.floor(index/2)*102
    Text {text:instrument.captions[index]||"";font.pixelSize:17;font.bold:true;font.family:instrument.face;font.letterSpacing:1;color:instrument.ink}
@@ -175,18 +251,106 @@ Rectangle {
  }
  Rectangle {x:22;y:742;width:436;height:1;color:"#525252"}
  Text {x:22;y:753;width:436;height:34;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter
-  text:instrument.hold?"已冻结读数 · 音乐继续播放":instrument.sony?(instrument.sample.hint||"Sony 原生频谱 · 未提供双声道 PCM"):
+  text:instrument.compact?"内存保护 · 音乐继续播放":instrument.hold?"已冻结读数 · 音乐继续播放":instrument.sony?(instrument.sample.hint||"Sony 原生频谱 · 未提供双声道 PCM"):
        instrument.empty?"等待播放信号":instrument.tab===0?"400 ms   /   BPM、调性为估算":instrument.tab===1?"L + R    /    R − L":"缓冲为估算 · CPU 为整机占用"
   color:"#aaa";font.family:instrument.face;font.pixelSize:15;elide:Text.ElideRight}
  Component {
+  id:gpuBands
+  Item {
+   // R,G = left/right level. B = peak marker. One texel per band per
+   // snapshot, irrespective of the size of the visible chart.
+   Canvas {
+    id:levelsTexture;width:64;height:2
+    property var last:null
+    property int rev:instrument.revision
+    property int epoch:-1
+    onRevChanged:requestPaint()
+    onPaint:{
+     var c=getContext("2d"),d=instrument.sample,h=instrument.peaks;
+     var previous=epoch===instrument.generation&&last&&instrument.live?last:d;
+     for(var i=0;i<64;i++){
+      var peak=h[i]>.35&&h[i]>(h[i-1]||0)&&h[i]>=(h[i+1]||0)?h[i]:0;
+      c.fillStyle=Qt.rgba(previous.left?Plot.energy(previous.left[i]):0,previous.right?Plot.energy(previous.right[i]):0,0,1);
+      c.fillRect(i,0,1,1);
+      c.fillStyle=Qt.rgba(d.left?Plot.energy(d.left[i]):0,d.right?Plot.energy(d.right[i]):0,peak,1);
+      c.fillRect(i,1,1,1);
+     }
+     last=d;epoch=instrument.generation;
+     if(instrument.live&&!instrument.hold)interpolate.restart();
+     else {interpolate.stop();bands.blend=1;}
+    }
+   }
+   ShaderEffectSource {
+    id:strip;sourceItem:levelsTexture;hideSource:true;visible:false
+    textureSize:Qt.size(64,2);smooth:false;live:true
+   }
+   ShaderEffect {
+    id:bands;anchors.fill:parent
+    property variant values:strip
+    property real blend:1
+    onStatusChanged:if(status===ShaderEffect.Error)fallback.start()
+    Timer {id:fallback;interval:1;onTriggered:instrument.gpuFailed=true}
+    fragmentShader:
+      "varying highp vec2 qt_TexCoord0; uniform lowp float qt_Opacity;"+
+      "uniform sampler2D values; uniform lowp float blend;"+
+      "void main(){"+
+      " highp vec2 p=qt_TexCoord0*vec2(64.0,196.0);"+
+      " highp float u=(floor(p.x)+0.5)/64.0;"+
+      " lowp vec3 b=texture2D(values,vec2(u,0.75)).rgb;"+
+      " lowp vec2 a=texture2D(values,vec2(u,0.25)).rg;"+
+      " mediump float dy=p.y-98.0; mediump float row=floor(abs(dy)/6.5);"+
+      " mediump vec2 delta=vec2((fract(p.x)-0.5)*6.8125,mod(abs(dy),6.5)-3.25);"+
+      " mediump float radius=dot(delta,delta);"+
+      " lowp vec2 lr=mix(a,b.rg,blend);"+
+      " mediump float top=(dy<0.0?lr.r:lr.g)*15.0;"+
+      " lowp vec3 ink=dy<0.0?vec3(0.96,0.96,0.94):vec3(0.72);"+
+      " lowp vec3 color=mix(vec3(0.13),ink,clamp(top-row,0.0,1.0));"+
+      " if(dy<0.0 && b.b>0.0 && abs(row-floor(b.b*14.0+0.5))<0.5)color=vec3(1.0,0.22,0.2);"+
+      " gl_FragColor=vec4(mix(vec3(0.024),color,1.0-smoothstep(4.0,7.0,radius)),1.0)*qt_Opacity;}"
+    NumberAnimation {id:interpolate;target:bands;property:"blend";from:0;to:1;duration:90}
+   }
+  }
+ }
+ Component {
+  id:nodeBands
+  Item {
+   // Qt Quick batches these solid nodes in the EGL scene graph. Paint the
+   // perforated mask once, instead of rasterising 1920 dots each sample.
+   Rectangle {width:436;height:196;color:"#222223"}
+   Repeater {
+    model:instrument.sony?12:64
+    Item {
+     property real pitch:436/(instrument.sony?12:64)
+     x:index*pitch;width:pitch;height:196
+     property var point:instrument.sample
+     property real upper:instrument.sony?(point.mono?point.mono[index]:0):Plot.energy(point.left?point.left[index]:-100)
+     property real lower:Plot.energy(point.right?point.right[index]:-100)
+     property real peak:instrument.revision>=0&&instrument.live?(instrument.peaks[index]||0):0
+     Rectangle {
+      width:parent.width;y:(instrument.sony?196:98)-height;color:instrument.ink
+      height:parent.upper*(instrument.sony?196:98)
+      Behavior on height {enabled:instrument.live&&!instrument.compact&&!instrument.hold;NumberAnimation {duration:90}}
+     }
+     Rectangle {
+      visible:!instrument.sony;width:parent.width;y:98;color:"#bababa";height:parent.lower*98
+      Behavior on height {enabled:instrument.live&&!instrument.compact&&!instrument.hold;NumberAnimation {duration:90}}
+     }
+     Rectangle {
+      visible:parent.peak>.05&&(instrument.sony||(parent.peak>.35&&parent.peak>(instrument.peaks[index-1]||0)&&parent.peak>=(instrument.peaks[index+1]||0)))
+      color:"#ff3933";width:parent.width;height:6
+      y:instrument.sony?189-Math.round(parent.peak*29)*6.45:91-Math.round(parent.peak*14)*6.4
+     }
+    }
+   }
+   Canvas {width:436;height:196;onPaint:Plot.mask(getContext("2d"),!!instrument.sony)}
+  }
+ }
+ Component {
   id:spectrum
   Item {
-   Canvas {width:436;height:196;onPaint:Plot.bars(getContext("2d"),instrument.sony?{mono:[]}:({}),[],true)}
-   Canvas {
+   Loader {
     width:436;height:196
-    property int rev:instrument.revision
-    onRevChanged:requestPaint()
-    onPaint:Plot.bars(getContext("2d"),instrument.sample,instrument.peaks,false)
+    sourceComponent:instrument.sony||instrument.gpuFailed||Qt.platform.os!=="linux"?nodeBands:gpuBands
    }
    Repeater {model:instrument.sony?0:2
     Text {x:3;y:index?169:0;text:index?"R":"L";font.family:instrument.mono;font.pixelSize:16;color:instrument.ink;style:Text.Outline;styleColor:"black"}
@@ -195,28 +359,51 @@ Rectangle {
     Text {x:instrument.sony?(index?402:0):[0,82,170,240,326,406][index];y:194;text:modelData;font.family:instrument.mono;font.pixelSize:16;color:instrument.ink}
    }
    Rectangle {y:216;width:436;height:1;color:"#666"}
-   Text {y:219;text:"频谱瀑布";font.family:instrument.face;font.pixelSize:22;font.bold:true;color:instrument.ink}
-   Text {y:224;width:436;horizontalAlignment:Text.AlignRight;text:"10 s";font.family:instrument.mono;font.pixelSize:16;color:instrument.ink}
-   Item {
-    width:436;height:160;y:249;clip:true
+   Text {y:219;text:instrument.compact?"频谱瀑布已暂停":"频谱瀑布";font.family:instrument.face;font.pixelSize:22;font.bold:true;color:instrument.ink}
+   Text {visible:!instrument.compact;y:224;width:436;horizontalAlignment:Text.AlignRight;text:"10 s";font.family:instrument.mono;font.pixelSize:16;color:instrument.ink}
+   Loader {
+    active:!instrument.compact;width:436;height:160;y:249;clip:true
+    sourceComponent:Component {Item {
     Canvas {
+     renderStrategy:Canvas.Threaded
      width:218;height:160;y:-2*offset;transformOrigin:Item.TopLeft;scale:2
      property int rev:instrument.revision
-     property int previous:-1
      property int epoch:-1
      property int offset:0
-     onRevChanged:requestPaint()
+     property int lastRow:-1
+     onRevChanged:if(epoch!==instrument.generation||lastRow!==instrument.historyRow)requestPaint()
      onPaint:{
-      var step=previous+1===rev&&epoch===instrument.generation?instrument.advance:80;
+      var step=epoch===instrument.generation?Math.min(80,instrument.historyRow-lastRow):80;
+      lastRow=instrument.historyRow;
       offset=(offset+80-step)%80;
       Plot.history(getContext("2d"),instrument.history,step,offset);
-      previous=rev;epoch=instrument.generation;
+      epoch=instrument.generation;
      }
     }
+   }}
    }
-   Canvas {y:249;width:10;height:14;onPaint:{
+   Canvas {visible:!instrument.compact;y:249;width:10;height:14;onPaint:{
     var c=getContext("2d");c.fillStyle="#ff3932";c.beginPath();c.moveTo(0,0);c.lineTo(9,6);c.lineTo(0,12);c.fill();
    }}
+  }
+ }
+ Component {
+  id:nativePeaks
+  Item {
+   Repeater {model:12
+    Item {
+     y:index*39;width:436;height:35
+     property real current:instrument.sample.mono?instrument.sample.mono[index]:0
+     property real maxHold:instrument.sample.hold?instrument.sample.hold[index]:0
+     Text {text:("0"+(index+1)).slice(-2);font.family:instrument.mono;font.pixelSize:16;color:"#aaa"}
+     Rectangle {x:40;y:4;width:344;height:10;color:"#252525"}
+     Rectangle {x:40;y:4;width:344*parent.current;height:10;color:instrument.ink
+      Behavior on width {enabled:instrument.live&&!instrument.hold&&!instrument.compact;NumberAnimation {duration:64}}}
+     Rectangle {visible:parent.maxHold>0;x:39+344*parent.maxHold;width:3;height:19;color:instrument.accent}
+     Text {x:393;width:42;horizontalAlignment:Text.AlignRight;color:instrument.ink;font.family:instrument.mono;font.pixelSize:16
+      text:instrument.live?Math.round(parent.current*31):"--"}
+    }
+   }
   }
  }
  Component {
@@ -228,10 +415,17 @@ Rectangle {
     y:instrument.enlarged?58:0
     Canvas {anchors.fill:parent;onPaint:Plot.dial(getContext("2d"))}
     Canvas {
-     anchors.fill:parent
+     width:instrument.compact?175:252;height:width;scale:350/width;transformOrigin:Item.TopLeft
+     renderStrategy:Canvas.Threaded
      property int rev:instrument.revision
-     onRevChanged:requestPaint()
-     onPaint:Plot.scope(getContext("2d"),instrument.traces)
+     property bool drawing:false
+     property int drawn:-1
+     onRevChanged:if(!drawing)requestPaint()
+     onPaint:{
+      drawing=true;drawn=rev;Plot.scope(getContext("2d"),instrument.traces,width);
+     }
+     onPainted:{drawing=false;if(drawn!==rev)requestPaint();}
+
     }
     Repeater {model:["L","R"]
      Text {x:index?303:33;y:27;text:modelData;font.family:instrument.mono;font.pixelSize:16;color:instrument.ink}
@@ -256,10 +450,11 @@ Rectangle {
      Text {x:index===6?401:33+index*69.4-width/2;y:55;text:modelData;font.family:instrument.mono;font.pixelSize:14;color:instrument.ink}
     }
     Text {x:2;y:100;text:"相关性";font.family:instrument.face;font.pixelSize:18;font.bold:true;color:instrument.ink}
-    Canvas {x:85;y:99;width:264;height:32
-     property int rev:instrument.revision
-     onRevChanged:requestPaint()
-     onPaint:Plot.meter(getContext("2d"),instrument.sample.corr)
+    Canvas {x:85;y:99;width:264;height:32;onPaint:Plot.meter(getContext("2d"))}
+    Rectangle {
+     visible:typeof instrument.sample.corr==="number";y:101;height:26;width:3;color:instrument.accent
+     x:216+130*(instrument.sample.corr||0)
+     Behavior on x {enabled:!instrument.hold&&!instrument.compact;NumberAnimation {duration:90}}
     }
     Repeater {model:["-1","0","+1"]
      Text {x:87+index*130-width/2;y:126;text:modelData;font.family:instrument.mono;font.pixelSize:14;color:instrument.ink}
@@ -282,12 +477,27 @@ Rectangle {
      Rectangle {x:28;y:69;width:408;height:1;color:"#666"}
     }
    }
-   Canvas {y:289;width:436;height:103
-    property int rev:instrument.revision
-    onRevChanged:requestPaint()
-    onPaint:Plot.signal(getContext("2d"),instrument.trend)
+   Item {
+    visible:!!instrument.sony;y:300;width:436;height:84
+    Rectangle {width:436;height:6;y:58;color:"#393939"}
+    Rectangle {y:58;height:6;color:instrument.accent;width:instrument.sample.duration?436*instrument.sample.elapsed/instrument.sample.duration:0
+     Behavior on width {enabled:!instrument.hold&&!instrument.compact;NumberAnimation {duration:132}}}
+    function clock(ms){var s=Math.floor(ms/1000);return ms>=0?Math.floor(s/60)+":"+("0"+s%60).slice(-2):"--";}
+    Text {text:parent.clock(instrument.sample.elapsed);font.family:instrument.mono;font.pixelSize:22;color:instrument.ink}
+    Text {anchors.right:parent.right;text:parent.clock(instrument.sample.duration);font.family:instrument.mono;font.pixelSize:22;color:instrument.ink}
    }
-   Text {visible:typeof instrument.sample.buffer!=="number";y:330;width:436;horizontalAlignment:Text.AlignHCenter
+   Item {
+    visible:!instrument.sony;y:289;width:436;height:103;clip:true
+    Canvas {
+     width:436;height:103
+     property int rev:instrument.revision
+     onRevChanged:if(visible){requestPaint();if(instrument.live&&!instrument.compact&&!instrument.hold&&instrument.trend.length>1)scroll.restart();}
+     onPaint:Plot.signal(getContext("2d"),instrument.trend)
+     NumberAnimation on x {id:scroll;running:false;from:5;to:0;duration:124}
+    }
+    Rectangle {visible:instrument.trend.length>0&&instrument.live;x:433;y:2;width:2;height:97;color:instrument.accent}
+   }
+   Text {visible:!instrument.sony&&typeof instrument.sample.buffer!=="number";y:330;width:436;horizontalAlignment:Text.AlignHCenter
     text:"无流式缓冲数据";font.family:instrument.face;font.pixelSize:16;color:"#ccc"}
   }
  }

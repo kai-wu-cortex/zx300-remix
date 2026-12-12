@@ -19,6 +19,7 @@ struct az_meter {
     float chroma[12],bands[2][AZ_BANDS],level[2],corr,width,lufs,dbtp;
     int8_t trace[AZ_TRACE*2];
     int water[218];
+    unsigned short bins[218],first[AZ_BANDS],end[AZ_BANDS];
     int key,bpm,valid;
 };
 static double az_filter(struct az_biquad *f,double v){
@@ -29,6 +30,14 @@ static double az_filter(struct az_biquad *f,double v){
 }
 static void az_init(struct az_meter *a,unsigned hz){
     memset(a,0,sizeof(*a));a->rate=hz;a->key=-1;
+    /* The log grid is invariant across all frames of this stream. */
+    double bin=(double)hz/AZ_N;
+    for(int j=0;j<218;j++)a->bins[j]=(unsigned short)fmax(1,round(20*pow(1000.,(double)j/217)/bin));
+    for(int j=0;j<AZ_BANDS;j++){
+        double low=20*pow(1000.,(double)j/AZ_BANDS)/bin;
+        a->first[j]=(unsigned short)fmax(1,floor(low+.5));
+        a->end[j]=(unsigned short)ceil(low*pow(1000.,1./AZ_BANDS));
+    }
     /* K-weighting: high shelf followed by RLB high-pass. */
     double k=tan(AZ_PI*1681.974450955533/hz),q=.7071752369554196;
     double h=pow(10.,3.999843853973347/20.),b=pow(h,.4996667741545416);
@@ -135,14 +144,12 @@ static void az_fft(struct az_meter *a,int c){
         a->chroma[midi%12]+=r[i];
     }
     for(int j=0;j<218;j++){
-        int binIndex=(int)round(20*pow(1000.,(double)j/217)/bin);
-        if(binIndex<1)binIndex=1;
+        int binIndex=a->bins[j];
         int db=binIndex>=AZ_N/2?-120:(int)az_db(r[binIndex]);
         if(!c||db>a->water[j])a->water[j]=db;
     }
     for(int j=0;j<AZ_BANDS;j++){
-        double low=20*pow(1000.,(double)j/AZ_BANDS)/bin;
-        int from=(int)fmax(1,floor(low+.5)),to=(int)ceil(low*pow(1000.,1./AZ_BANDS));
+        int from=a->first[j],to=a->end[j];
         float top=0;
         for(int i=from;i<AZ_N/2&&(i<to||i==from);i++)if(r[i]>top)top=r[i];
         a->bands[c][j]=az_db(top);

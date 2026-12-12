@@ -60,6 +60,23 @@ int main(void){
     assert(cJSON_GetObjectItem(j,"buffer")->valueint==110);
     assert(fabs(cJSON_GetObjectItem(j,"lufs")->valuedouble+6)<.2);
     cJSON_Delete(j);
+    for(int i=AZ_SPECTRUM;i<=AZ_SIGNAL;i++){
+        char *json=az_view_report((enum az_view)i);assert(json);
+        j=cJSON_Parse(json);free(json);assert(j);
+        assert(!!cJSON_GetObjectItem(j,"water")== (i==AZ_SPECTRUM));
+        assert(!!cJSON_GetObjectItem(j,"trace")== (i==AZ_STEREO));
+        cJSON_Delete(j);
+    }
+    assert(az_pressure(0,19000)==2&&az_pressure(2,30000)==2);
+    assert(az_pressure(2,40000)==1&&az_pressure(1,45000)==1&&az_pressure(1,60000)==0);
+    FILE *mem=tmpfile();assert(mem);
+    fputs("MemFree: 23000 kB\nCached: 28000 kB\nShmem: 5000 kB\n",mem);
+    rewind(mem);assert(az_available(mem)==40250);
+    fseek(mem,0,SEEK_END);fputs("Inactive(file): 16000 kB\nDirty: 3000 kB\n",mem);rewind(mem);
+    assert(az_available(mem)==29000);
+    fseek(mem,0,SEEK_END);fputs("MemAvailable: 18000 kB\n",mem);rewind(mem);
+    assert(az_available(mem)==18000);fclose(mem);
+    char *health=az_health();assert(health&&strstr(health,"pressure"));free(health);
     unsigned series=az_series;
     queued.epoch++;remaining=5;j=report(1);
     assert(az_series!=series&&!cJSON_GetObjectItem(j,"lufs"));cJSON_Delete(j);

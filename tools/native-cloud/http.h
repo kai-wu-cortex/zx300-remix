@@ -42,6 +42,11 @@ static void cloud_accept(int server,pid_t child){
 #ifdef ZX_ANALYZER
   }else if(!strcmp(method,"GET")&&!strcmp(route,"analysis")&&native.active){
    payload=az_report();code=payload?200:503;
+  }else if(!strcmp(method,"GET")&&!strcmp(route,"analysis-health")){
+   payload=az_health();code=payload?200:503;
+  }else if(!strcmp(method,"GET")&&native.active&&
+           (!strcmp(route,"analysis/0")||!strcmp(route,"analysis/1")||!strcmp(route,"analysis/2"))){
+   payload=az_view_report((enum az_view)(AZ_SPECTRUM+route[9]-'0'));code=payload?200:503;
 #endif
   }else if(!strcmp(method,"GET")&&!strcmp(route,"status")){
    native.heartbeat=now();cJSON*j=native_state();payload=cJSON_PrintUnformatted(j);cJSON_Delete(j);code=200;

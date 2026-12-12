@@ -190,8 +190,10 @@ int main(void)
             memset(&h, 0, sizeof(h)); read_key_state(fd, &h);
             h.step = 0; h.pending = false; /* ignore startup-held keys */
         }
-        struct pollfd p = {fd, POLLIN, 0};
-        if (poll(&p, 1, 50) < 0 && errno != EINTR) {perror("keyboard poll");break;}
+        /* During analysis wake on a new request, not the next 50 ms key tick. */
+        struct pollfd wake[2]={{fd,POLLIN,0},{listener,POLLIN,0}};
+        if (poll(wake, az_until>now()?2:1, 50) < 0 && errno != EINTR) {perror("keyboard poll");break;}
+        struct pollfd p=wake[0];
         if (p.revents & (POLLERR | POLLHUP | POLLNVAL)) { close(fd); fd = -1; continue; }
         struct input_event e;
         while (read(fd, &e, sizeof(e)) == sizeof(e)) {

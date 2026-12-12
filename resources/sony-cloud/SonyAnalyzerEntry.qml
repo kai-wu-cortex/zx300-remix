@@ -15,6 +15,10 @@ Item {
  property double lastTime:-1
  property double changed:0
  property int serial:0
+ property int epoch:0
+ property string track:""
+ property real nextLookup:0
+ function resetMeter(){meter=null;meterPage=null;lastTime=-1;changed=0;track="";nextLookup=0;}
  property bool stopped:false
  function child(p,i){return p&&p.children&&p.children.length>i?p.children[i]:null;}
  function currentDialog(){
@@ -53,7 +57,7 @@ Item {
    panel=null;
    if(Date.now()>deadline){deadline=0;return;}
    if(!d&&player()){
-    deadline=0;meter=null;meterPage=null;lastTime=-1;
+    deadline=0;resetMeter();
     nativeApp.openAnalyzer(bridge);
    }
    return;
@@ -72,7 +76,7 @@ Item {
   button.clicked();
  }
  function locate(o,depth){
-  if(!o||depth>5)return null;
+  if(!o||!o.visible||depth>8)return null;
   if(o.spectrumIndexList&&o.peakholdIndexList)return o;
   var k=o.children||[];
   for(var i=0;i<k.length;i++){var result=locate(k[i],depth+1);if(result)return result;}
@@ -81,24 +85,39 @@ Item {
  function sample(){
   var p=player();
   if(!p)return {live:false};
-  var out=p.output_device_connect;
-  if(out===3||out===4)return {live:false,output:out===3?"usb":"sony-bluetooth",hint:"Sony 当前输出未提供频谱"};
-  if(!meter||meterPage!==p){meter=locate(p,0);meterPage=p;lastTime=-1;}
-  if(!meter||!meter.visible)return {live:false,hint:"等待 Sony 原生频谱"};
-  var a=meter.spectrumIndexList,h=meter.peakholdIndexList;
-  if(!a||a.length!==12)return {live:false};
-  var m=[],peak=[],ok=false;
-  for(var i=0;i<12;i++){
-   var v=a[i],k=h&&h[i];
-   if(v>=0&&v<=30)ok=true;
-   m.push(v>=0&&v<=30?(31-v)/31:0);
-   peak.push(k>=0&&k<=30?(31-k)/31:0);
+  var out=p.output_device_connect,t=Date.now(),meta=p.meta_data||{};
+  var key=String(p.entry_id)+"/"+String(p.currentry_playtrack_num)+"/"+String(out);
+  var at=Number(p.currently_playing_time),duration=Number(p.total_playback_time);
+  if(p!==meterPage||key!==track||at<lastTime||lastTime>=0&&at-lastTime>3000){
+   resetMeter();track=key;meterPage=p;epoch++;
   }
-  if(lastTime!==p.currently_playing_time){lastTime=p.currently_playing_time;changed=Date.now();}
-  if(!ok||Date.now()-changed>2200)return {live:false,hint:"等待 Sony 原生频谱"};
-  return {live:true,stamp:Date.now(),series:String(p.entry_id),seq:++serial,mono:m,hold:peak};
+  if(lastTime!==at){lastTime=at;changed=t;}
+  var d={live:false,series:key+"/"+epoch,stamp:t,seq:++serial,
+         output:out===3?"usb":out===4?"sony-bluetooth":"",
+         title:String(meta.play_title||"").slice(0,100),artist:String(meta.artist_name||"").slice(0,80),
+         hires:!!meta.is_high_resolution,trackNo:p.currentry_playtrack_num,tracks:p.total_playtrack_num};
+  if(duration>0&&at>=0){d.elapsed=Math.min(at,duration);d.duration=duration;}
+  if(out===3||out===4){meter=null;d.hint="Sony 当前输出未提供频谱";return d;}
+  if((!meter||!meter.visible)&&t>=nextLookup){meter=locate(p,0);nextLookup=t+300;}
+  d.hint="等待 Sony 原生频谱";
+  if(!meter||!meter.visible||t-changed>2200)return d;
+  var a=meter.spectrumIndexList,h=meter.peakholdIndexList;
+  if(!a||a.length!==12||!h||h.length!==12)return d;
+  var m=[],peak=[],max=0,held=0,active=0;
+  for(var i=0;i<12;i++){
+   var v=a[i],k=h[i];
+   var current=typeof v==="number"&&v>=0&&v<=30?31-v:0;
+   var high=typeof k==="number"&&k>=0&&k<=30?31-k:0;
+   if(current)active++;
+   max=Math.max(max,current);held=Math.max(held,high);
+   m.push(current/31);peak.push(high/31);
+  }
+  if(!active)return d;
+  d.live=true;d.mono=m;d.hold=peak;d.maxStep=max;d.heldStep=held;d.bands=active;
+  d.hint=d.title?(d.title+(d.artist?"  /  "+d.artist:"")):"Sony 原生频谱 · 31 级";
+  return d;
  }
- function uninstall(){stopped=true;panel=null;deadline=0;if(nativeApp&&nativeApp.analysisSony===bridge)nativeApp.closeAnalyzer();}
+ function uninstall(){resetMeter();stopped=true;panel=null;deadline=0;if(nativeApp&&nativeApp.analysisSony===bridge)nativeApp.closeAnalyzer();}
  Timer {interval:250;repeat:true;running:!bridge.stopped&&!!bridge.rootItem&&!!bridge.nativeApp&&!bridge.nativeApp.visible;onTriggered:bridge.refresh()}
  Rectangle {
   id:entry;objectName:"SonyAnalysisAction"

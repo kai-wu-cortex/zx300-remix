@@ -43,7 +43,51 @@ static int az_cpu(void){
     int percent=prev&&total>prev&&busy>=busy_prev?(int)((busy-busy_prev)*100/(total-prev)):-1;
     prev=total;busy_prev=busy;return percent;
 }
-static char *az_report(void){
+/* Small authenticated health response is also usable in Sony-only mode.
+ * Older kernels lack MemAvailable. Exclude shared pages from file cache. */
+static long az_available(FILE *fp){
+    char line[144];long avail=-1,free_k=-1,file=0,shared=0,inactive=-1,dirty=0,writeback=0;
+    while(fgets(line,sizeof(line),fp)){
+        if(sscanf(line,"MemAvailable: %ld",&avail)==1)break;
+        if(sscanf(line,"MemFree: %ld",&free_k)==1)continue;
+        if(sscanf(line,"Cached: %ld",&file)==1)continue;
+        if(sscanf(line,"Inactive(file): %ld",&inactive)==1)continue;
+        if(sscanf(line,"Dirty: %ld",&dirty)==1)continue;
+        if(sscanf(line,"Writeback: %ld",&writeback)==1)continue;
+        (void)sscanf(line,"Shmem: %ld",&shared);
+    }
+    if(avail>=0||free_k<0)return avail;
+    /* MT8590: don't count active mappings or dirty pages as spare RAM. */
+    if(inactive>=0&&inactive<file)file=inactive;
+    long clean=file-shared-dirty-writeback;
+    return free_k+(clean>0?clean*3/4:0);
+}
+static int az_pressure(int prior,long kb){
+    if(kb<0)return prior;
+    if(kb<(prior==2?32:22)*1024)return 2;
+    return kb<(prior?46:36)*1024;
+}
+static char *az_health(void){
+    static int mode;
+    FILE *fp=fopen("/proc/meminfo","r");
+    if(fp){mode=az_pressure(mode,az_available(fp));fclose(fp);}
+    char reply[80];
+    snprintf(reply,sizeof(reply),"{\"pressure\":%d,\"cpu\":%d}",mode,az_cpu());
+    return strdup(reply);
+}
+/* No per-bin cJSON nodes. Only bounded internally generated integers. */
+static void az_array(cJSON *j,const char *key,const int *values,unsigned count){
+    char raw[AZ_TRACE*2*6+2];size_t used=1;raw[0]='[';
+    for(unsigned i=0;i<count;i++){
+        int n=snprintf(raw+used,sizeof(raw)-used,"%s%d",i?",":"",values[i]);
+        if(n<1||(size_t)n>=sizeof(raw)-used-1)return;
+        used+=(size_t)n;
+    }
+    raw[used++]=']';raw[used]=0;
+    cJSON_AddRawToObject(j,key,raw);
+}
+enum az_view {AZ_ALL,AZ_SPECTRUM,AZ_STEREO,AZ_SIGNAL};
+static char *az_view_report(enum az_view page){
     if(!native.active||az_fd<0||native.player<=0||native.paused||native.buffering||native.waiting||
        (native.session.pending&(1u<<PB_SEEK)))return strdup("{\"live\":false}");
     az_drain();uint64_t t=now();
@@ -55,18 +99,20 @@ static char *az_report(void){
     az_until=t+550;
     (void)send(az_fd,&az_until,sizeof(az_until),MSG_DONTWAIT|MSG_NOSIGNAL);
     if(!az_seen||t-az_seen>350||az.filled<AZ_N)return strdup("{\"live\":false}");
-    if(!az_render||t-az_render>=90){az_snapshot(&az);az_render=t;}
+    if(!az_render||t-az_render>=40){az_snapshot(&az);az_render=t;}
     cJSON *j=cJSON_CreateObject();if(!j)return NULL;
     cJSON_AddBoolToObject(j,"live",1);
     cJSON_AddNumberToObject(j,"series",az_series);
     cJSON_AddNumberToObject(j,"seq",az_last.seq);
     cJSON_AddNumberToObject(j,"stamp",(double)az_seen);
-    cJSON_AddItemToObject(j,"water",cJSON_CreateIntArray(az.water,218));
+    if(page==AZ_ALL||page==AZ_SPECTRUM)az_array(j,"water",az.water,218);
     cJSON_AddStringToObject(j,"format",az_last.flac?"FLAC":"MP3");
     cJSON_AddStringToObject(j,"output",native_output());
     cJSON_AddNumberToObject(j,"rate",az.rate);cJSON_AddNumberToObject(j,"bits",az_last.bits);
     if(az_last.kbps)cJSON_AddNumberToObject(j,"kbps",az_last.kbps);
-    int cpu=az_cpu();if(cpu>=0&&cpu<=100)cJSON_AddNumberToObject(j,"cpu",cpu);
+    if(page==AZ_ALL||page==AZ_SIGNAL){
+        int cpu=az_cpu();if(cpu>=0&&cpu<=100)cJSON_AddNumberToObject(j,"cpu",cpu);
+    }
     if(!native_wireless_audio())cJSON_AddNumberToObject(j,"drops",az_last.drops);
     if(!native.offline&&native.total&&native.received<=native.total){
         int duration=nint(native_song(),"duration");
@@ -78,12 +124,14 @@ static char *az_report(void){
     for(int c=0;c<2;c++){
         int bars[AZ_BANDS];
         for(int i=0;i<AZ_BANDS;i++)bars[i]=(int)roundf(az.bands[c][i]);
-        cJSON_AddItemToObject(j,c?"right":"left",cJSON_CreateIntArray(bars,AZ_BANDS));
+        if(page==AZ_ALL||page==AZ_SPECTRUM)az_array(j,c?"right":"left",bars,AZ_BANDS);
         cJSON_AddNumberToObject(j,c?"rdb":"ldb",az.level[c]);
     }
-    int trace[AZ_TRACE*2];
-    for(int i=0;i<AZ_TRACE*2;i++)trace[i]=az.trace[i];
-    cJSON_AddItemToObject(j,"trace",cJSON_CreateIntArray(trace,AZ_TRACE*2));
+    if(page==AZ_ALL||page==AZ_STEREO){
+        int trace[AZ_TRACE*2];
+        for(int i=0;i<AZ_TRACE*2;i++)trace[i]=az.trace[i];
+        az_array(j,"trace",trace,AZ_TRACE*2);
+    }
     if(az.valid&&az_last.channels>1){
         cJSON_AddNumberToObject(j,"corr",az.corr);cJSON_AddNumberToObject(j,"width",az.width);
     }
@@ -102,3 +150,4 @@ static char *az_report(void){
     if(az.key>=0)cJSON_AddNumberToObject(j,"key",az.key);
     char *payload=cJSON_PrintUnformatted(j);cJSON_Delete(j);return payload;
 }
+static char *az_report(void){return az_view_report(AZ_ALL);}

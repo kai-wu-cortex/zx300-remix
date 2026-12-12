@@ -15,7 +15,7 @@ drawing=(cloud/'AnalyzerDraw.js').read_text(encoding='utf-8')
 sony_analyzer=(cloud/'SonyAnalyzerEntry.qml').read_text(encoding='utf-8')
 marker='Analyzer { host:app;sony:app.analysisSony;onDismissed:app.closeAnalyzer() }'
 assert app.count(marker)==1
-exports='number energy bars history dial scope levels meter signal jacks'.split()
+exports='number energy mask history dial scope levels meter signal jacks'.split()
 plot='property var plot:(function(){\n'+drawing+'\nreturn {'+','.join(k+':'+k for k in exports)+'};})()'
 panel=panel[panel.index('Rectangle {'):].replace('Plot.','instrument.plot.')
 panel=panel.replace('property var host:null','property var host:app')
