@@ -9,6 +9,24 @@
 #include <errno.h>
 #include "quality.h"
 #define STREAM_BLOCK 65536u
+/* Reuse the publication snapshot while a complete decode window is in RAM.
+ * Never carry it through a seek, an underrun or the last short read. */
+static inline int mp3_need_refresh(uint64_t now_ms,uint64_t last_ms,size_t buffered,int seek,int waiting){
+ return seek||waiting||buffered<16384||now_ms-last_ms>=250;
+}
+/* Hysteresis only after a real underrun. Count consecutive flushed bytes
+ * from the decoder cursor, never the sparse file size or a distant island. */
+static inline int mp3_lead_ready(uint64_t pos,uint64_t end,uint64_t total,int refill,unsigned kbps){
+ if(end<pos||end>total)return 0;
+ if(end==total)return 1;
+ uint64_t lead=kbps?8192:16384;
+ if(refill){
+  lead=(uint64_t)kbps*375; /* three seconds at the last decoded bitrate */
+  if(lead<STREAM_BLOCK)lead=STREAM_BLOCK;
+  if(lead>2*STREAM_BLOCK)lead=2*STREAM_BLOCK;
+ }
+ return end-pos>=lead;
+}
 #define STREAM_RANGE_MAGIC 0x3152585au
 struct stream_ranges {uint32_t magic,total;unsigned char bits[CLOUD_AUDIO_MAX/STREAM_BLOCK/8];};
 static inline int ranges_init(struct stream_ranges*m,uint64_t total){

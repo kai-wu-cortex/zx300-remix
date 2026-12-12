@@ -32,8 +32,8 @@ static int pan_bt_open(void){
 }
 static int pan_bt_write(const int16_t *input,int frames,int channels,int rate,int level){
  if(rate<8000||rate>48000||channels<1||channels>2||frames<0||frames>MINIMP3_MAX_SAMPLES_PER_FRAME/2)return -1;
- uint64_t t=clock_ms()*1000;if(t>bt_due+100000)bt_due=t;
- while(!stopping&&(t=clock_ms()*1000)<bt_due)usleep((useconds_t)((bt_due-t)>5000?5000:bt_due-t));
+ bt_pace((unsigned)frames,(unsigned)rate);
+ if(stopping)return -1;
  int16_t block[512];unsigned used=0;
  for(int i=0;i<frames;i++){
   int16_t output[12];unsigned n=pcm_resample(&pan_resampler,(unsigned)rate,input[i*channels],input[i*channels+channels-1],output);

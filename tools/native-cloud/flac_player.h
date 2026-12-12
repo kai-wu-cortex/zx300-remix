@@ -29,7 +29,7 @@ static int flac_commands(void*opaque){
   if(ch=='\n'){c->line[c->used]=0;c->used=0;long n;
    if(!strcmp(c->line,"stop")){stopping=1;break;}
    if(sscanf(c->line,"pause %ld",&n)==1){c->paused=n!=0;if(pcm)snd_pcm_drop(pcm);if(bluetooth)bt_close();}
-   else if(sscanf(c->line,"volume %ld",&n)==1&&n>=0&&n<=120){volume=n;if(ctl)control("master volume",volume,NULL,false);}
+   else if(sscanf(c->line,"volume %ld",&n)==1&&n>=0&&n<=120)player_volume((int)n);
    else if(sscanf(c->line,"seek %ld",&n)==1&&n>=0&&n<=86400000){c->seek_ms=n;c->seek_pending=true;if(pcm)snd_pcm_drop(pcm);if(bluetooth)bt_close();}
   }else if(c->used<sizeof(c->line)-1)c->line[c->used++]=ch;else{stopping=1;break;}
  }

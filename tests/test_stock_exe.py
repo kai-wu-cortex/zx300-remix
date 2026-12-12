@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +17,50 @@ class StockEXE(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('stock_host', MODULE)
         self.h = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.h)
+
+    def test_backup_policy_is_bound_for_new_and_legacy_packages(self):
+        self.assertEqual(self.h.backup_policy({'system_backup':'full'},False),'full')
+        self.assertEqual(self.h.backup_policy({},True),'explicit-skip')
+        for package,skip in (({},False),({'system_backup':'full'},True),({'system_backup':'unknown'},False)):
+            with self.assertRaises(ValueError):self.h.backup_policy(package,skip)
+
+    def test_sony_owns_transfer_and_late_transactions_stop_launch(self):
+        h = self.h
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base/'USB'
+            root.mkdir()
+            (root/'MUSIC').mkdir()
+            ops = object.__new__(h.Operations)
+            ops.bundle = base/'bundle'
+            ops.work = base/'work'
+            for folder in (ops.bundle, ops.work, base/'Data/Device'):
+                folder.mkdir(parents=True)
+            for target in (ops.bundle, base/'Data/Device'):
+                (target/'NW_WM_FW.UPG').write_bytes(b'fixture')
+            ops.volume = lambda: root
+            ops.p = dict(id='a'*16, files={'NW_WM_FW.UPG': h.sha(b'fixture')})
+            ops.s = dict(transport='sony', drive='Z:', token='b'*64)
+            with mock.patch.object(h,'ROOT',base), mock.patch.object(h.shared,'flush_volume'), \
+                    mock.patch.object(h.shared,'command') as direct, mock.patch.object(h.subprocess,'Popen') as launch:
+                (root/'.zx300-remix-stage-old').mkdir()
+                with self.assertRaises(ValueError):
+                    ops.stage()
+                self.assertFalse((root/h.shared.TOKEN_FILE).exists())
+                (root/'.zx300-remix-stage-old').rmdir()
+                ops.stage()
+                self.assertFalse((root/'NW_WM_FW.UPG').exists())
+                for name in ('NW_WM_FW.UPG','ZX300-Remix.request.old','RXpending','.zx300-old','ZX300-Remix-old'):
+                    (root/name).write_bytes(b'other')
+                    with self.assertRaises(ValueError):
+                        ops.trigger_bootstrap()
+                    self.assertEqual((root/name).read_bytes(), b'other')
+                    (root/name).unlink()
+                launch.assert_not_called()
+                ops.trigger_bootstrap()
+                launch.assert_called_once_with([str(base/'SoftwareUpdateTool.exe')],cwd=base)
+                launch.return_value.wait.assert_called_once_with()
+                direct.assert_not_called()
 
     def test_bootstrap_trigger_written_before_transport_and_never_repeated(self):
         for failure in ('bootstrap', 'activation'):

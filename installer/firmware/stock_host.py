@@ -31,6 +31,12 @@ PHASES = {'prepared', 'staging', 'staged', 'bootstrap-requested', 'bootstrap-rea
 
 def sha(data): return hashlib.sha256(data).hexdigest()
 
+def backup_policy(package, skip):
+    # Earlier standalone bootstrap packages were explicit-skip only.
+    mode=package.get('system_backup','explicit-skip')
+    require(mode==('explicit-skip' if skip else 'full'),'Backup policy mismatch')
+    return mode
+
 
 def check_history(root, expected):
     directories = {n.split('/')[0] for n in expected}
@@ -124,7 +130,7 @@ class Device(shared.full.FullDevice):
 class Operations:
     def __init__(self, bundle, work, package, state):
         self.bundle, self.work, self.p, self.s = Path(bundle), Path(work), package, state
-        self.adb = str(ROOT / 'runtime/adb/adb.exe')
+        self.adb = str(runtime_dir() / 'adb/adb.exe')
         self.tool = self.bundle / 'scsitool.exe'
         self.target = self.bundle / 'full.zip'
         self.manifest = inspect(self.target)
@@ -149,14 +155,28 @@ class Operations:
         for name in ('NW_WM_FW.UPG', 'userdata.tar.gz', 'userdata', 'steps', shared.TOKEN_FILE):
             require(not (root / name).exists(), 'Existing update content; reconcile before first installation: ' + name)
         need = shared.full.required_space(self.manifest)['/contents'] + 256 * 1024**2
+        if self.p.get('system_backup')=='full':need+=838860800
         require(shutil.disk_usage(root).free > need, 'Insufficient internal storage for complete deployment')
         require(shutil.disk_usage(self.work).free > 2 * 1024**3, 'Insufficient host staging space')
         return {'passed': True, 'route': self.p['route'], 'model': self.p['model_id'],
                 'system_interfaces': 'checked by recovery before bootstrap writes', 'flash_started': False,
-                'system_backup': 'explicit-skip', 'full_components': len(self.manifest['files'])}
+                'system_backup': self.p.get('system_backup','explicit-skip'), 'full_components': len(self.manifest['files'])}
+
+    def check_sony_destination(self, root):
+        if self.s.get('transport') != 'sony':
+            return
+        # Repeat the router's checks after volume discovery, including on
+        # resume. A new pending request must never become a fresh install.
+        allowed = {shared.TOKEN_FILE.lower(), 'zx300-first-' + self.p['id']}
+        allowed.update(name.split('/')[0].lower() for name in self.p.get('retained_history', {}))
+        for entry in root.iterdir():
+            name = entry.name.lower()
+            if name.startswith(('rx', 'zx300-', '.zx300-', 'nw_wm_fw.upg')):
+                require(name in allowed, 'Existing transaction before Sony transfer')
 
     def stage(self):
         root = self.volume()
+        self.check_sony_destination(root)
         for name in ('userdata', 'userdata.tar.gz', 'steps'):
             require(not (root / name).exists(), 'Unexpected prior bootstrap state')
         tx = root / ('ZX300-FIRST-' + self.p['id'])
@@ -164,7 +184,8 @@ class Operations:
         tx.mkdir(exist_ok=True)
         require({p.name for p in tx.iterdir()} <= {'bootstrap.UPG', 'bootstrap.UPG.part'}, 'Unknown bootstrap transaction content')
         stage_one(self.bundle / 'NW_WM_FW.UPG', tx / 'bootstrap.UPG')
-        stage_one(self.bundle / 'NW_WM_FW.UPG', root / 'NW_WM_FW.UPG')
+        if self.s.get('transport')!='sony':
+            stage_one(self.bundle / 'NW_WM_FW.UPG', root / 'NW_WM_FW.UPG')
         token = self.work / 'token'
         if not token.exists():
             with token.open('xb') as f:
@@ -176,8 +197,19 @@ class Operations:
     def trigger_bootstrap(self):
         root = self.volume()
         require((root / shared.TOKEN_FILE).read_text() == self.s['token'], 'Challenge changed')
-        require(file_sha(root / 'NW_WM_FW.UPG') == self.p['files']['NW_WM_FW.UPG'], 'Bootstrap changed after staging')
         require(file_sha(root / ('ZX300-FIRST-' + self.p['id']) / 'bootstrap.UPG') == self.p['files']['NW_WM_FW.UPG'], 'Preserved bootstrap changed')
+        if self.s.get('transport')=='sony':
+            # The protected Sony application alone copies and activates the UPG.
+            # The launch intent has already been made durable by advance().
+            target=ROOT/'Data/Device/NW_WM_FW.UPG'
+            self.check_sony_destination(root)
+            require(not target.is_symlink() and file_sha(target)==self.p['files']['NW_WM_FW.UPG'],
+                    'Sony payload changed before launch')
+            shared.flush_volume(self.s['drive'])
+            child=subprocess.Popen([str(ROOT/'SoftwareUpdateTool.exe')],cwd=ROOT)
+            child.wait()
+            return  # The process exit code cannot establish success. Verify the boot.
+        require(file_sha(root / 'NW_WM_FW.UPG') == self.p['files']['NW_WM_FW.UPG'], 'Bootstrap changed after staging')
         shared.flush_volume(self.s['drive'])
         shared.command([self.tool, '-c', '-s', 'nw-zx300', self.s['drive'], 'do_fw_upgrade'])
 
@@ -209,6 +241,11 @@ class Operations:
         require(local.stat().st_size == 16777216, 'Unexpected original boot backup length')
         require(d.shell(shared.full.B + ' sha256sum ' + remote).split()[0] == file_sha(local), 'Boot backup mismatch')
         self.s['boot_backup_sha256'] = file_sha(local)
+        if self.s.get('system_backup')=='full':
+            d.shell('(cd '+tx+'; test ! -L system-before.img && test ! -L system-before.sha256 && '
+                    'test "$(/xbin/busybox stat -c %s system-before.img)" = 838860800 && '
+                    '/xbin/busybox sha256sum -c system-before.sha256)')
+            self.s['system_backup_sha256']=d.shell(shared.full.B+' sha256sum '+tx+'/system-before.img').split()[0]
 
     def install(self, resume=False):
         d = self.device()
@@ -291,14 +328,23 @@ def device_lock(identity):
         kernel.CloseHandle(handle)
 
 
+def runtime_dir():
+    return ROOT / ('runtime/compat' if sys.version_info[:2]==(3,8) else 'runtime')
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--work', type=Path, required=True)
     group = parser.add_mutually_exclusive_group()
     for name in ('check-package', 'preflight', 'apply', 'resume', 'status'): group.add_argument('--' + name, action='store_true')
     parser.add_argument('--skip-system-backup', action='store_true')
+    parser.add_argument('--sony-transfer',action='store_true')
     args = parser.parse_args()
     bundle = ROOT / 'bundle'; package = load_package(bundle)
+    if args.sony_transfer:
+        # Validate both offline components before staging, even on a resume.
+        # "adb version" does not start a daemon or interact with USB.
+        subprocess.run([str(runtime_dir()/'adb/adb.exe'),'version'],check=True,
+                       timeout=15,capture_output=True,creationflags=0x08000000)
     if args.check_package:
         print(json.dumps({'package_checked': True, 'route': package['route'], 'flash_started': False})); return
     with device_lock(package['device_sha256']), lock(args.work):
@@ -306,20 +352,22 @@ def main():
         state = json.loads(journal.read_text(encoding='utf-8')) if journal.exists() else None
         if state:
             require(state.get('package_sha256') == file_sha(bundle / 'package.json') and state.get('phase') in PHASES, 'Journal/package mismatch')
+            require(state.get('transport','direct')==('sony' if args.sony_transfer else 'direct'),'Installation transport changed')
         if args.status:
             print(json.dumps(state or {'phase': 'not-started'}, ensure_ascii=False)); return
         if not state:
             require(not args.resume, 'No original transaction to resume')
             state = {'schema': 1, 'phase': 'prepared', 'package_sha256': file_sha(bundle / 'package.json'),
-                     'token': os.urandom(32).hex(), 'system_backup': 'explicit-skip'}
+                     'transport':'sony' if args.sony_transfer else 'direct',
+                     'token': os.urandom(32).hex(), 'system_backup': package.get('system_backup','explicit-skip')}
             ops = Operations(bundle, args.work, package, state)
             result = ops.preflight(); print(json.dumps(result), flush=True)
             if not args.apply: return
-            require(args.skip_system_backup, 'Explicit --skip-system-backup is required; no fabricated system backup')
+            backup_policy(package,args.skip_system_backup)
             shared.save(journal, state)
         else:
             require(args.resume, 'Existing transaction: use --status or --resume, never repeat --apply')
-            require(args.skip_system_backup and state.get('system_backup') == 'explicit-skip', 'Backup policy mismatch')
+            require(state.get('system_backup')==backup_policy(package,args.skip_system_backup),'Backup policy mismatch')
             ops = Operations(bundle, args.work, package, state)
         advance(state, lambda: shared.save(journal, state), ops)
 

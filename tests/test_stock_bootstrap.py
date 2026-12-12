@@ -33,6 +33,28 @@ class BootstrapExit(unittest.TestCase):
         with self.assertRaises(ValueError): self.m.checked_boot_writer('unknown', '/tx', [])
 
     @unittest.skipUnless(BASH.exists(), 'Git Bash required')
+    def test_stock_backup_guard_requires_correct_readback_and_preserves_prior_files(self):
+        for mode in ('good', 'corrupt', 'existing'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory(prefix='stock-copy-') as tmp:
+                root = Path(tmp)
+                (root/'source').write_bytes(b'abcd')
+                image = root/'system-before.img'
+                if mode == 'existing':
+                    image.write_bytes(b'old')
+                lines = [line.replace('/emmc@android', 'source').replace('838860800', '4')
+                         for line in self.m.stock_backup_guard()]
+                prefix = 'B=bb\nTX=.\nbb() { "$@"; }\n'
+                if mode == 'corrupt':
+                    prefix += 'bb() { if test "$1" = dd; then printf xxxx > system-before.img; else "$@"; fi; }\n'
+                result = subprocess.run([str(BASH), '-c', prefix+self.m.checked_guard(lines)+'\necho ALLOWED\n'],
+                                        cwd=root, capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode == 0, mode == 'good', result.stderr)
+                self.assertEqual('ALLOWED' in result.stdout, mode == 'good')
+                self.assertEqual((root/'system-before.sha256').exists(), mode == 'good')
+                if mode == 'existing':
+                    self.assertEqual(image.read_bytes(), b'old')
+
+    @unittest.skipUnless(BASH.exists(), 'Git Bash required')
     def test_guard_stops_on_nonfinal_failure(self):
         for lines in (['false','true'], ['test -d /does-not-exist', 'true']):
             body=self.m.checked_guard(lines)+'\necho FLASH_ALLOWED\n'

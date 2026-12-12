@@ -47,6 +47,7 @@ class WindowsFrontendTests(unittest.TestCase):
             check(transport)
             subprocess.run([str(transport),'--self-test'],check=True,timeout=20)
             subprocess.run([str(transport),'--ack-self-test'],check=True,timeout=20)
+            subprocess.run([str(transport),'--pipe-self-test'],check=True,timeout=15)
 
 
 if __name__ == '__main__': unittest.main()

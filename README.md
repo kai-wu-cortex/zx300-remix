@@ -8,6 +8,10 @@ Sony Walkman ZX300 系列的社区适配工程：保留 Sony 原生界面，加�
 
 原版 Sony Windows EXE 壳的 Remix 升级目前仅在一台已装 Remix 的 ZX300A 上完成绑定实测，仍是开发候选；干净原厂首装和 Windows 7 尚未验收。见[原版外壳开发状态](docs/OFFICIAL_STYLE_INSTALLER.md)。
 
+原生 EXE 开发版以 Windows 7 SP1、8、8.1、10、11 为目标，提供无固件环境检测程序。查看[各系统验证状态](docs/WINDOWS_HOST_COMPAT.md)。此项改动不改变已发布通用向导的系统要求。
+
+[统一 EXE 开发版](docs/UNIFIED_WINDOWS.md) 可按绑定的设备记录选择原厂首装、旧版升级或同版修复。首装含旧版 Windows 兼容运行库，尚未完成各系统真机验收。
+
 | 发布 | 适用范围 | 下载与指导 |
 | --- | --- | --- |
 | **v0.5.7 通用安装器** | Windows GUI、macOS GUI、CLI；核心 v0.4.0，仍须通过设备兼容检查 | [Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.5.7) · [Windows](docs/ONE_CLICK.md) · [Mac](docs/MACOS.md) · [CLI](docs/FIRST_INSTALL.md) |
@@ -30,6 +34,8 @@ EXE 预览包已在一台 NW-ZX300A 上完成官方 2.02 恢复后的首次安�
 | AstraPod | Rockbox hosted port，ZX300 音频/触屏/GPU 适配、Classic / Apple Music / nano 风格、歌词和封面交互 |
 
 网易云播放页点“歌词”或轻点专辑封面，会立即定位当前播放句；换句采用渐变与平滑移动。手动翻看歌词后，停止滚动约 3.2 秒恢复跟随；点歌词可跳转到该句。长按封面仍可查看全屏封面。
+
+当前源码在网易云「设置 → 关于作者」提供项目地址与第三方项目二维码。在线播放和预加载完成并校验通过后，歌曲保存到内置存储的 `MUSIC/NetEase/`。在 Sony 端更新音乐库后，可按文件夹查看。清理临时缓存会停止播放并保留完整歌曲。详见[保存规则与验证方法](docs/NETEASE_LIBRARY.md)。
 
 v0.4.0 已包含 [Sony 蓝牙耳机输出与锁屏播放](docs/BLUETOOTH_AUDIO.md)、[热点＋蓝牙耳机同时串流](docs/PAN_A2DP_EXPERIMENT.md)、[下载重试与进度恢复](docs/DOWNLOAD_RECOVERY.md)、[封面缓存](docs/COVER_ART_CACHE.md)和[连拼输入与歌词动画](docs/CHINESE_INPUT_AND_LYRICS.md)。热点＋耳机共存仍是实验功能。
 

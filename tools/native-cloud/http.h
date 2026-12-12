@@ -27,6 +27,18 @@ static void cloud_accept(int server,pid_t child){
    code=409;if(!child&&access("/tmp/zx300-launch-session",F_OK)!=0&&(native.active||audio_idle())){
     native.active=true;native.heartbeat=now();code=202;
    }
+  }else if(!strcmp(method,"GET")&&native.active&&!strncmp(route,"project-qr/",11)){
+   /* Local rendering only. Never expose or mutate the sign-in QR state. */
+   const char*repo=route+11,*slash=strchr(repo,'/');
+   code=400;
+   if(slash&&slash!=repo&&slash[1]&&!strchr(slash+1,'/')&&!strstr(repo,"..")&&
+      repo[0]!='.'&&slash[1]!='.'&&strlen(repo)<=100&&
+      strspn(repo,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._/")==strlen(repo)){
+    char url[128],bits[57*57+1];
+    snprintf(url,sizeof(url),"https://github.com/%s",repo);
+    int n=native_qr_encode(url,bits,sizeof(bits));
+    if(n){native_reply(fd,200,"text/plain",bits,(size_t)n*n);close(fd);return;}
+   }
   }else if(!strcmp(method,"GET")&&!strcmp(route,"status")){
    native.heartbeat=now();cJSON*j=native_state();payload=cJSON_PrintUnformatted(j);cJSON_Delete(j);code=200;
   }else if(!strcmp(method,"POST")&&!strcmp(route,"action")){

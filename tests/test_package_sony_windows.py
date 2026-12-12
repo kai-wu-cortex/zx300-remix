@@ -74,6 +74,16 @@ class OfficialPackage(unittest.TestCase):
             self.assertFalse(result['release_ready'])
             self.assertEqual(result['device_names'],['NW-ZX300A'])
             self.assertEqual(result['bridge']['backup_mode'],'explicit-skip')
+            self.assertEqual(tuple(result['windows_targets']),('7 SP1','8','8.1','10','11'))
+            self.assertEqual(result['windows_verified'],[])
+            self.assertTrue(result['components']['Sony-SFX.exe']['delay_imports'])
+            from windows_compat import OS_GUIDS
+            for guid in OS_GUIDS:self.assertIn(guid.encode('ascii'),(out/'verified/RemixBridge.exe').read_bytes())
+            self.assertEqual(result['system_exports'],886)
+            self.assertFalse(result['host_check']['flashable'])
+            self.assertFalse((out/'verified/ZX300-Remix-Windows-Check.exe').exists())
+            subprocess.run([str(out/'ZX300-Remix-Windows-Check.exe'),'--host-check'],check=True,timeout=20)
+            subprocess.run([str(out/'verified/RemixBridge.exe'),'--host-check'],check=True,timeout=20)
             self.assertEqual((out/'verified/Data/Device/NW_WM_FW.UPG').read_bytes(),(package/'NW_WM_FW.UPG').read_bytes())
             subprocess.run([str(out/'verified/RemixBridge.exe'),'--self-test'],check=True,timeout=20)
 

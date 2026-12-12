@@ -19,6 +19,7 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from sony_exe_shell import reference,parse,repack
+from windows_compat import requirements,build_probe,TARGETS
 
 RUNTIME={'SoftwareUpdateTool.exe','Data/App/WmFwUpdater.dll','Data/App/msvcp100.dll','Data/App/msvcr100.dll'}
 PINNED={'SoftwareUpdateTool.exe':'d79d6bbb8d6e743ff84c92e26bfe0541b12abef6bac3258910aee18465a5673f',
@@ -39,7 +40,7 @@ def check_route(metadata,*,bridge_protocol=None):
     if metadata.get('schema')!=1 or metadata.get('route')!='self-contained-native' or metadata.get('completion')!='RXR1' or metadata.get('stock_first_install') is not False:
         raise ValueError('Unsupported official-shell firmware route')
 
-def build_bridge(zig,output,metadata,scsi,hashes,*,skip_system=False,retry_request_sha=None):
+def build_bridge(zig,output,metadata,scsi,hashes,*,system_exports,skip_system=False,retry_request_sha=None,profile=None):
     from package_native_windows import SCSI_SHA
     from native_pe import check
     check_route(metadata,bridge_protocol='RX1/RXR1-v1')
@@ -57,23 +58,23 @@ def build_bridge(zig,output,metadata,scsi,hashes,*,skip_system=False,retry_reque
                  'RX_NEED_FULL':str(metadata['space_full_bytes'])+'ULL',
                  'RX_SONY_SKIP':'1' if skip_system else '0',
                  'RX_SONY_FILES':','.join('{L'+json.dumps(n.replace('/','\\'))+','+json.dumps(h)+'}' for n,h in sorted(hashes.items()))}
+        if profile and profile.get('release'):
+            from remix_release import request_name,evidence,digest
+            if retry_request_sha:raise ValueError('A chained release cannot reuse a legacy retry request')
+            defines['RX_REQUEST_FILE']='L'+json.dumps(request_name(profile))
+            previous=profile['release']['prior']['id']
+            defines['RX_PREVIOUS']='L"RX'+previous+'"'
+            for key,item in [('RX_PREV_RESULT','result.txt'),('RX_PREV_REQUEST','request.txt')]:
+                defines[key]=json.dumps(digest(evidence(profile)[item]))
         if retry_request_sha:
             if not isinstance(retry_request_sha,str) or len(retry_request_sha)!=64 or any(c not in '0123456789abcdef' for c in retry_request_sha):raise ValueError('Invalid retained request SHA256')
             defines['RX_RETRY_BEFORE_TRANSFER']='1'
             defines['RX_RETRY_REQUEST_SHA']=json.dumps(retry_request_sha)
         header.write_text(''.join('#define '+k+' '+v+'\n' for k,v in defines.items()),encoding='ascii')
-        manifest=temp/'app.manifest'
-        manifest.write_text('''<?xml version="1.0" encoding="UTF-8"?><assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><assemblyIdentity version="0.5.6.0" processorArchitecture="x86" name="ZX300.Remix.SonyBridge" type="win32"/><trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="requireAdministrator" uiAccess="false"/></requestedPrivileges></security></trustInfo></assembly>''',encoding='utf-8')
-        rc=temp/'bridge.rc';obj=temp/'bridge.obj'
-        rc.write_text('1 24 "'+manifest.as_posix()+'"\n102 RCDATA "'+Path(scsi).absolute().as_posix()+'"\n',encoding='utf-8')
-        subprocess.run([str(zig),'rc','/:target','x86','/:output-format','coff','/fo',str(obj),str(rc)],check=True,timeout=180)
-        source=Path(__file__).resolve().parents[1]/'installer/native/sony_bridge.c'
-        args=[str(zig),'cc','-target','x86-windows.win7-gnu','-Os','-Wall','-Wextra','-Werror','-DUNICODE','-D_UNICODE',
-              '-DRX_PACKAGE_HEADER="'+header.as_posix()+'"','-isystem',str(zig.parent/'lib/libc/include/any-windows-any'),
-              str(source),str(obj),'-nostdlib','-ffreestanding','-fno-builtin','-ffunction-sections','-fdata-sections',
-              '-Wl,--gc-sections','-Wl,--entry,rx_entry','-Wl,--subsystem,windows',
-              '-Wl,--major-subsystem-version,6','-Wl,--minor-subsystem-version,1',
-              '-luser32','-lgdi32','-lcomctl32','-lshell32','-ladvapi32','-lkernel32','-o',str(output)]
+        from windows_compat import compiler,resources,import_header
+        obj=resources(zig,temp,'SonyBridge',True,[(102,scsi)])
+        args=compiler(zig,'sony_bridge.c')+['-DRX_PACKAGE_HEADER="'+header.as_posix()+'"',
+            import_header(temp,system_exports),obj,'-o',str(output)]
         subprocess.run(args,check=True,timeout=240)
     raw=output.read_bytes()
     if 'do_fw_upgrade'.encode('utf-16le') in raw or '安装 ZX300 Remix'.encode('utf-16le') in raw:
@@ -100,10 +101,13 @@ def build(source,output,*,package=None,zig=None,scsi=None,skip_system=False,retr
     source=Path(source);output=Path(output).absolute()
     if source.is_symlink() or not source.is_file():raise ValueError('Expected original Sony reference EXE')
     raw=source.read_bytes();original=reference(raw)
-    metadata=None
+    metadata=None;profile=None
     if package is not None:
         from native_recovery import verify_built_package
         metadata=verify_built_package(package)
+        raw_manifest=(Path(package)/'manifest.json').read_bytes()
+        if hashlib.sha256(raw_manifest).hexdigest()!=metadata['manifest_sha256']:raise ValueError('Changed routing manifest')
+        profile=json.loads(raw_manifest)['profile']
         check_route(metadata,bridge_protocol='RX1/RXR1-v1')
         if not zig or not scsi:raise ValueError('Bridge compiler/USB helper required')
     elif skip_system or retry_request_sha:raise ValueError('Backup skip/retry requires a bound firmware candidate')
@@ -115,6 +119,16 @@ def build(source,output,*,package=None,zig=None,scsi=None,skip_system=False,retr
         source_hashes=inventory(extracted)
         if set(source_hashes)!=MEMBERS:raise ValueError('Unexpected official CAB inventory')
         if any(source_hashes[p]!=h for p,h in PINNED.items()):raise ValueError('Official runtime hash mismatch')
+        # Include the outer SFX, its delayed imports, Sony's private CRT, the
+        # updater and the USB identity helper. The probe stays outside the CAB.
+        components={name:extracted/name for name in sorted(RUNTIME)}
+        components['Sony-SFX.exe']=source
+        if scsi is not None:
+            from package_native_windows import SCSI_SHA
+            if Path(scsi).is_symlink() or sha(scsi)!=SCSI_SHA:raise ValueError('Unrecognized USB identity helper')
+            components['scsitool.exe']=Path(scsi)
+        exports,component_report=requirements(components)
+        probe=build_probe(zig,output/'ZX300-Remix-Windows-Check.exe',components) if zig else None
         bundle=temp/'bundle';bundle.mkdir()
         for name in sorted(MEMBERS-{'Data/Device/NW_WM_FW.UPG'}):
             dest=bundle/name;dest.parent.mkdir(parents=True,exist_ok=True)
@@ -133,6 +147,11 @@ def build(source,output,*,package=None,zig=None,scsi=None,skip_system=False,retr
             notice='实验性 Remix 官方壳升级候选，仅用于清单绑定的已有 Remix ZX300A。不是原厂首次安装包，也不是 Sony 官方发布。\n请先打开播放器 USB 存储再运行。Sony 窗口负责更新；最终结果须以本机校验记录及 RXR1 回执为准。\n'
             notice+='备份策略：'+('明确跳过完整系统分区备份；仍保留实际替换文件及启动分区备份。' if skip_system else '完整系统分区、实际替换文件和启动分区均备份。')+'\n'
             notice+='本机记录：%LOCALAPPDATA%\\ZX300-Remix\\'+metadata['id']+'\\sony-bridge.log。取消或断开后保留事务，不自动重启官方更新窗口。\n'
+            if profile.get('release'):
+                from remix_release import transition
+                release=profile['release']
+                action='同版本修复' if transition(profile)=='repair' else '增量升级'
+                notice=f"Remix {release['from']} → {release['to']}  ·  {action}\n"+notice
             copy_bound_payload(Path(package)/'NW_WM_FW.UPG',bundle/'Data/Device/NW_WM_FW.UPG',metadata['upg_sha256'])
             for language in LANGUAGES:
                 disclaimer=bundle/('Data/Device/disclaimer_'+language+'.txt')
@@ -141,7 +160,8 @@ def build(source,output,*,package=None,zig=None,scsi=None,skip_system=False,retr
         (bundle/('REMIX-CANDIDATE.txt' if metadata else 'REMIX-PREVIEW.txt')).write_text(notice,encoding='utf-8')
         bridge=None
         if metadata:
-            bridge=build_bridge(zig,bundle/'RemixBridge.exe',metadata,scsi,inventory(bundle),skip_system=skip_system,retry_request_sha=retry_request_sha)
+            bridge=build_bridge(zig,bundle/'RemixBridge.exe',metadata,scsi,inventory(bundle),
+                                system_exports=exports,skip_system=skip_system,retry_request_sha=retry_request_sha,profile=profile)
         hashes=inventory(bundle)
         ddf=['.OPTION EXPLICIT','.Set Cabinet=ON','.Set Compress=ON','.Set CompressionType=MSZIP',
              '.Set CabinetNameTemplate=payload.cab','.Set DiskDirectoryTemplate=.',
@@ -154,7 +174,7 @@ def build(source,output,*,package=None,zig=None,scsi=None,skip_system=False,retr
         settings=configparser.ConfigParser(interpolation=None);settings.optionxform=str
         settings.read_string(original['settings'].decode('utf-16'))
         settings['Package']['ProductName']='Remix Official Shell Preview'
-        settings['Package']['WindowTitle']='Remix Official Shell Preview - Not Installable'
+        settings['Package']['WindowTitle']='ZX300 Remix 界面预览（无固件，不能安装）'
         settings['Package']['TotalFileSize']=str(sum((bundle/n).stat().st_size for n in hashes))
         for section in ('Execution_x86','Execution_x64'):
             if settings[section]['FileName']!='SoftwareUpdateTool.exe':raise ValueError('Unexpected Sony startup program')
@@ -163,17 +183,28 @@ def build(source,output,*,package=None,zig=None,scsi=None,skip_system=False,retr
                 settings[section]['ForceElevation']='True'
         if metadata:
             settings['Package']['ProductName']='Remix Official Shell Candidate'
-            settings['Package']['WindowTitle']='Remix Official Shell - Experimental'
+            settings['Package']['WindowTitle']='ZX300 Remix 升级测试（仅限已绑定设备）'
         text=io.StringIO();settings.write(text,space_around_delimiters=False)
         result=repack(raw,text.getvalue().replace('\n','\r\n').encode('utf-16'),new_cab)
         exe=output/('ZX300-Remix-Official-Shell-EXISTING-ONLY-CANDIDATE.exe' if metadata else 'ZX300-Remix-Official-Shell-PREVIEW-NOT-INSTALLABLE.exe')
         exe.write_bytes(result)
         # Independently expand the bytes recovered from the final EXE.
         recovered=parse(exe.read_bytes())
+        final_settings=configparser.ConfigParser(interpolation=None)
+        final_settings.optionxform=str
+        final_settings.read_string(recovered['settings'].decode('utf-16'))
         recovered_cab=temp/'recovered.cab';recovered_cab.write_bytes(recovered['cab'])
         verified=output/'verified';verified.mkdir()
         run('expand.exe',['-F:*',recovered_cab,verified],temp)
         if inventory(verified)!=hashes:raise ValueError('Final EXE extraction differs from expected bundle')
+        components.update({name:verified/name for name in RUNTIME})
+        components['Sony-SFX.exe']=exe
+        if requirements(components)!=(exports,component_report):raise ValueError('Final Windows import contract changed')
+        for section in ('Execution_x86','Execution_x64'):
+            if (dict(final_settings[section])!=dict(settings[section]) or
+                final_settings[section]['FileName']!=('RemixBridge.exe' if metadata else 'SoftwareUpdateTool.exe') or
+                final_settings[section].getboolean('ForceElevation')!=bool(metadata)):
+                raise ValueError('Inconsistent Windows startup route')
         if any(hashes[n]!=source_hashes[n] for n in RUNTIME):raise ValueError('Official runtime was altered')
         report=dict(schema=1,exe=str(exe),exe_sha256=sha(exe),flashable=metadata is not None,release_ready=False,
                     official_sfx_reused=True,original_runtime_unchanged=True,
@@ -183,7 +214,10 @@ def build(source,output,*,package=None,zig=None,scsi=None,skip_system=False,retr
                     device_names=sorted({e.text for e in doc.findall('Devices/Device/DevicePropertyProductInfo')}),
                     bridge=bridge,package_id=metadata['id'] if metadata else None,
                     device_access=False,updater_launched=False,windows7_tested=False,
-                    blockers=['actual official transport/normal-boot receipt test','stock-first self-contained route','actual Windows 7 validation'])
+                    windows_targets=TARGETS,windows_verified=[],host_check=probe,components=component_report,
+                    system_exports=sum(map(len,exports.values())),
+                    blockers=['actual official transport/normal-boot receipt test','stock-first self-contained route',
+                              'physical Windows 7 SP1, 8, 8.1, 10 and 11 validation for this build'])
         (output/'shell-verification.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
         return report
 

@@ -18,6 +18,9 @@
 #include <time.h>
 #include <unistd.h>
 #include "quality.h"
+#define OFFLINE "/contents/.astrapod-zx300/cloud/offline"
+#define NETEASE_MUSIC_ROOT "/contents/MUSIC"
+#include "music_library.h"
 #define MINIMP3_IMPLEMENTATION
 #define MINIMP3_ONLY_MP3
 #include "vendor/minimp3.h"
@@ -36,6 +39,12 @@ static struct saved {const char *name;snd_ctl_elem_value_t *value;} saved[]={
  {"analog input device",NULL},{"output device",NULL},{"headphone amp",NULL},
  {"playback mute",NULL},{"digital playback mute",NULL},{"headphone mute",NULL}};
 static int volume;
+static bool mixer_snapshot,mixer_error;
+static long mixer_value(const snd_ctl_elem_value_t *v,snd_ctl_elem_type_t type){
+ if(type==SND_CTL_ELEM_TYPE_ENUMERATED)return snd_ctl_elem_value_get_enumerated(v,0);
+ if(type==SND_CTL_ELEM_TYPE_BOOLEAN)return snd_ctl_elem_value_get_boolean(v,0);
+ return snd_ctl_elem_value_get_integer(v,0);
+}
 static int control(const char *name,long value,const char *item,bool maximum){
  snd_ctl_elem_info_t *info;snd_ctl_elem_info_alloca(&info);
  snd_ctl_elem_info_set_interface(info,SND_CTL_ELEM_IFACE_MIXER);snd_ctl_elem_info_set_name(info,name);
@@ -55,7 +64,15 @@ static int control(const char *name,long value,const char *item,bool maximum){
  if(type==SND_CTL_ELEM_TYPE_ENUMERATED)snd_ctl_elem_value_set_enumerated(v,0,value);
  else if(type==SND_CTL_ELEM_TYPE_BOOLEAN)snd_ctl_elem_value_set_boolean(v,0,value);
  else snd_ctl_elem_value_set_integer(v,0,value);
- return snd_ctl_elem_write(ctl,v);
+ if(snd_ctl_elem_write(ctl,v)<0||snd_ctl_elem_read(ctl,v)<0)return -1;
+ long actual=mixer_value(v,type);
+ if(actual!=value){fprintf(stderr,"mixer_readback_failed=%s\n",name);return -1;}
+ return 0;
+}
+static void player_volume(int level){
+ if(ctl&&control("master volume",level,NULL,false)<0){
+  mixer_error=true;stopping=1;
+ }else volume=level;
 }
 static int route(void){
  if(snd_ctl_open(&ctl,"hw:0",0)<0)return -1;
@@ -64,21 +81,35 @@ static int route(void){
   snd_ctl_elem_value_set_interface(saved[i].value,SND_CTL_ELEM_IFACE_MIXER);snd_ctl_elem_value_set_name(saved[i].value,saved[i].name);
   if(snd_ctl_elem_read(ctl,saved[i].value)<0){snd_ctl_elem_value_free(saved[i].value);saved[i].value=NULL;if(i>=7)continue;fprintf(stderr,"missing mixer: %s\n",saved[i].name);return -1;}
  }
- if(control("master volume",0,NULL,false)<0)return -1;
- if(control("master gain",0,NULL,true)<0 || control("analog playback mute",1,NULL,false)<0 ||
-    control("analog input device",0,"off",false)<0 || control("output device",0,"headphone",false)<0 ||
-    control("headphone amp",0,balanced?"smaster-btl":"smaster-se",false)<0 || control("playback mute",0,NULL,false)<0 ||
-    (saved[7].value&&control("digital playback mute",0,NULL,false)<0) || (saved[8].value&&control("headphone mute",0,NULL,false)<0))return -1;
- return control("master volume",volume,NULL,false);
+ mixer_snapshot=true;
+ return output_apply(balanced,volume,saved[7].value!=NULL,saved[8].value!=NULL,control);
 }
-static void restore(void){
+static int restore_control(unsigned row){
+ if(!saved[row].value)return 0;
+ snd_ctl_elem_info_t *info;snd_ctl_elem_info_alloca(&info);
+ snd_ctl_elem_info_set_interface(info,SND_CTL_ELEM_IFACE_MIXER);
+ snd_ctl_elem_info_set_name(info,saved[row].name);
+ if(snd_ctl_elem_info(ctl,info)<0||snd_ctl_elem_info_get_count(info)!=1)return -1;
+ snd_ctl_elem_type_t type=snd_ctl_elem_info_get_type(info);
+ if(type!=SND_CTL_ELEM_TYPE_ENUMERATED&&type!=SND_CTL_ELEM_TYPE_INTEGER&&type!=SND_CTL_ELEM_TYPE_BOOLEAN)return -1;
+ long expected=mixer_value(saved[row].value,type);
+ if(snd_ctl_elem_write(ctl,saved[row].value)<0||snd_ctl_elem_read(ctl,saved[row].value)<0)return -1;
+ return mixer_value(saved[row].value,type)==expected?0:-1;
+}
+static int restore(void){
+ int result=mixer_error?-1:0;
  bt_close();
  if(pcm){snd_pcm_drop(pcm);snd_pcm_close(pcm);pcm=NULL;}
  if(ctl){
-  (void)control("master volume",0,NULL,false);
-  for(int i=(int)(sizeof(saved)/sizeof(saved[0]))-1;i>=0;i--)if(saved[i].value){snd_ctl_elem_write(ctl,saved[i].value);snd_ctl_elem_value_free(saved[i].value);saved[i].value=NULL;}
+  unsigned count=sizeof(saved)/sizeof(saved[0]);
+  if(mixer_snapshot&&output_restore(count,control,restore_control)<0){
+   fprintf(stderr,"player_failure=mixer_restore\n");result=-1;
+  }
+  mixer_snapshot=false;
+  for(unsigned i=0;i<count;i++)if(saved[i].value){snd_ctl_elem_value_free(saved[i].value);saved[i].value=NULL;}
   snd_ctl_close(ctl);ctl=NULL;
  }
+ return result;
 }
 static int open_pcm_format(int rate,int channels,snd_pcm_format_t format){
  int opened=snd_pcm_open(&pcm,"hw:0,0",SND_PCM_STREAM_PLAYBACK,SND_PCM_NONBLOCK);if(opened<0){fprintf(stderr,"PCM open: %s\n",snd_strerror(opened));return -1;}
@@ -97,18 +128,20 @@ int main(int argc,char **argv){
  if(argc==4){balanced=!strcmp(argv[3],"balanced");pan_bluetooth=!strcmp(argv[3],"pan-bluetooth");bluetooth=pan_bluetooth||!strcmp(argv[3],"sony-bluetooth");if(!balanced&&!bluetooth)return 2;}
  char *end;long v=strtol(argv[2],&end,10);if(*end||v<0||v>120)return 2;volume=v;
  const char *path=argv[1];const char *prefix="/contents/.astrapod-zx300/cloud/stream-";
- const char *offline="/contents/.astrapod-zx300/cloud/offline/";
+ const char *offline=OFFLINE "/";
  bool local=false;if(!strncmp(path,offline,strlen(offline))){const char*id=path+strlen(offline);size_t n=strspn(id,"0123456789");local=n>0&&n<=18&&!strcmp(id+n,".mp3");}
  if((!local&&strncmp(path,prefix,strlen(prefix)))||strstr(path,"..")||strlen(path)>450)return 2;
  pid_t parent=getppid();if(parent==1||prctl(PR_SET_PDEATHSIG,SIGTERM)||getppid()!=parent)return 2;
  signal(SIGTERM,stop);signal(SIGINT,stop);signal(SIGPIPE,stop);setvbuf(stdout,NULL,_IOLBF,0);
- int fd=open(path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);if(fd<0)return 2;
+ int fd=local?library_open(path):open(path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);if(fd<0)return 2;
  fcntl(0,F_SETFL,fcntl(0,F_GETFL)|O_NONBLOCK);
  unsigned char magic[4];if(pread(fd,magic,4,0)==4&&!memcmp(magic,"fLaC",4)){
-  int error=play_flac(fd,path);close(fd);restore();printf("{\"ended\":true,\"error\":%s}\n",error?"true":"false");return error;
+  int error=play_flac(fd,path);close(fd);if(restore()<0)error=1;printf("{\"ended\":true,\"error\":%s}\n",error?"true":"false");return error;
  }
  bool paused=false,seek_pending=false,fast_seek=false,buffering=false;unsigned long received=0,total=0;uint64_t offset=0,samples=0,last=0,seek_ms=0;
  struct mp3_seek_index seek_index={0};bool index_checked=false,index_valid=false;
+ unsigned kbps=0;bool refill=false;
+ struct stream_ranges map;int status=0,mapped=0;uint64_t checked=0;
  int rate=0,channels=0,failed=0;char command[256];size_t commands=0,buffered=0;
  unsigned char buffer[65536];mp3dec_t decoder;mp3dec_init(&decoder);mp3d_sample_t output[MINIMP3_MAX_SAMPLES_PER_FRAME];
  /* Skip validated ID3 metadata; never decode unreceived sparse bytes. */
@@ -123,14 +156,18 @@ int main(int argc,char **argv){
     command[commands]=0;commands=0;long n;
     if(!strcmp(command,"stop")){stopping=1;break;}
     if(sscanf(command,"pause %ld",&n)==1){paused=n!=0;if(pcm)snd_pcm_drop(pcm);if(bluetooth)bt_close();}
-    else if(sscanf(command,"volume %ld",&n)==1 && n>=0&&n<=120){volume=n;if(ctl)control("master volume",volume,NULL,false);}
+    else if(sscanf(command,"volume %ld",&n)==1 && n>=0&&n<=120)player_volume((int)n);
     else if(sscanf(command,"seek %ld",&n)==1&&n>=0&&n<=86400000){
-     seek_ms=n;seek_pending=true;buffered=0;mp3dec_init(&decoder);if(pcm)snd_pcm_drop(pcm);if(bluetooth)bt_close();
+     seek_ms=n;seek_pending=true;buffered=0;kbps=0;refill=false;mp3dec_init(&decoder);if(pcm)snd_pcm_drop(pcm);if(bluetooth)bt_close();
     }
    }else if(commands<sizeof(command)-1)command[commands++]=c;else{stopping=1;break;}
   }
-  int status=available(path,&received,&total);if(status<0){fprintf(stderr,"player_failure=cache_state status=%d offset=%llu received=%lu total=%lu\n",status,(unsigned long long)offset,received,total);puts("{\"cacheError\":true}");failed=1;break;}
-  struct stream_ranges map;int mapped=ranges_load(path,total,&map);if(mapped<0){failed=1;puts("{\"cacheError\":true}");break;}
+  uint64_t t=clock_ms();
+  if(mp3_need_refresh(t,checked,buffered,seek_pending,buffering)){
+   status=available(path,&received,&total);checked=t;
+   if(status<0){fprintf(stderr,"player_failure=cache_state status=%d offset=%llu received=%lu total=%lu\n",status,(unsigned long long)offset,received,total);puts("{\"cacheError\":true}");failed=1;break;}
+   mapped=ranges_load(path,total,&map);if(mapped<0){failed=1;puts("{\"cacheError\":true}");break;}
+  }
   if(!index_checked&&received>audio_start+16384){
    unsigned char head[16384];ssize_t got=pread(fd,head,sizeof(head),(off_t)audio_start);
    if(got>0)index_valid=mp3_seek_index(&seek_index,head,(size_t)got,audio_start,total);index_checked=true;
@@ -142,18 +179,20 @@ int main(int argc,char **argv){
    seek_pending=false;
   }
   uint64_t readable=mapped?ranges_end(&map,offset+buffered):received;
-  if(mapped&&offset+buffered<total&&readable<offset+buffered+16384&&readable<total){
+  if(status==0&&kbps&&!mp3_lead_ready(offset,readable,total,0,kbps))refill=true;
+  bool lead_ready=mp3_lead_ready(offset,readable,total,refill,kbps);
+  if(mapped&&offset+buffered<total&&(!lead_ready||readable<offset+buffered+16384)&&readable<total){
    if(!ranges_request(path,total,readable)){failed=1;break;}
   }
-  uint64_t t=clock_ms();
   if(t-last>=250){printf("{\"elapsed\":%llu,\"paused\":%s,\"volume\":%d,\"received\":%lu,\"total\":%lu,\"rate\":%d,\"tailReady\":%s}\n",(unsigned long long)(seek_ms && (!rate || samples*1000/rate<seek_ms)?seek_ms:(rate?samples*1000/rate:0)),paused?"true":"false",volume,received,total,rate,readable==total?"true":"false");last=t;}
   if(paused){usleep(10000);continue;}
-  if(offset+buffered<readable && buffered<sizeof(buffer)){
+  if(offset+buffered<readable && buffered<16384){
    size_t want=(size_t)(readable-offset-buffered);if(want>sizeof(buffer)-buffered)want=sizeof(buffer)-buffered;
    ssize_t n=pread(fd,buffer+buffered,want,offset+buffered);if(n>0)buffered+=n;else if(n<0&&errno!=EINTR){failed=1;break;}
   }
   bool end_available=offset+buffered>=total;
-  if(status==0&&((buffered<16384&&!end_available)||(!buffered&&!fast_seek))){if(!buffering){puts("{\"buffering\":true}");buffering=true;}usleep(20000);continue;}
+  if(status==0&&(!lead_ready||(buffered<8192&&!end_available)||(!buffered&&!fast_seek))){if(!buffering){puts("{\"buffering\":true}");buffering=true;}usleep(20000);continue;}
+  refill=false;
   if(!buffered&&(status==1||(fast_seek&&end_available)))break;
   if(buffering){puts("{\"buffering\":false}");buffering=false;}
   mp3dec_frame_info_t info;int frames=mp3dec_decode_frame(&decoder,buffer,(int)buffered,output,&info);
@@ -163,6 +202,7 @@ int main(int argc,char **argv){
   if(!frames)continue;
   if(info.channels<1||info.channels>2||info.hz<8000||info.hz>48000){failed=1;break;}
   if(!rate)rate=info.hz;if(!channels)channels=info.channels;
+  if(info.bitrate_kbps>0)kbps=(unsigned)info.bitrate_kbps;
   if(index_valid&&!seek_index.toc_valid&&info.bitrate_kbps!=(int)seek_index.kbps)index_valid=false;
   if(rate!=info.hz||channels!=info.channels){fprintf(stderr,"player_failure=format_change offset=%llu rate=%d next_rate=%d channels=%d next_channels=%d\n",(unsigned long long)offset,rate,info.hz,channels,info.channels);failed=1;break;}
   if(samples*1000/rate<seek_ms){samples+=frames;continue;}
@@ -182,5 +222,5 @@ int main(int argc,char **argv){
   }
  }
  if(pcm&&!stopping&&!failed){uint64_t deadline=clock_ms()+500;while(!stopping&&clock_ms()<deadline){int r=snd_pcm_drain(pcm);if(r!=-EAGAIN)break;usleep(10000);}}
- close(fd);restore();printf("{\"ended\":true,\"error\":%s}\n",failed?"true":"false");return failed?1:0;
+ close(fd);if(restore()<0)failed=1;printf("{\"ended\":true,\"error\":%s}\n",failed?"true":"false");return failed?1:0;
 }

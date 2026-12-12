@@ -18,6 +18,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from firmware_payload import extract_script, split_archive
 from standalone_transaction import script as transaction_script, validate as validate_files
 from sony_upg import pack, unpack, HARD_MAX_SIZE
+from remix_release import transition,chain,request_name
 
 # Include every retained Remix/firmware namespace, not just the older public
 # install prefix. Only the exact, separately authenticated current transaction
@@ -99,6 +100,7 @@ def space_budget(files, archive_bytes, script_bytes):
 
 
 def validate(p):
+    transition(p)
     if not re.fullmatch('[0-9a-f]{16}',p.get('id','')) or p.get('model_id')!='0x23000004':
         raise ValueError('Invalid identity/model profile')
     for name in ('device_sha256','usb_serial_sha256','history_sha256','installed_receipt_sha256'):
@@ -118,7 +120,7 @@ def validate(p):
 def request_script(p,manifest_sha):
     validate(p)
     if not re.fullmatch('[0-9a-f]{64}',manifest_sha):raise ValueError('Invalid manifest identity')
-    return '''REQUEST=/contents/ZX300-Remix.request
+    return '''REQUEST=/contents/'''+request_name(p)+'''
 test -f "$REQUEST"
 test ! -L "$REQUEST"
 test "$($B stat -c %s "$REQUEST")" -le 256
@@ -443,7 +445,7 @@ if test -e /data/zx300-remix-native; then
  done
 fi
 '''
-    history=HISTORY_NATIVE
+    head,native_owner,history=chain(p,head,native_owner,HISTORY_NATIVE)
     replacements={'TX':tx,'EARLY':'\n'.join(early),'REQUEST':request_script(p,manifest_sha),
                   'NORMAL':'\n'.join(normal),'RECEIPT':p['installed_receipt_sha256'],
                   'HISTORY':history,'HISTORYHASH':p['history_sha256'],'BEFORE':'\n'.join(before),

@@ -4,6 +4,7 @@
  */
 #include <sys/socket.h>
 #include <sys/un.h>
+#include "output_policy.h"
 static int bt_fd=-1;
 static uint64_t bt_due,bt_startup_until;
 static unsigned bt_send_timeout_ms=300;
@@ -37,13 +38,20 @@ static int16_t bt_sample(int16_t sample,int level){
  /* Independent attenuation; never changes the Sony/headset volume. */
  return (int16_t)((int64_t)sample*level*level/(120*120));
 }
+static void bt_pace(unsigned frames,unsigned rate){
+ uint64_t t=clock_ms()*1000;
+ bt_due=pcm_schedule(bt_due,t,frames,rate);
+ while(!stopping&&(t=clock_ms()*1000)<bt_due)
+  usleep((useconds_t)((bt_due-t)>5000?5000:bt_due-t));
+ bt_due=pcm_schedule(bt_due,t,frames,rate);
+}
 static int bt_write(const int16_t *input,int frames,int channels,int rate,int level){
  int16_t stereo[MINIMP3_MAX_SAMPLES_PER_FRAME];
- if(frames>MINIMP3_MAX_SAMPLES_PER_FRAME/2||channels<1||channels>2)return -1;
+ if(frames<=0||frames>MINIMP3_MAX_SAMPLES_PER_FRAME/2||channels<1||channels>2||
+    (rate!=44100&&rate!=48000))return -1;
  for(int i=0;i<frames;i++){stereo[2*i]=bt_sample(input[i*channels],level);stereo[2*i+1]=bt_sample(input[i*channels+channels-1],level);}
  /* Bound the lead to one MP3 frame; never dump a whole cached file into IPC. */
- uint64_t t=clock_ms()*1000;if(t>bt_due+100000)bt_due=t;
- while(!stopping&&(t=clock_ms()*1000)<bt_due)usleep((useconds_t)((bt_due-t)>5000?5000:bt_due-t));
+ bt_pace((unsigned)frames,(unsigned)rate);
  if(stopping||bt_send(stereo,(size_t)frames*4)<0)return -1;
  bt_due+=(uint64_t)frames*1000000/rate;return frames;
 }

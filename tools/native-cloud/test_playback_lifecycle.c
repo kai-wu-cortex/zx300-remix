@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <unistd.h>
 static char power_root[]="/tmp/zx300-lifecycle-XXXXXX";
+static char test_trace[128];
+#define STREAM_TRACE_FILE test_trace
 static int test_open(const char *path,int flags,...){
  mode_t mode=0;if(flags&O_CREAT){va_list args;va_start(args,flags);mode=va_arg(args,int);va_end(args);}
  char file[128];
@@ -30,6 +32,14 @@ int main(int argc,char **argv){
  pid_t child=fork();assert(child>=0);
  if(!child){sleep(3);_exit(0);} /* Bounded even when a failing assertion aborts. */
  native.player=child;
+ snprintf(test_trace,sizeof(test_trace),"%s/trace",power_root);
+ native_trace_tick();assert(access(test_trace,F_OK)<0);
+ int trace=open(test_trace,O_CREAT|O_WRONLY,0600);assert(trace>=0);close(trace);
+ native_trace_after=0;native.elapsed=42000;native.received=65536;native.buffering=true;
+ native_trace_tick();native_trace_tick();
+ FILE*log=fopen(test_trace,"r");char line[512];assert(log&&fgets(line,sizeof(line),log));
+ assert(strstr(line," 42000 65536 1 ")&&!fgets(line,sizeof(line),log));fclose(log);
+ assert(!unlink(test_trace));native.buffering=false;native.elapsed=native.received=0;
  if(!strcmp(argv[1],"lease")){
   native.heartbeat=now()-21000;native_tick();
   assert(native.active&&native.player==child&&kill(child,0)==0);

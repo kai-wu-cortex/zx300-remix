@@ -6,6 +6,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <wincrypt.h>
+#include "host_compat.h"
 #include "runtime.h"
 #include "state.h"
 
@@ -140,25 +141,75 @@ static int extract_tool(void) {
     if(!absent(tool)) return matches(tool,RX_SCSI_SHA);
     return new_file(tool,data,size)&&matches(tool,RX_SCSI_SHA);
 }
-static int scsi(const wchar_t *arguments, char *output, DWORD capacity) {
-    SECURITY_ATTRIBUTES sa={sizeof(sa),NULL,TRUE}; HANDLE reader=NULL,writer=NULL;
-    STARTUPINFOW start; PROCESS_INFORMATION proc; wchar_t command[1024];
-    DWORD code=1,got=0,total=0; int ok=0;
-    if(!matches(tool,RX_SCSI_SHA)||!CreatePipe(&reader,&writer,&sa,16384)) return 0;
-    if(!SetHandleInformation(reader,HANDLE_FLAG_INHERIT,0)) goto done;
-    ZeroMemory(&start,sizeof(start)); ZeroMemory(&proc,sizeof(proc)); start.cb=sizeof(start);
-    start.dwFlags=STARTF_USESTDHANDLES|STARTF_USESHOWWINDOW; start.wShowWindow=SW_HIDE;
-    start.hStdOutput=writer; start.hStdError=writer; start.hStdInput=GetStdHandle(STD_INPUT_HANDLE);
-    if(RX_W(command,1024,L"\"",tool,L"\" ",arguments)<0) goto done;
-    if(!CreateProcessW(tool,command,NULL,NULL,TRUE,CREATE_NO_WINDOW,NULL,home,&start,&proc)) goto done;
-    CloseHandle(writer); writer=NULL;
-    if(WaitForSingleObject(proc.hProcess,20000)!=WAIT_OBJECT_0) { TerminateProcess(proc.hProcess,2); WaitForSingleObject(proc.hProcess,5000); }
-    GetExitCodeProcess(proc.hProcess,&code);
-    while(total+1<capacity&&ReadFile(reader,output+total,capacity-total-1,&got,NULL)&&got) total+=got;
-    output[total]=0; CloseHandle(proc.hThread); CloseHandle(proc.hProcess); ok=(code==0);
+/* A GUI parent has no reliable console handles. Supply three valid handles
+ * and drain output while the child runs, including on old, small pipes. */
+static int run_helper(const wchar_t *exe,const wchar_t *cwd,const wchar_t *arguments,
+                      char *output,DWORD capacity,DWORD timeout) {
+    SECURITY_ATTRIBUTES sa={sizeof(sa),NULL,TRUE};
+    HANDLE reader=NULL,writer=NULL,input=INVALID_HANDLE_VALUE;
+    STARTUPINFOW start;PROCESS_INFORMATION proc;wchar_t command[1024];
+    DWORD code=1,total=0,begin;int ok=0,exited=0;
+    if(!capacity)return 0;
+    output[0]=0;
+    if(!CreatePipe(&reader,&writer,&sa,4096))return 0;
+    if(!SetHandleInformation(reader,HANDLE_FLAG_INHERIT,0))goto done;
+    input=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,0,NULL);
+    if(input==INVALID_HANDLE_VALUE)goto done;
+    ZeroMemory(&start,sizeof(start));ZeroMemory(&proc,sizeof(proc));start.cb=sizeof(start);
+    start.dwFlags=STARTF_USESTDHANDLES|STARTF_USESHOWWINDOW;start.wShowWindow=SW_HIDE;
+    start.hStdOutput=writer;start.hStdError=writer;start.hStdInput=input;
+    if(RX_W(command,1024,L"\"",exe,L"\" ",arguments)<0)goto done;
+    if(!CreateProcessW(exe,command,NULL,NULL,TRUE,CREATE_NO_WINDOW,NULL,cwd,&start,&proc))goto done;
+    CloseHandle(writer);writer=NULL;begin=GetTickCount();
+    for(;;){
+        DWORD pending=0,got=0;
+        if(GetTickCount()-begin>=timeout)break;
+        if(!PeekNamedPipe(reader,NULL,0,NULL,&pending,NULL)&&GetLastError()!=ERROR_BROKEN_PIPE)break;
+        if(pending){
+            if(pending>=capacity-total||!ReadFile(reader,output+total,pending,&got,NULL)||!got)break;
+            total+=got;continue;
+        }
+        if(exited){
+            ok=GetExitCodeProcess(proc.hProcess,&code)&&!code&&!memchr(output,0,total);
+            break;
+        }
+        DWORD wait=WaitForSingleObject(proc.hProcess,20);
+        if(wait==WAIT_OBJECT_0)exited=1;
+        else if(wait!=WAIT_TIMEOUT)break;
+    }
+    if(!exited&&WaitForSingleObject(proc.hProcess,0)==WAIT_TIMEOUT){
+        TerminateProcess(proc.hProcess,2);WaitForSingleObject(proc.hProcess,5000);
+    }
+    CloseHandle(proc.hThread);CloseHandle(proc.hProcess);
+    output[ok?total:0]=0;
 done:
-    if(writer) CloseHandle(writer); if(reader) CloseHandle(reader); return ok;
+    if(input!=INVALID_HANDLE_VALUE)CloseHandle(input);
+    if(writer)CloseHandle(writer);
+    if(reader)CloseHandle(reader);
+    return ok;
 }
+static int scsi(const wchar_t *arguments,char *output,DWORD capacity) {
+    return matches(tool,RX_SCSI_SHA)&&run_helper(tool,home,arguments,output,capacity,20000);
+}
+#ifdef RX_ENABLE_FIXTURE_TESTS
+static int helper_child(void){
+    char block[1024];DWORD n;HANDLE input=GetStdHandle(STD_INPUT_HANDLE);
+    if(!input||input==INVALID_HANDLE_VALUE||!ReadFile(input,block,1,&n,NULL)||n)return 1;
+    memset(block,'R',sizeof(block));
+    for(int i=0;i<12;i++)
+        if(!WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),block,sizeof(block),&n,NULL)||n!=sizeof(block))return 2;
+    return 0;
+}
+static int helper_test(void){
+    wchar_t exe[MAX_PATH];char out[16384];
+    DWORD n=GetModuleFileNameW(NULL,exe,MAX_PATH);
+    if(!n||n>=MAX_PATH)return 91;
+    if(!run_helper(exe,NULL,L"--pipe-child",out,sizeof(out),5000)||strlen(out)!=12288)return 92;
+    if(run_helper(exe,NULL,L"--pipe-child",out,24,5000)||out[0])return 93;
+    if(run_helper(exe,NULL,L"--pipe-sleep",out,sizeof(out),150)||out[0])return 94;
+    return 0;
+}
+#endif
 static int field(const char *output,const char *prefix,char *value,size_t capacity) {
     const char *p=output; size_t n=strlen(prefix), length; int found=0;
     while(*p) { const char *end=strchr(p,'\n'); if(!end) end=p+strlen(p);
@@ -303,6 +354,8 @@ static DWORD WINAPI detect_worker(void *unused) {
     const BYTE *data; DWORD size; char hash[65],record[512]; wchar_t lock_path[MAX_PATH]; (void)unused;
     status(L"正在检查安装包…",2);
     if(preview||!RX_PACKAGE_READY) {status(L"界面验证版：尚未装入通过准入的固件，安装功能已禁用。",0);goto done;}
+    int host_error=rx_check_host(NULL);
+    if(host_error){status(rx_host_message(host_error),0);goto done;}
     if(!initialize_paths()||!extract_tool()||!resource_data(101,&data,&size)||!hash_handle(INVALID_HANDLE_VALUE,data,size,hash)||strcmp(hash,RX_PACKAGE_SHA)) {
         status(L"安装包校验失败。未访问或写入播放器。",0);goto done;
     }
@@ -358,6 +411,7 @@ done:
 static int self_test(void) {
     char result[65],value[65],receipt[512],challenge[65],usb[65]; BOOL skip; rx_state s=RX_IDLE;
     char bounded[4];wchar_t wide[12];
+    if(rx_matrix_test())return 15;
     if(RX_A(bounded,4,"a","bc")!=3||strcmp(bounded,"abc"))return 12;
     if(RX_A(bounded,3,"a","bc")!=-1||bounded[0])return 13;
     if(RX_W(wide,12,L"中文",L"\\",L"目录")!=5||wcscmp(wide,L"中文\\目录"))return 14;
@@ -450,6 +504,9 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE previous,PWSTR args,int show) {
     if(!wcscmp(args,L"--self-test")) return self_test();
 #ifdef RX_ENABLE_FIXTURE_TESTS
     if(!wcscmp(args,L"--ack-self-test")) return ack_self_test();
+    if(!wcscmp(args,L"--pipe-self-test"))return helper_test();
+    if(!wcscmp(args,L"--pipe-child"))return helper_child();
+    if(!wcscmp(args,L"--pipe-sleep")){Sleep(3000);return 0;}
 #endif
     preview=!wcscmp(args,L"--preview");
     SetProcessDPIAware();InitCommonControlsEx(&controls);ZeroMemory(&cls,sizeof(cls));

@@ -1,69 +1,50 @@
 #!/system/xbin/busybox sh
-# Sourced by the PAN manager and its recovery path. Only a live cloud-music
-# worker receives a timed wake lock and, on the ZX300 hotplug governor, CPU1.
-# The manager's watchdog restores the original governor value after a crash.
+# Sourced by the PAN manager and restore worker. The launcher owns the timed
+# wake lock. Ask the hotplug governor for a floor only during dark streaming.
 STREAM_SYS=${ZX300_STREAM_SYS:-/sys}
-STREAM_HOTPLUG="$STREAM_SYS/devices/system/cpu/cpufreq/hotplug/is_cpu_hotplug_disable"
-STREAM_LIMIT="$STREAM_SYS/devices/system/cpu/cpufreq/hotplug/cpu_num_limit"
+STREAM_POLICY="$STREAM_SYS/devices/system/cpu/cpufreq/hotplug"
+STREAM_BASE="$STREAM_POLICY/cpu_num_base"
 STREAM_GOVERNOR="$STREAM_SYS/devices/system/cpu/cpu0/cpufreq/scaling_governor"
-STREAM_CPU1="$STREAM_SYS/devices/system/cpu/cpu1/online"
-STREAM_WAKE="$STREAM_SYS/power/wake_lock"
-STREAM_UNWAKE="$STREAM_SYS/power/wake_unlock"
-
-stream_hotplug_restore() {
-    session=$1
-    record="$session/stream-hotplug-before"
-    test -f "$record" || return 0
-    old=$($B cat "$record" 2>/dev/null || true)
-    current=$($B cat "$STREAM_HOTPLUG" 2>/dev/null || true)
-    test "$old" = 0 || return 1
-    if test "$current" = 1; then
-        printf '0\n' > "$STREAM_HOTPLUG" || return 1
-        test "$($B cat "$STREAM_HOTPLUG" 2>/dev/null || true)" = 0 || return 1
-    fi
-    test "$current" = 0 || test "$current" = 1 || return 1
-    $B rm -f "$record"
-}
+STREAM_SCREEN="$STREAM_SYS/class/leds/lcd-backlight/brightness"
 
 stream_cpu_release() {
-    session=$1
-    if test -f "$session/stream-wake-owned"; then
-        printf zx300_pan_stream > "$STREAM_UNWAKE" 2>/dev/null || true
-        $B rm -f "$session/stream-wake-owned"
-    fi
-    stream_hotplug_restore "$session"
+    test -f "$1/stream-base-before" || return 0
+    read -r saved_base < "$1/stream-base-before" || return 1
+    test "$saved_base" = 1 || return 1
+    read -r current_base < "$STREAM_BASE" || return 1
+    case "$current_base" in
+        2) printf '1\n' > "$STREAM_BASE" || return 1
+           read -r current_base < "$STREAM_BASE" || return 1
+           test "$current_base" = 1 || return 1 ;;
+        0|1) ;; # The system has already changed it.
+        *) return 1 ;;
+    esac
+    "$B" rm -f "$1/stream-base-before"
+}
+
+stream_cpu_needed() {
+    # Use shell builtins on the one-second path. No process-name polling.
+    read -r locks < "$STREAM_SYS/power/wake_lock" || return 1
+    case " $locks " in *" zx300_pan_stream "*) ;; *) return 1 ;; esac
+    read -r brightness < "$STREAM_SCREEN" && test "$brightness" = 0 || return 1
+    read -r governor < "$STREAM_GOVERNOR" && test "$governor" = hotplug || return 1
+    read -r limit < "$STREAM_POLICY/cpu_num_limit" && test "$limit" = 2 || return 1
+    read -r disabled < "$STREAM_POLICY/is_cpu_hotplug_disable" && test "$disabled" = 0 || return 1
+    test -w "$STREAM_BASE" && read -r current_base < "$STREAM_BASE"
 }
 
 stream_cpu_update() {
-    session=$1
-    if test "$2" != 1; then stream_cpu_release "$session"; return; fi
-    # A timeout also releases this lock if both the manager and watchdog die.
-    if printf 'zx300_pan_stream 5000000000' > "$STREAM_WAKE" 2>/dev/null; then
-        $B touch "$session/stream-wake-owned"
-    fi
-    # A one-core limit can be imposed by thermal or platform policy. Never
-    # fight it with a userspace cpu_up request.
-    if test "$($B cat "$STREAM_LIMIT" 2>/dev/null || true)" != 2; then
-        stream_hotplug_restore "$session" || true
+    if ! stream_cpu_needed 2>/dev/null; then
+        stream_cpu_release "$1" || return 1
         return 0
     fi
-    if test ! -f "$session/stream-hotplug-before"; then
-        test "$($B cat "$STREAM_GOVERNOR" 2>/dev/null || true)" = hotplug || return 0
-        test -w "$STREAM_HOTPLUG" && test -w "$STREAM_CPU1" || return 0
-        test "$($B cat "$STREAM_HOTPLUG" 2>/dev/null || true)" = 0 || return 0
-        # Record the original before touching sysfs. The recovery watchdog
-        # can restore it even if the manager is killed between these writes.
-        printf '0\n' > "$session/stream-hotplug-before" || return 0
-        if ! printf '1\n' > "$STREAM_HOTPLUG"; then
-            $B rm -f "$session/stream-hotplug-before"
-            return 0
-        fi
+    # A pre-existing full floor belongs to Sony. Never claim it or change
+    # cpu_num_limit, the governor, CPU frequencies or individual online bits.
+    test "$current_base" = 1 || return 0
+    if test ! -f "$1/stream-base-before"; then
+        printf '1\n' > "$1/stream-base.tmp" || return 1
+        "$B" mv "$1/stream-base.tmp" "$1/stream-base-before" || return 1
     fi
-    if test "$($B cat "$STREAM_HOTPLUG" 2>/dev/null || true)" != 1; then
-        stream_hotplug_restore "$session" || true
-        return 0
-    fi
-    if test "$($B cat "$STREAM_CPU1" 2>/dev/null || true)" = 0; then
-        printf '1\n' > "$STREAM_CPU1" || stream_hotplug_restore "$session" || true
-    fi
+    printf '2\n' > "$STREAM_BASE" || return 1
+    read -r current_base < "$STREAM_BASE" && test "$current_base" = 2
 }

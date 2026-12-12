@@ -21,7 +21,8 @@ static uint64_t clock_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&
 #define DR_FLAC_IMPLEMENTATION
 #define DR_FLAC_NO_OGG
 #include "vendor/dr_flac.h"
-static int available(const char*path,unsigned long*bytes,unsigned long*total){(void)path;*bytes=STREAM_BLOCK;extern size_t source_size;*total=(unsigned long)source_size;return 0;}
+static unsigned metadata_reads;
+static int available(const char*path,unsigned long*bytes,unsigned long*total){metadata_reads++;(void)path;*bytes=STREAM_BLOCK;extern size_t source_size;*total=(unsigned long)source_size;return 0;}
 #include "flac_stream.h"
 size_t source_size;
 struct producer {FILE*file;const char*path;unsigned char*source;struct stream_ranges map;size_t copied;};
@@ -41,6 +42,8 @@ int main(int argc,char**argv){
  FILE*out=fopen(argv[3],"w+b");assert(out);assert(fwrite(data,1,STREAM_BLOCK,out)==STREAM_BLOCK);assert(!fflush(out));
  struct producer p={.file=out,.path=argv[3],.source=data,.copied=STREAM_BLOCK};assert(ranges_init(&p.map,source_size));ranges_mark(&p.map,0,STREAM_BLOCK);assert(ranges_save(p.path,&p.map));
  struct flac_input input={.fd=fileno(out),.size=source_size,.path=p.path,.pump=provide,.context=&p};
+ for(int i=0;i<16;i++){unsigned char buf[1024];assert(flac_read(&input,buf,sizeof(buf))==sizeof(buf));assert(!memcmp(buf,data+i*1024,sizeof(buf)));}
+ assert(metadata_reads==1);input.pos=0;
  drflac*f=drflac_open(flac_read,flac_seek,flac_tell,&input,NULL);assert(f);
  uint64_t target=f->totalPCMFrameCount*9/10;assert(drflac_seek_to_pcm_frame(f,target));
  int32_t actual[1024],expected[1024];assert(drflac_read_pcm_frames_s32(f,512,actual)==512);

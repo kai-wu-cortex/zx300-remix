@@ -40,6 +40,13 @@ static void check_bluetooth_gate(void){
 }
 static void check_output_resume(void){
  cJSON *queue=native.queue;native.active=true;native.waiting=true;native.paused=false;native.elapsed=65432;native.index=0;
+ cJSON *invalid=cJSON_Parse("{\"command\":\"seek\",\"value\":\"5400\"}");
+ assert(!native_action(invalid)&&native.elapsed==65432);cJSON_Delete(invalid);
+ int old_volume=native.volume;
+ invalid=cJSON_Parse("{\"command\":\"volume\"}");
+ assert(!native_action(invalid)&&native.volume==old_volume);cJSON_Delete(invalid);
+ invalid=cJSON_Parse("{\"command\":\"volume\",\"value\":119.9}");
+ assert(!native_action(invalid)&&native.volume==old_volume);cJSON_Delete(invalid);
  cJSON *request=cJSON_Parse("{\"command\":\"audio-output\",\"arg\":\"bluetooth\"}");
  assert(native_action(request));cJSON_Delete(request);assert(native.waiting&&!native.output_resume&&!native.jobs[0].pid&&native.elapsed==65432);native.message[0]=0;
  strcpy(native.stream_path,NCACHE "/stream-123-test.mp3");native.received=4096;native.total=8192;
@@ -88,6 +95,11 @@ static void check_download_recovery_policy(void){
  assert(!native_schedule_download_retry("download_retryable=1"));assert(!native.download_recovering&&native.index==0&&native.volume==6&&native.elapsed==42000);
  native.download_attempt=0;native.download_deadline=now()-1;assert(!native_schedule_download_retry("download_retryable=1"));
  native_stop_audio();assert(!native.download_recovering&&!native.download_attempt&&!native.download_deadline);
+ native.stream_failed=true;native.elapsed=42000;
+ assert(native_schedule_download_retry("download_retryable=1"));
+ native_suspend_output();
+ assert(native.output_resume&&!native.download_recovering&&native.start_seek==42000);
+ native_stop_audio();
  native.offline_only=true;assert(!native_schedule_download_retry("download_retryable=1"));native.offline_only=false;
  native.active=false;assert(!native_schedule_download_retry("download_retryable=1"));native.message[0]=0;
 }
@@ -119,6 +131,11 @@ int main(void){signal(SIGPIPE,SIG_IGN);int s=socket(AF_INET,SOCK_STREAM|SOCK_NON
  check(s,port,"POST /wrong/open HTTP/1.1\r\nContent-Length: 0\r\n\r\n",403);
  check(s,port,"POST /capability/open HTTP/1.1\r\nContent-Length: 0\r\n\r\n",202);assert(native.active);
  check(s,port,"GET /capability/status HTTP/1.1\r\n\r\n",200);
+ native_qr("login-test");int login_size=native.qr_size;char login_bits[sizeof(native.qr_bits)];strcpy(login_bits,native.qr_bits);
+ check(s,port,"GET /capability/project-qr/kai-wu-cortex/zx300-remix HTTP/1.1\r\n\r\n",200);
+ check(s,port,"GET /capability/project-qr/../private HTTP/1.1\r\n\r\n",400);
+ check(s,port,"GET /capability/project-qr/user/repo/path HTTP/1.1\r\n\r\n",400);
+ assert(login_size>0&&native.qr_size==login_size&&!strcmp(login_bits,native.qr_bits));native.qr_size=0;native.qr_bits[0]=0;
  check(s,port,"POST /capability/action HTTP/1.1\r\nContent-Length: 999999\r\n\r\n",400);
  check(s,port,"POST /capability/action HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n",400);
  check(s,port,"POST /capability/action HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}",409);

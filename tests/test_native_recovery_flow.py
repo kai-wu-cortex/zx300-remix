@@ -82,6 +82,24 @@ class RecoveryFlow(unittest.TestCase):
             upg=put(root/'contents/NW_WM_FW.UPG',b'container fixture')
             put(root/'contents/ZX300-Remix.request',('RX1\n'+'a'*16+'\n'+'b'*64+'\nexplicit-skip\n'+sha(b'TESTSERIAL')+'\n'+sha(upg.read_bytes())+'\n').encode())
             history='B='+unix(bb)+'\nTX='+txs+'\n'+mapped(recovery.HISTORY_NATIVE)
+            if fault.startswith('prior:'):
+                old=root/'contents'/('RX'+'d'*16)
+                prior=root/'data/zx300-remix-native'
+                backup=put(old/'backup/0',b'original')
+                backups=(sha(b'original')+'  '+unix(backup)+'\n').encode()
+                put(prior/'backups.sha256',backups)
+                release={'from':'0.5.7','to':'0.5.8','prior':dict(id='d'*16,nonce='e'*64,
+                         manifest='1'*64,upg='2'*64,checks='3'*64,policy='explicit-skip',backups=sha(backups))}
+                from remix_release import evidence
+                evidence_rows=evidence(dict(release=release,id='a'*16,usb_serial_sha256=sha(b'TESTSERIAL'),
+                                             normal={'/emmc@bootimg':sha(physical('/emmc@bootimg').read_bytes())}))
+                for name,text in evidence_rows.items():
+                    put((prior if name in ('pending','boot.sha256') else old)/name,text.encode())
+                request=root/'contents/ZX300-Remix.request'
+                request.rename(request.with_name(request.name+'.'+'a'*16))
+                put(request,evidence_rows['request.txt'].encode())
+                history=history.replace('if test "$d" = "$TX"','if test "$d" = "'+unix(request)+'.'+'a'*16+'" || test "$d" = "$TX"')
+                put(root/'contents/MUSIC/keep.mp3',b'my music')
             history_file=put(root/'history.sh',history.encode())
             history_result=subprocess.run(['C:/Program Files/Git/bin/bash.exe',str(history_file)],capture_output=True,check=True,timeout=20)
             p=dict(id='a'*16,model_id='0x23000004',device_sha256=sha(b'TESTSERIAL'),usb_serial_sha256=sha(b'TESTSERIAL'),
@@ -90,6 +108,11 @@ class RecoveryFlow(unittest.TestCase):
                    history_sha256=sha(history_result.stdout),history_schema=2,
                    installed_receipt_sha256=sha(receipt.read_bytes()),system_bytes=838860800,
                    space_skip_bytes=2500*1024*1024,space_full_bytes=3500*1024*1024)
+            if fault.startswith('prior:'):
+                p['release']=release
+                if fault=='prior:ack':put(old/'host-confirmed.txt',b'bad')
+                if fault=='prior:backup':put(backup,b'changed')
+                if fault=='prior:pending':put(prior/'pending',b'incomplete')
             code=mapped(recovery.wrapper(p,files,spec,engine,rollback,'c'*64,files[1]['after']))
             # NTFS permissions do not model device POSIX modes; provide only
             # this stat field in the host adapter, retaining real hashes/sizes.
@@ -104,6 +127,20 @@ class RecoveryFlow(unittest.TestCase):
             if fault=='interface':put(physical('/system/vendor/sony/lib/libBtMw.so'),b'changed interface')
             if fault=='retained':put(device/kept,b'changed retained asset')
             result=subprocess.run(['C:/Program Files/Git/bin/bash.exe','-x',str(runner)],capture_output=True,text=True,timeout=90)
+            if fault.startswith('prior:'):
+                self.assertEqual((root/'contents/MUSIC/keep.mp3').read_bytes(),b'my music')
+                self.assertEqual(request.read_bytes(),evidence_rows['request.txt'].encode())
+                archive=root/'data'/('zx300-remix-verified-'+'d'*16)
+                if fault=='prior:ok':
+                    self.assertEqual(result.returncode,0,result.stderr[-3400:])
+                    self.assertEqual((archive/'pending').read_bytes(),evidence_rows['pending'].encode())
+                    self.assertEqual((device/launcher).read_bytes(),b'new')
+                    self.assertTrue((prior/'pending').read_bytes().startswith(b'RXP1\n'+b'a'*16))
+                else:
+                    self.assertNotEqual(result.returncode,0)
+                    self.assertFalse(archive.exists());self.assertFalse(tx.exists())
+                    self.assertEqual((device/launcher).read_bytes(),b'old')
+                return
             if fault=='none' or fault.startswith('metadata:'):
                 self.assertEqual(result.returncode,0,result.stderr[-7000:])
                 self.assertEqual((device/launcher).read_bytes(),b'new')
@@ -135,6 +172,9 @@ class RecoveryFlow(unittest.TestCase):
             self.assertTrue((root/'contents/ZX300-KEEP/state').exists())
 
     def test_complete_wrapper_and_recovery_reentry(self):self.run_case('none')
+    def test_chained_upgrade_preserves_completed_predecessor(self):
+        for variant in ('ok','ack','backup','pending'):
+            with self.subTest(variant=variant):self.run_case('prior:'+variant)
     def test_complete_wrapper_rolls_back_interrupted_engine(self):self.run_case('interrupted')
     def test_partial_postcommit_metadata_does_not_block_original_recovery(self):
         for name in ('boot.sha256','backups.sha256','pending.part','pending'):

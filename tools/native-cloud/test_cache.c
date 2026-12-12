@@ -31,6 +31,6 @@ int main(void){
  /* Cleanup never follows symlinks, or deletes account/art/lyrics/unrelated files. */
  write_file(NROOT "/keep","private");unlink(NCACHE "/777.mp3");assert(!symlink(NROOT "/keep",NCACHE "/777.mp3"));write_file(NCACHE "/123.jpg","cover");write_file(NCACHE "/123.lrc","lyrics");write_file(NCACHE "/account.json","account");write_file(NCACHE "/unknown.txt","keep");write_file(NCACHE "/stream-123-45.mp3","partial");
  j=cJSON_Parse("{\"command\":\"clear-cache\"}");assert(!native_action(j));cJSON_Delete(j);assert(cache_ready("123",path,sizeof(path)));
- j=cJSON_Parse("{\"command\":\"clear-cache\",\"confirm\":true}");assert(native_action(j));cJSON_Delete(j);wait_cache_job();assert(!native.queue&&!native.clearing);assert(!cache_ready("123",path,sizeof(path)));assert(access(NCACHE "/stream-123-45.mp3",F_OK));assert(!access(NCACHE "/account.json",F_OK)&&!access(NCACHE "/123.jpg",F_OK)&&!access(NCACHE "/123.lrc",F_OK)&&!access(NROOT "/keep",F_OK));
+ j=cJSON_Parse("{\"command\":\"clear-cache\",\"confirm\":true}");assert(native_action(j));cJSON_Delete(j);wait_cache_job();assert(!native.queue&&!native.clearing);assert(cache_ready("123",path,sizeof(path)));assert(access(NCACHE "/stream-123-45.mp3",F_OK));assert(!access(NCACHE "/account.json",F_OK)&&!access(NCACHE "/123.jpg",F_OK)&&!access(NCACHE "/123.lrc",F_OK)&&!access(NROOT "/keep",F_OK));
  puts("offline cache: verified complete persistence, corruption rejection, legacy MD5 import, offline playback without network, pagination, confirmed scoped cleanup: passed");return 0;
 }

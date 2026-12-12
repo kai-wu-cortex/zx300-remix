@@ -98,7 +98,24 @@ $B sed -i 's/^user=system$/user=1000/;s/^group=system$/group=1000/;s/root:shell/
     return replace_once(run, '$B touch "$BACKUP/wampy-installed"', '\n'.join(checks) + '\n$B touch "$BACKUP/wampy-installed"')
 
 
-def build(original, run_stock, enable_adb, *, identity, device_sha256, recovery, stock, history):
+def stock_backup_guard():
+    """Run in the checked read-only stock guard, before any Wampy writes."""
+    return r'''test ! -e "$TX/system-before.img"
+test ! -L "$TX/system-before.img"
+test ! -e "$TX/system-before.sha256"
+test ! -L "$TX/system-before.sha256"
+original=$($B sha256sum /emmc@android | $B cut -d ' ' -f1)
+test "${#original}" = 64
+case "$original" in *[!0-9a-f]*) exit 45;; esac
+$B dd if=/emmc@android of="$TX/system-before.img" bs=1048576
+test "$($B stat -c %s "$TX/system-before.img")" = 838860800
+test "$($B sha256sum "$TX/system-before.img" | $B cut -d ' ' -f1)" = "$original"
+(set -C; $B printf '%s  system-before.img\n' "$original" > "$TX/system-before.sha256")
+$B sync
+(cd "$TX"; $B sha256sum -c system-before.sha256)'''.splitlines()
+
+
+def build(original, run_stock, enable_adb, *, identity, device_sha256, recovery, stock, history, system_backup=False):
     if not re.fullmatch('[0-9a-f]{16}', identity) or not re.fullmatch('[0-9a-f]{64}', device_sha256):
         raise ValueError('Invalid target identity')
     if sha(original) != SOURCE_SHA: raise ValueError('Pinned upstream bootstrap mismatch')
@@ -170,6 +187,7 @@ def build(original, run_stock, enable_adb, *, identity, device_sha256, recovery,
         if not re.fullmatch(r'ZX300-FW-[0-9a-f]{16}/[A-Za-z0-9_./-]+', p) or '..' in p or not re.fullmatch('[0-9a-f]{64}',h):
             raise ValueError('Unsafe retained history')
         guards.append(f'test "$($B sha256sum /contents/{p} | $B cut -d \' \' -f1)" = {h}')
+    if system_backup:guards.extend(stock_backup_guard())
     script = '#!/bin/sh\n'+checked_guard(guards)+'\n'+script
     # Persist the generated image and container before arming the second stage.
     # Its stock writer still performs the actual compressed partition write.

@@ -18,12 +18,8 @@ def sha(path):
 def build(zig, output, package=None, scsi=None):
     output=Path(output).absolute()
     if output.exists(): raise ValueError('Refusing to replace an existing EXE')
-    args=[str(zig),'cc','-target','x86-windows.win7-gnu','-Os','-Wall','-Wextra','-Werror',
-          '-DUNICODE','-D_UNICODE',str(ROOT/'installer/native/windows.c'),
-          '-isystem',str(Path(zig).parent/'lib/libc/include/any-windows-any'),
-          '-nostdlib','-ffreestanding','-fno-builtin','-Wl,--entry,rx_entry',
-          '-Wl,--subsystem,windows','-Wl,--major-subsystem-version,6','-Wl,--minor-subsystem-version,1',
-          '-luser32','-lgdi32','-lcomctl32','-lshell32','-ladvapi32','-lkernel32']
+    from windows_compat import compiler,resources as build_resources,TARGETS,requirements,import_header
+    args=compiler(zig,'windows.c')
     with tempfile.TemporaryDirectory(prefix='rx-package-') as tmp:
         tmp=Path(tmp)
         level='asInvoker'
@@ -61,24 +57,15 @@ def build(zig, output, package=None, scsi=None):
             args+=['-DRX_PACKAGE_HEADER="'+header.as_posix()+'"']
             resources=[(101,upg),(102,Path(scsi).absolute())]
             level='requireAdministrator'
-        manifest=tmp/'app.manifest'
-        manifest.write_text('''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-<assemblyIdentity version="0.5.6.0" processorArchitecture="x86" name="ZX300.Remix.Installer" type="win32"/>
-<description>ZX300 Remix Windows Installer</description>
-<trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="'''+level+'''" uiAccess="false"/></requestedPrivileges></security></trustInfo>
-<dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="x86" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency>
-<compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1"><application><supportedOS Id="{35138b9a-5d96-4fbd-8e2d-a2440225f93a}"/></application></compatibility>
-</assembly>''',encoding='utf-8')
-        rc=tmp/'bundle.rc'
-        rc.write_text('1 24 "'+manifest.as_posix()+'"\n'+''.join(str(i)+' RCDATA "'+p.as_posix()+'"\n' for i,p in resources),encoding='utf-8')
-        resource=tmp/'bundle.obj'
-        subprocess.run([str(zig),'rc','/:target','x86','/:output-format','coff','/fo',str(resource),str(rc)],check=True,timeout=180)
-        subprocess.run(args+[str(resource),'-o',str(output)],check=True,timeout=240)
+        if package is not None:
+            symbols,_=requirements({'scsitool.exe':scsi})
+            args.append(import_header(tmp,symbols))
+        obj=build_resources(zig,tmp,'Installer',level=='requireAdministrator',resources)
+        subprocess.run(args+[obj,'-o',str(output)],check=True,timeout=240)
     from native_pe import check
     dependencies=check(output)
     return {'exe':str(output),'sha256':sha(output),'flashable_payload_embedded':package is not None,
-            'target':'Windows 7 SP1 x64 (x86 native process)','windows7_tested':False,
+            'target':'Windows x86 / x64','windows_targets':TARGETS,'windows7_tested':False,
             'device_access':False,'pe':dependencies}
 
 

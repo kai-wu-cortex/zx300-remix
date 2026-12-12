@@ -4,6 +4,9 @@
 #include <sys/statvfs.h>
 #define OFFLINE NCACHE "/offline"
 #include "quality.h"
+#ifdef NETEASE_MUSIC_ROOT
+#include "music_publish.h"
+#endif
 #define CACHE_AUDIO_MAX CLOUD_AUDIO_MAX
 static bool cache_id(const char*s){size_t n=strlen(s);return n&&n<=18&&strspn(s,"0123456789")==n;}
 static bool cache_filename(const char*name,const char*suffix,char*id){size_t n=strlen(name),z=strlen(suffix);if(n<=z||n-z>18||strcmp(name+n-z,suffix))return false;memcpy(id,name,n-z);id[n-z]=0;return cache_id(id);}
@@ -14,7 +17,13 @@ static cJSON*cache_metadata(const char*id){
  int fd=cache_open(p);if(fd<0)return NULL;ssize_t n=read(fd,data,sizeof(data)-1);close(fd);if(n<=0||n>=(ssize_t)sizeof(data)-1)return NULL;data[n]=0;
  cJSON*j=cJSON_Parse(data);if(!j)return NULL;
  cJSON*v=cJSON_GetObjectItem(j,"id");if(!cJSON_IsString(v)||strcmp(v->valuestring,id)){cJSON_Delete(j);return NULL;}
- snprintf(p,sizeof(p),OFFLINE "/%s.mp3",id);fd=cache_open(p);struct stat st;bool ok=fd>=0&&!fstat(fd,&st);if(fd>=0)close(fd);
+ snprintf(p,sizeof(p),OFFLINE "/%s.mp3",id);
+#ifdef NETEASE_MUSIC_ROOT
+ fd=library_open(p);
+#else
+ fd=cache_open(p);
+#endif
+ struct stat st;bool ok=fd>=0&&!fstat(fd,&st);if(fd>=0)close(fd);
  v=cJSON_GetObjectItem(j,"bytes");ok=ok&&cJSON_IsNumber(v)&&v->valuedouble==st.st_size;
  snprintf(p,sizeof(p),OFFLINE "/%s.mp3.state",id);fd=cache_open(p);unsigned long a=0,b=0;int status=0;if(fd>=0){FILE*f=fdopen(fd,"r");if(f){if(fscanf(f,"%lu %lu %d",&a,&b,&status)!=3)status=0;fclose(f);}else close(fd);}
  if(!ok||status!=1||a!=b||b!=(unsigned long)st.st_size){cJSON_Delete(j);return NULL;}return j;
@@ -44,7 +53,21 @@ static bool cache_commit_unlocked(int source,const cJSON*song,unsigned bytes){
  cJSON*j=cJSON_CreateObject();if(!j)ok=false;
  if(j){cJSON_AddStringToObject(j,"id",id);for(int k=0;k<2;k++){const char*key=k?"artist":"name";v=cJSON_GetObjectItemCaseSensitive(song,key);cJSON_AddStringToObject(j,key,cJSON_IsString(v)?v->valuestring:k?"未知歌手":id);}v=cJSON_GetObjectItemCaseSensitive(song,"duration");cJSON_AddNumberToObject(j,"duration",cJSON_IsNumber(v)?v->valuedouble:0);cJSON_AddNumberToObject(j,"bytes",bytes);cJSON_AddBoolToObject(j,"cached",true);v=cJSON_GetObjectItemCaseSensitive(song,"quality");if(cJSON_IsObject(v))cJSON_AddItemToObject(j,"quality",cJSON_Duplicate(v,true));}
  char*json=j?cJSON_PrintUnformatted(j):NULL;char progress[80];snprintf(progress,sizeof(progress),"%u %u 1\n",bytes,bytes);
+#ifdef NETEASE_MUSIC_ROOT
+ char name[LIBRARY_NAME_SIZE],record[320],statepart[540];
+ snprintf(statepart,sizeof(statepart),OFFLINE "/%s.state.part.%ld",id,(long)getpid());
+ if(ok)ok=json&&strlen(json)<4095&&cache_write(metapart,json)&&
+   library_publish(source,part,id,cache_requested(song),
+                   cJSON_GetStringValue(cJSON_GetObjectItem(j,"artist")),
+                   cJSON_GetStringValue(cJSON_GetObjectItem(j,"name")),bytes,name);
+ if(ok){
+   snprintf(record,sizeof(record),"%s%s\n",progress,name);
+   ok=cache_write(statepart,record)&&!rename(statepart,state)&&!rename(metapart,meta);
+ }
+ unlink(statepart);
+#else
  if(ok)ok=json&&cache_write(metapart,json)&&!rename(part,audio)&&cache_write(state,progress)&&!rename(metapart,meta);
+#endif
  free(json);cJSON_Delete(j);unlink(part);unlink(metapart);return ok;
 }
 static bool cache_commit(int source,const cJSON*song,unsigned bytes){
@@ -88,7 +111,37 @@ static cJSON*cache_catalog(unsigned offset){
 }
 static bool cache_owned_name(const char*n,bool offline){
  char id[24];if(cache_filename(n,".mp3",id)||cache_filename(n,".mp3.state",id)||cache_filename(n,".mp3.state.next",id)||cache_filename(n,".md5",id))return true;
- if(offline){if(cache_filename(n,".json",id))return true;const char*p=strstr(n,".part.");if(p&&p>n&&(size_t)(p-n)<=23){char base[32];memcpy(base,n,p-n);base[p-n]=0;if(cache_id(base)||cache_filename(base,".json",id))return p[6]&&strspn(p+6,"0123456789")==strlen(p+6);}return false;}
+ if(offline){if(cache_filename(n,".json",id))return true;const char*p=strstr(n,".part.");if(p&&p>n&&(size_t)(p-n)<=24){char base[32];memcpy(base,n,p-n);base[p-n]=0;if(cache_id(base)||cache_filename(base,".json",id)||cache_filename(base,".state",id))return p[6]&&strspn(p+6,"0123456789")==strlen(p+6);}return false;}
  if(strncmp(n,"stream-",7))return false;const char*p=strchr(n+7,'-');if(!p||p-n-7<1||p-n-7>18)return false;memcpy(id,n+7,p-n-7);id[p-n-7]=0;if(!cache_id(id))return false;p++;size_t z=strspn(p,"0123456789");return z&&(!strcmp(p+z,".mp3")||!strcmp(p+z,".mp3.state")||!strcmp(p+z,".mp3.state.next")||!strcmp(p+z,".mp3.quality")||!strcmp(p+z,".mp3.ranges")||!strcmp(p+z,".mp3.ranges.next")||!strcmp(p+z,".mp3.request")||!strcmp(p+z,".mp3.request.next"));
 }
-static int cache_clear_directory(const char*path,bool offline){struct stat dir;if(lstat(path,&dir))return errno==ENOENT?0:1;if(!S_ISDIR(dir.st_mode))return 1;DIR*d=opendir(path);if(!d)return errno==ENOENT?0:1;struct dirent*e;int failed=0;while((e=readdir(d))){if(!cache_owned_name(e->d_name,offline))continue;struct stat st;if(fstatat(dirfd(d),e->d_name,&st,AT_SYMLINK_NOFOLLOW)||!S_ISREG(st.st_mode))continue;if(unlinkat(dirfd(d),e->d_name,0))failed++;}closedir(d);return failed;}
+static int cache_clean_files(const char*path,bool offline,bool temporary){
+ struct stat dir;
+ if(lstat(path,&dir))return errno==ENOENT?0:1;
+ if(!S_ISDIR(dir.st_mode))return 1;
+ DIR*d=opendir(path);
+ if(!d)return errno==ENOENT?0:1;
+ struct dirent*e;int failed=0;
+ while((e=readdir(d))){
+  const char *name=e->d_name;
+  if(!cache_owned_name(name,offline))continue;
+  if(temporary&&(offline?!strstr(name,".part."):strncmp(name,"stream-",7)))continue;
+  struct stat st;
+  if(fstatat(dirfd(d),name,&st,AT_SYMLINK_NOFOLLOW)||!S_ISREG(st.st_mode))continue;
+  if(unlinkat(dirfd(d),name,0))failed++;
+ }
+ closedir(d);return failed;
+}
+static inline int cache_clear_directory(const char*path,bool offline){
+ return cache_clean_files(path,offline,false);
+}
+#ifdef NETEASE_KEEP_SONGS
+static int cache_clear_temporary(void){
+ if(!cache_directory())return 1;
+ int lock=open(OFFLINE "/.write.lock",O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC,0600);
+ if(lock<0)return 1;
+ if(flock(lock,LOCK_EX)){close(lock);return 1;}
+ int failed=cache_clean_files(OFFLINE,true,true)+cache_clean_files(NCACHE,false,true);
+ flock(lock,LOCK_UN);close(lock);
+ return failed;
+}
+#endif

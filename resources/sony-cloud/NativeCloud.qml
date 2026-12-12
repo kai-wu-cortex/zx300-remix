@@ -184,12 +184,41 @@ Rectangle {
  property color menuSurface:"#18ffffff"
  property color menuPressed:"#30ffffff"
  property color menuEdge:"#20ffffff"
+ property var aboutProjects:[
+  {name:"Netease_url",repo:"Suxiaoqinx/Netease_url",role:"音源与音质请求参考"},
+  {name:"minimp3",repo:"lieff/minimp3",role:"MP3 解码"},
+  {name:"dr_flac",repo:"mackron/dr_libs",role:"FLAC 解码"},
+  {name:"ALSA",repo:"alsa-project/alsa-lib",role:"有线音频输出"},
+  {name:"curl",repo:"curl/curl",role:"音频传输与分片下载"},
+  {name:"Mbed TLS",repo:"Mbed-TLS/mbedtls",role:"加密与校验"},
+  {name:"cJSON",repo:"DaveGamble/cJSON",role:"数据解析"},
+  {name:"QR Code generator",repo:"nayuki/QR-Code-generator",role:"二维码生成"},
+  {name:"Qt Quick",repo:"qt/qtdeclarative",role:"界面与交互"},
+  {name:"Noto CJK",repo:"notofonts/noto-cjk",role:"中文字体"},
+  {name:"Wampy",repo:"unknown321/wampy",role:"系统接入"},
+  {name:"AstraPod",repo:"gfhdhytghd/AstraPod",role:"Remix 音乐播放器"},
+  {name:"wiliwili",repo:"xfangfang/wiliwili",role:"Remix 视频播放器"},
+  {name:"BTstack",repo:"bluekitchen/btstack",role:"蓝牙网络与耳机 · 限非商业使用"}
+ ]
+ property string projectBits:""
+ property string projectRepo:""
+ function showProject(name,repo){
+  projectBits="";projectRepo=repo;go("project-code",name);
+  request("GET","project-qr/"+repo,null,function(code,bits){
+   if(page!=="project-code"||projectRepo!==repo)return;
+   var n=Math.sqrt((bits||"").length);
+   if(code===200&&n>=21&&n<=57&&n%4===1&&/^[01]+$/.test(bits)){
+    projectBits=bits;projectQR.requestPaint();
+   }else notice="二维码暂不可用，请查看下方地址";
+  });
+ }
  function openSetting(key){
   if(key==="connection")go("connection","蓝牙联网");
   else if(key==="account"){if(account)go("account","账号管理");else login();}
   else if(key==="cache"){go("cache-settings","播放缓存");offset=0;fetchCache();}
   else if(key==="output")go("audio-output","音频输出");
   else if(key==="quality")go("source-quality","音源与音质");
+  else if(key==="about")go("about","关于作者");
   else if(key==="sony")closeApp();
  }
  function networkAction(kind){
@@ -426,7 +455,7 @@ Rectangle {
   if(k==="account"){var a=r.trim().split("\t");account=a[0]==="account"?a[2]:"";if(a[0]==="login"&&a[1]==="8821"){loginState=8821;notice="请继续完成安全验证";}}
   else if(k==="search"||k==="favorites"||k==="playlists"||k==="playlist"){if(k===listing && (page==="list"||page==="search"))parseRows(r);}
   else if(k==="cached"||k==="clear-cache"){
-   try{var cache=JSON.parse(r);cachedCount=cache.total||0;cachedBytes=cache.bytes||0;if(k==="cached"&&listing==="cached"){rows=cache.items||[];total=cachedCount;offset=cache.offset||0;}if(k==="clear-cache"){if(listing==="cached"){rows=[];total=0;}notice=cache.failed?"部分缓存未能清除，请检查存储后重试":"播放缓存已清除";}}catch(e){notice="缓存列表读取失败，请重试";}
+   try{var cache=JSON.parse(r);cachedCount=cache.total||0;cachedBytes=cache.bytes||0;if(listing==="cached"){rows=cache.items||[];total=cachedCount;offset=cache.offset||0;}if(k==="clear-cache"){notice=cache.failed?"部分缓存未能清除，请检查存储后重试":"临时缓存已清除，歌曲已保留";}}catch(e){notice="缓存列表读取失败，请重试";}
   }
   else if(k==="login"){loginPolling=page==="login"&&s.qrSize>0;loginState=801;}
   else if(k==="verify"){loginPolling=page==="login"&&s.qrSize>0;loginState=8821;}
@@ -443,6 +472,7 @@ Rectangle {
  function icon(c,name,w,h,color){c.reset();c.strokeStyle=color;c.fillStyle=color;c.lineWidth=2;c.lineCap="round";c.lineJoin="round";c.translate(w/2,h/2);c.scale(Math.min(w,h)/32,Math.min(w,h)/32);c.beginPath();
   if(name==="back"){c.moveTo(5,-9);c.lineTo(-5,0);c.lineTo(5,9);c.stroke();}
   else if(name==="more"){for(var dot=-1;dot<=1;dot++){c.beginPath();c.arc(dot*8,0,1.8,0,Math.PI*2);c.fill();}}
+  else if(name==="info"){c.arc(0,0,12,0,Math.PI*2);c.stroke();c.fillRect(-1,-7,2,2);c.fillRect(-1,-2,2,9);}
   else if(name==="download"){c.moveTo(0,-11);c.lineTo(0,4);c.moveTo(-6,-1);c.lineTo(0,5);c.lineTo(6,-1);c.moveTo(-10,6);c.lineTo(-10,11);c.lineTo(10,11);c.lineTo(10,6);c.stroke();}
   else if(name==="chevron"){c.moveTo(-3,-6);c.lineTo(3,0);c.lineTo(-3,6);c.stroke();}
   else if(name==="down"){c.moveTo(-9,-4);c.lineTo(0,5);c.lineTo(9,-4);c.stroke();}
@@ -627,7 +657,7 @@ Rectangle {
    Column {id:settingsColumn;width:432;spacing:12
     Repeater {model:[
      {label:"设备与服务",items:[{key:"connection",name:"蓝牙联网",detail:app.networkConnected?app.hotspotTitle+" · 已连接":app.hotspotName?app.hotspotName+" · "+app.hotspotState:"选择手机热点",symbol:"bluetooth"},{key:"account",name:"网易云账号",detail:account||"登录以同步收藏",symbol:"user"}]},
-     {label:"聆听",items:[{key:"output",name:"音频输出",detail:outputName(sessionData.audioOutput),symbol:"volume"},{key:"quality",name:"音源与音质",detail:qualityName(sessionData.quality||"default"),symbol:"music"},{key:"cache",name:"播放缓存",detail:"已缓存音乐与空间管理",symbol:"download"}]}
+     {label:"聆听",items:[{key:"output",name:"音频输出",detail:outputName(sessionData.audioOutput),symbol:"volume"},{key:"quality",name:"音源与音质",detail:qualityName(sessionData.quality||"default"),symbol:"music"},{key:"cache",name:"播放缓存",detail:"MUSIC / NetEase",symbol:"download"}]}
     ]
      Column {id:settingsGroup;width:432;spacing:8;property var group:modelData
       Text {x:18;font.family:app.uiFont;text:settingsGroup.group.label;color:secondary;font.pixelSize:18}
@@ -648,13 +678,68 @@ Rectangle {
       }
      }
     }
-    Rectangle {width:432;height:54;radius:18;color:sonyReturnHit.pressed?menuPressed:menuSurface;border.width:1;border.color:menuEdge
-     Loader {x:18;y:15;width:24;height:24;sourceComponent:glyph;property string symbol:"back"}
-     Text {x:58;anchors.verticalCenter:parent.verticalCenter;font.family:app.uiFont;font.pixelSize:23;color:primary;text:"返回 Sony"}
-     MouseArea {id:sonyReturnHit;objectName:"CloudSetting_sony";anchors.fill:parent;onClicked:openSetting("sony")}
+    Row {spacing:12
+     Rectangle {width:210;height:60;radius:18;color:aboutHit.pressed?menuPressed:menuSurface;border.width:1;border.color:menuEdge
+      Rectangle {x:29;y:18;width:24;height:24;radius:12;border.width:2;border.color:primary;color:"transparent"
+       Text {anchors.centerIn:parent;font.family:app.uiFont;font.pixelSize:16;font.bold:true;text:"i";color:primary}
+      }
+      Text {x:67;anchors.verticalCenter:parent.verticalCenter;font.family:app.uiFont;font.pixelSize:23;color:primary;text:"关于作者"}
+      MouseArea {id:aboutHit;objectName:"CloudSetting_about";anchors.fill:parent;onClicked:openSetting("about")}
+     }
+     Rectangle {width:210;height:60;radius:18;color:sonyReturnHit.pressed?menuPressed:menuSurface;border.width:1;border.color:menuEdge
+      Loader {x:25;y:18;width:24;height:24;sourceComponent:glyph;property string symbol:"back"}
+      Text {x:61;anchors.verticalCenter:parent.verticalCenter;font.family:app.uiFont;font.pixelSize:23;color:primary;text:"返回 Sony"}
+      MouseArea {id:sonyReturnHit;objectName:"CloudSetting_sony";anchors.fill:parent;onClicked:openSetting("sony")}
+     }
     }
     Text {x:18;font.family:app.uiFont;text:"实体音量键随时可用";color:secondary;font.pixelSize:16}
    }
+  }
+  Flickable {id:aboutScroll;objectName:"CloudAboutPage";visible:page==="about";anchors.fill:parent;contentHeight:aboutBody.height+22;clip:true;boundsBehavior:Flickable.StopAtBounds
+   Column {id:aboutBody;width:432;spacing:16
+    Rectangle {width:432;height:192;radius:20;color:menuSurface;border.color:menuEdge
+     Rectangle {x:18;y:18;width:64;height:64;radius:32;color:"#25ffffff"
+      Text {anchors.centerIn:parent;font.family:app.uiFont;font.pixelSize:25;font.bold:true;color:primary;text:"KW"}
+     }
+     Text {x:98;y:17;font.family:app.uiFont;font.pixelSize:26;font.bold:true;color:primary;text:"kai-wu-cortex"}
+     Text {x:98;y:55;font.family:app.uiFont;font.pixelSize:17;color:secondary;text:"ZX300 Remix · 项目作者"}
+     Rectangle {x:18;y:99;width:396;height:1;color:line}
+     Rectangle {y:100;width:432;height:92;radius:18;color:repoHit.pressed?menuPressed:"transparent"
+      Text {x:18;y:12;font.family:app.uiFont;font.pixelSize:21;color:primary;text:"项目源码"}
+      Text {x:18;y:48;width:390;font.family:app.uiFont;font.pixelSize:17;color:secondary;text:"github.com/kai-wu-cortex/zx300-remix"}
+      Loader {x:395;y:17;width:18;height:18;sourceComponent:glyph;property string symbol:"chevron";property color ink:secondary}
+      MouseArea {id:repoHit;objectName:"CloudAboutRepo";anchors.fill:parent;onClicked:showProject("ZX300 Remix","kai-wu-cortex/zx300-remix")}
+     }
+    }
+    Row {x:14;spacing:16
+     Text {font.family:app.uiFont;font.pixelSize:21;font.bold:true;color:primary;text:"开源致谢"}
+     Text {y:3;font.family:app.uiFont;font.pixelSize:17;color:secondary;text:"轻点项目，用手机扫码查看"}
+    }
+    Rectangle {width:432;height:creditRows.height;radius:18;color:menuSurface;border.color:menuEdge
+     Column {id:creditRows;width:432
+      Repeater {model:app.page==="about"||app.page==="project-code"?app.aboutProjects:[]
+       Rectangle {width:432;height:84;radius:16;color:creditHit.pressed?menuPressed:"transparent"
+        Text {x:18;y:9;font.family:app.uiFont;font.pixelSize:22;color:primary;text:modelData.name}
+        Text {x:18;y:45;width:375;font.family:app.uiFont;font.pixelSize:17;color:secondary;text:modelData.role}
+        Loader {x:395;y:32;width:18;height:18;sourceComponent:glyph;property string symbol:"chevron";property color ink:secondary}
+        Rectangle {x:18;y:83;width:396;height:1;color:line;visible:index+1<app.aboutProjects.length}
+        MouseArea {id:creditHit;objectName:"CloudCredit_"+index;anchors.fill:parent;onClicked:showProject(modelData.name,modelData.repo)}
+       }
+      }
+     }
+    }
+    Text {x:14;width:404;font.family:app.uiFont;font.pixelSize:17;wrapMode:Text.Wrap;color:secondary;text:"感谢各项目的作者和贡献者。各组件遵循各自许可，BTstack 商用需另行授权。拼音数据来自 Unicode Unihan。"}
+   }
+  }
+  Column {visible:page==="project-code";width:432;spacing:20
+   Rectangle {anchors.horizontalCenter:parent.horizontalCenter;width:320;height:320;radius:20;color:"white"
+    Canvas {id:projectQR;anchors.centerIn:parent;width:300;height:300
+     onVisibleChanged:if(visible)requestPaint()
+     onPaint:{var c=getContext("2d");c.reset();c.fillStyle="white";c.fillRect(0,0,width,height);var n=Math.sqrt(projectBits.length);if(!n)return;var size=Math.floor(width/(n+8)),start=Math.floor((width-n*size)/2);c.fillStyle="black";for(var y=0;y<n;y++)for(var x=0;x<n;x++)if(projectBits[y*n+x]==="1")c.fillRect(start+x*size,start+y*size,size,size);}
+    }
+   }
+   Text {width:432;font.family:app.uiFont;font.pixelSize:22;color:primary;horizontalAlignment:Text.AlignHCenter;text:"用手机扫码查看源码"}
+   Text {width:432;font.family:app.uiFont;font.pixelSize:19;color:secondary;textFormat:Text.PlainText;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.WrapAnywhere;text:"https://github.com/"+projectRepo}
   }
   Flickable {objectName:"CloudQualityPage";visible:page==="source-quality";anchors.fill:parent;contentHeight:qualityColumn.height+24;clip:true;boundsBehavior:Flickable.StopAtBounds
    Column {id:qualityColumn;width:432;spacing:16
@@ -720,9 +805,9 @@ Rectangle {
   }
   Column {visible:page==="cache-settings";width:432;spacing:22
    Text {font.family:app.uiFont;text:"已缓存 "+cachedCount+" 首 · "+cacheSize(cachedBytes);color:primary;font.pixelSize:27}
-   Text {font.family:app.uiFont;width:432;text:"完整下载并校验的歌曲会自动保留，可在无网络时播放。未完成的片段不会列入离线曲库。";color:secondary;font.pixelSize:22;wrapMode:Text.Wrap;lineHeight:1.4}
+   Text {font.family:app.uiFont;width:432;text:"完整校验的歌曲保存在 MUSIC/NetEase，可离线播放。更新 Sony 音乐库后可在原厂播放器中查看。清理临时缓存会保留歌曲。";color:secondary;font.pixelSize:22;wrapMode:Text.Wrap;lineHeight:1.4}
    Rectangle {width:432;height:76;radius:12;color:"#242424";Text {font.family:app.uiFont;anchors.centerIn:parent;text:"打开已缓存音乐";color:primary;font.pixelSize:24}MouseArea {anchors.fill:parent;onClicked:load("cached","已缓存音乐")}}
-   Rectangle {width:432;height:76;radius:12;color:"#242424";Text {font.family:app.uiFont;anchors.centerIn:parent;text:"清除播放缓存";color:"#edb2b2";font.pixelSize:24}MouseArea {anchors.fill:parent;enabled:!pending&&!sessionData.busy;onClicked:clearCacheConfirm=true}}
+   Rectangle {width:432;height:76;radius:12;color:"#242424";Text {font.family:app.uiFont;anchors.centerIn:parent;text:"清除临时缓存";color:"#edb2b2";font.pixelSize:24}MouseArea {anchors.fill:parent;enabled:!pending&&!sessionData.busy;onClicked:clearCacheConfirm=true}}
   }
   Flickable {objectName:"CloudConnectionPage";visible:page==="connection";anchors.fill:parent;contentHeight:connectionColumn.height+24;clip:true;boundsBehavior:Flickable.StopAtBounds;flickDeceleration:2000
    Column {id:connectionColumn;width:432;spacing:14
@@ -905,8 +990,8 @@ Rectangle {
   MouseArea {anchors.fill:parent;onClicked:clearCacheConfirm=false}
   Rectangle {x:24;y:190;width:432;height:400;radius:18;color:"#1d1d1c"
    MouseArea {anchors.fill:parent}
-   Text {font.family:app.uiFont;x:24;y:24;text:"清除播放缓存？";color:primary;font.pixelSize:29;font.bold:true}
-   Text {font.family:app.uiFont;x:24;y:80;width:384;text:"将停止当前播放，并删除已缓存歌曲和临时音频。清除后需联网重新缓存。\n\n账号、收藏、歌词封面和蓝牙配对不会删除。";color:secondary;font.pixelSize:22;wrapMode:Text.Wrap;lineHeight:1.3}
+   Text {font.family:app.uiFont;x:24;y:24;text:"清除临时缓存？";color:primary;font.pixelSize:29;font.bold:true}
+   Text {font.family:app.uiFont;x:24;y:80;width:384;text:"将停止播放，只清理临时下载文件。\n\nMUSIC 中的歌曲、旧版已缓存歌曲、账号和收藏都会保留。";color:secondary;font.pixelSize:22;wrapMode:Text.Wrap;lineHeight:1.3}
    Row {x:24;y:306;spacing:16
     Rectangle {width:184;height:70;radius:10;color:"#33332f";Text {font.family:app.uiFont;anchors.centerIn:parent;text:"取消";color:primary;font.pixelSize:24}MouseArea {anchors.fill:parent;onClicked:clearCacheConfirm=false}}
     Rectangle {width:184;height:70;radius:10;color:"#563436";Text {font.family:app.uiFont;anchors.centerIn:parent;text:"停止并清除";color:"#ffe8e8";font.pixelSize:24}MouseArea {anchors.fill:parent;onClicked:clearPlaybackCache()}}

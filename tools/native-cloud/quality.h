@@ -12,5 +12,5 @@ static int cloud_quality_valid(const char *q){
  for(unsigned i=0;i<sizeof(cloud_quality_levels)/sizeof(*cloud_quality_levels);i++)if(!strcmp(q,cloud_quality_levels[i]))return 1;
  return 0;
 }
-static const char *cloud_quality_or_default(const char *q){return cloud_quality_valid(q)?q:"default";}
+static inline const char *cloud_quality_or_default(const char *q){return cloud_quality_valid(q)?q:"default";}
 #endif

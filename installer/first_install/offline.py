@@ -26,7 +26,9 @@ def checked(name, digest):
     if not name or '\\' in name or ':' in name or name.startswith('/') or any(p in ('', '.', '..') for p in name.split('/')):
         raise ValueError('Unsafe offline path')
     path = ROOT / 'offline' / name
-    if not path.resolve().is_relative_to((ROOT / 'offline').resolve()):
+    try:
+        path.resolve().relative_to((ROOT / 'offline').resolve())
+    except ValueError:
         raise ValueError('Offline path escapes package')
     if not path.is_file() or path.is_symlink() or file_sha(path) != digest:
         raise ValueError('Missing or corrupt offline dependency: ' + name + '. Extract the complete release ZIP again; no network fallback.')

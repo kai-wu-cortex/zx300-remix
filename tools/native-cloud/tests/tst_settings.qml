@@ -6,11 +6,32 @@ Item {
  Cloud.NativeCloud {id:app;visible:true
   function action(cmd,arg,extra){test.command=cmd;}
   function poll(){}
-  function request(method,path,data,done){}
+  function request(method,path,data,done){
+   if(path.indexOf("project-qr/")===0){test.route=path;done(200,new Array(442).join("0"));}
+  }
  }
  TestCase {
   id:test;name:"SettingsAndHotspot";when:windowShown
   property string command:""
+  property string route:""
+  function test_about_opens_offline_and_shares_public_links(){
+   app.page="settings";app.pageTitle="设置";wait(20);
+   var menu=findChild(app,"CloudSettingsScroll");
+   menu.contentY=Math.max(0,menu.contentHeight-menu.height);wait(30);
+   var link=findChild(app,"CloudSetting_about");verify(link!==null);
+   mouseClick(link,100,26);tryCompare(app,"page","about");
+   compare(app.pageTitle,"关于作者");compare(command,"");
+   verify(app.aboutProjects.length>=10);
+   for(var i=0;i<app.aboutProjects.length;i++){
+    var p=app.aboutProjects[i];verify(/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(p.repo));
+    verify(p.name.length>0 && p.role.length>0);
+   }
+   mouseClick(findChild(app,"CloudAboutRepo"),104,30);
+   compare(route,"project-qr/kai-wu-cortex/zx300-remix");
+   compare(app.page,"project-code");compare(app.projectBits.length,441);
+   app.back();compare(app.page,"about");app.back();compare(app.page,"settings");
+   menu.contentY=0;
+  }
   function state(network,name,phone){return {active:true,busy:false,audioOutput:"wired",network:network,phoneName:name,phone:phone,player:{volume:24},queue:[]};}
   function init(){app.visible=true;app.page="connection";app.history=[];app.pending=false;app.outputMenu=false;app.outputToast="";app.notice="";app.sessionData=state("connected","Test phone","00:11:22:33:44:55");command="";wait(50);}
   function test_current_name_and_saved_name_have_distinct_status(){

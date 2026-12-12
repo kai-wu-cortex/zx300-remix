@@ -15,5 +15,11 @@ Item {
   function test_deferred_cache_precedes_account(){app.page="list";app.listing="cached";app.cacheFetchPending=true;app.accountAfterConnect=true;app.consume({active:true,network:"connected",busy:false,lyricRevision:0,revision:1,kind:"",player:{volume:31},queue:[]});compare(command,"cached");verify(app.accountAfterConnect);verify(!app.cacheFetchPending);}
   function test_cancel_is_non_destructive(){app.clearCacheConfirm=true;app.back();verify(!app.clearCacheConfirm);compare(command,"");}
   function test_clear_requires_explicit_action(){app.clearCacheConfirm=true;app.clearPlaybackCache();compare(command,"clear-cache");verify(body.confirm);verify(!app.clearCacheConfirm);}
+  function test_clear_keeps_library_and_offline_queue(){
+   app.page="list";app.listing="cached";
+   app.consume({active:true,lyricRevision:0,revision:1,kind:"clear-cache",result:JSON.stringify({total:1,bytes:123,offset:0,items:[{id:"42",name:"歌曲"}]}),player:{volume:31},queue:[]});
+   compare(app.total,1);compare(app.cachedBytes,123);compare(app.rows[0].id,"42");
+   verify(app.notice.indexOf("保留")>=0);app.playAt(0);verify(body.offline);
+  }
  }
 }

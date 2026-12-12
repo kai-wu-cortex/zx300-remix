@@ -1,0 +1,130 @@
+/* SPDX-License-Identifier: MIT. Service-thread owner of the worker, decoder,
+ * retry timers and output handoff. Never advance a queue on EOF alone. */
+static bool native_should_wake(void){
+    bool pause_pending=native.player>0&&(native.session.pending&(1u<<PB_PAUSE));
+    return native.active&&native_playback_pending()&&(!native.paused||pause_pending);
+}
+static enum playback_phase native_phase(void){
+    if(!native.active)return PB_IDLE;
+    if(native.download_recovering)return PB_RECOVERING;
+    if(native.output_resume)return PB_SWITCHING;
+    if(native.paused&&(native.player||native.waiting))return PB_PAUSED;
+    if(native.waiting)return PB_STARTING;
+    if(native.player)return native.buffering?PB_BUFFERING:PB_PLAYING;
+    if(native.decoder_error||native.stream_failed)return PB_FAILED;
+    return native.ended?PB_ENDED:PB_IDLE;
+}
+static const char *native_phase_name(void){
+    static const char *const names[]={"idle","starting","playing","buffering","paused",
+                                      "recovering","switching","failed","ended"};
+    return names[native_phase()];
+}
+
+static void native_decoder_failure(const char *message){
+    native.start_seek=native.elapsed;
+    native.waiting=native.ended=native.transport_lost=false;
+    native.decoder_error=true;
+    native_stop_decoder();
+    snprintf(native.message,sizeof(native.message),"%s",message);
+}
+static void native_stream_failure(const char *reason){
+    native.stream_failed=true;
+    native.output_resume=false;
+    native_decoder_failure(native_error(reason));
+    native_schedule_download_retry(reason);
+}
+static void native_poll_download(void){
+    if(native.stream.pid<=0)return;
+    int status;
+    pid_t p=native_poll_child(native.stream.pid,&status);
+    if(!p)return;
+    native.stream.pid=0;
+    if(p<0||!WIFEXITED(status)||WEXITSTATUS(status)!=0){
+        char err[2048];native_read(native.stream.err,err,sizeof(err));
+        native_stream_failure(err);
+    }else{
+        native.download_attempt=0;
+        native.download_deadline=0;
+    }
+}
+
+/* A worker is allowed to announce only the exact path assigned at spawn.
+ * Never interpret an empty offline announcement as a pointer into a string. */
+static bool native_announced(void){
+    if(native.offline||native.announced)return true;
+    if(strncmp(native.stream_path,NCACHE "/stream-",strlen(NCACHE "/stream-")))return false;
+    char out[512];
+    native_line(native.stream.out,out,sizeof(out));
+    return !strncmp(out,"/CloudMusic/",12)&&
+           !strcmp(out+12,native.stream_path+strlen(NCACHE "/"))&&
+           !strchr(out+12,'/')&&!strstr(out+12,"..");
+}
+static void native_try_decoder(int progress){
+    struct stat st;
+    bool ready=progress>=0&&(native.stream.pid||progress==1)&&native_announced();
+#ifdef NETEASE_MUSIC_ROOT
+    if(ready&&native.offline){
+        int fd=library_open(native.stream_path);
+        ready=fd>=0;
+        if(fd>=0)close(fd);
+    }else
+#endif
+    if(ready)ready=!lstat(native.stream_path,&st)&&S_ISREG(st.st_mode)&&st.st_size>0;
+    if(!ready){
+        if(native.stream.pid>0)return; /* producer may still be publishing */
+        native.waiting=false;
+        native.stream_failed=true;
+        native_decoder_failure("音频文件未就绪，进度已保留，请重试");
+        return;
+    }
+    native.waiting=false;
+    native.announced=true;
+    native_wake(native.active&&!native.paused);
+    if(!decoder_launch())native_decoder_failure("无法启动音频通道，进度已保留，请重试");
+}
+static void native_poll_decoder(void){
+    if(native.player<=0)return;
+    int status;
+    pid_t p=native_poll_child(native.player,&status);
+    /* Reap before draining so the final record cannot race a close. */
+    decoder_drain();
+    if(!p){
+        if(native.player_in>=0&&playback_flush(&native.session,decoder_send,now())==PB_BROKEN){
+            /* A decoder can close stdin just before publishing its final
+             * status. Defer a broken pipe one turn until waitpid confirms. */
+            if(!native.pipe_error_at)native.pipe_error_at=now()+250;
+            if(now()>=native.pipe_error_at)
+                native_decoder_failure("播放控制通道中断，进度已保留，请重试");
+        }else native.pipe_error_at=0;
+        return;
+    }
+    decoder_detach();
+    if(native.stream_failed){
+        native.transport_lost=false;native.start_seek=native.elapsed;native.ended=false;
+        if(!native.download_recovering)
+            snprintf(native.message,sizeof(native.message),"歌曲下载中断，进度已保留，请联网后继续");
+    }else if(native.transport_lost&&native_wireless_audio()){
+        native_reconnect_audio();
+    }else if(p<0||!WIFEXITED(status)||WEXITSTATUS(status)||!native.ended||native.decoder_error||native.transport_lost){
+        native_decoder_failure("音频输出中断，进度已保留，请重试");
+    }else if(native.index+1<cJSON_GetArraySize(native.queue)){
+        native_play(native.index+1);
+    }
+}
+static void native_playback_tick(void){
+    native_poll_download();
+    native_resume_output();
+    native_download_recovery_tick();
+    int progress=native_stream_progress(native.stream_path,&native.received,&native.total);
+    if(native.waiting)native_try_decoder(progress);
+    native_poll_decoder();
+    enum playback_phase phase=native_phase();
+    if(playback_stalled(&native.session,now(),phase,native.elapsed,native.received)){
+        if((phase==PB_STARTING||phase==PB_BUFFERING)&&native.stream.pid>0){
+            native_cancel(&native.stream.pid);
+            native_stream_failure("audio_download_timeout\ndownload_retryable=1");
+        }else native_decoder_failure("播放长时间无进度，已停止并保留位置");
+    }
+    native_wake(native_should_wake());
+    native_trace_tick();
+}

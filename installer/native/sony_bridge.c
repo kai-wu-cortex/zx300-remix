@@ -9,17 +9,20 @@
 #undef wWinMain
 #undef rx_entry
 #include <aclapi.h>
+#ifndef RX_REQUEST_FILE
+#define RX_REQUEST_FILE L"ZX300-Remix.request"
+#endif
 
 typedef struct {const wchar_t *name;const char *sha;} SonyFile;
 static const SonyFile sony_files[]={RX_SONY_FILES};
 typedef struct {wchar_t path[MAX_PATH];PSECURITY_DESCRIPTOR original;} SonyProtection;
-static SonyProtection sony_protection[128];
+static SonyProtection sony_protection[256];
 static unsigned sony_protection_count;
 static int sony_lock_path(const wchar_t *path,int directory_path) {
     BYTE everyone[SECURITY_MAX_SID_SIZE];DWORD bytes=sizeof(everyone),rc;
     EXPLICIT_ACCESSW entry;PACL old_acl=NULL,new_acl=NULL;PSECURITY_DESCRIPTOR original=NULL;unsigned i;
     for(i=0;i<sony_protection_count;i++)if(!wcscmp(path,sony_protection[i].path))return 1;
-    if(sony_protection_count>=128)return 0;
+    if(sony_protection_count>=256)return 0;
     {DWORD attributes=GetFileAttributesW(path);
      if(attributes==INVALID_FILE_ATTRIBUTES||(attributes&FILE_ATTRIBUTE_REPARSE_POINT))return 0;}
     if(!CreateWellKnownSid(WinWorldSid,NULL,everyone,&bytes))return 0;
@@ -51,10 +54,12 @@ static int sony_release(void) {
 
 /* A recorded launch is ambiguous even if the child fails or the user cancels.
  * Never restart Sony's activation path automatically after any launch intent. */
+#ifndef RX_UNIFIED
 static int sony_action(int intent_exists,int intent_valid,int device_valid,int roots_clean) {
     if(intent_exists)return intent_valid?2:0;
     return device_valid&&roots_clean?1:0;
 }
+#endif
 static void sony_wait_for_exit(HANDLE child) {
     /* A timeout is not permission to release SFX files under an active UI. */
     while(WaitForSingleObject(child,1000)!=WAIT_OBJECT_0)Sleep(100);
@@ -74,6 +79,9 @@ static int sony_protect(const wchar_t *base) {
     }
     return 1;
 }
+#ifdef RX_UNIFIED
+#include "unified_host.h"
+#else
 static int sony_bridge_main(void) {
     wchar_t base[MAX_PATH],exe[MAX_PATH],path[MAX_PATH],part[MAX_PATH],request[MAX_PATH],lock_path[MAX_PATH],command[MAX_PATH+3];
     char record[512],hash[65];DWORD n;size_t i;int length,result=40;
@@ -86,7 +94,12 @@ static int sony_bridge_main(void) {
     n=GetModuleFileNameW(NULL,base,MAX_PATH);
     if(!n||n>=MAX_PATH)goto done;
     i=n;while(i&&base[i-1]!=L'\\')i--;if(!i)goto done;base[i-1]=0;
-    if(!sony_protect(base)||!extract_tool())goto done;
+    /* Resolve the verified chain on the actual OS before touching USB,
+     * setting ACLs, creating RX1 or recording a launch intent. */
+    int host_error=rx_check_host(base);
+    if(host_error){status(rx_host_message(host_error),0);result=host_error;goto done;}
+    if(!sony_protect(base)){status(L"安装目录保护或原版组件校验失败。请保留日志，检查本机临时目录权限。",0);goto done;}
+    if(!extract_tool()){status(L"USB 检测工具未能通过解包和完整性检查。",0);goto done;}
     if(!join(lock_path,home,L"host.lock")||(!absent(lock_path)&&!regular(lock_path)))goto done;
     host_lock=CreateFileW(lock_path,GENERIC_READ|GENERIC_WRITE,0,NULL,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
     if(host_lock==INVALID_HANDLE_VALUE)goto done;
@@ -128,7 +141,19 @@ static int sony_bridge_main(void) {
         status(L"未找到唯一受支持的 USB 存储设备。请先连接播放器并开启 USB 存储；尚未启动 Sony 界面或更新。",0);goto done;
     }
     if(!space_ready(drive))goto done;
-    if(!join(path,drive,L"NW_WM_FW.UPG")||!join(part,drive,L"NW_WM_FW.UPG.remix-part")||!join(request,drive,L"ZX300-Remix.request"))goto done;
+    if(!join(path,drive,L"NW_WM_FW.UPG")||!join(part,drive,L"NW_WM_FW.UPG.remix-part")||!join(request,drive,RX_REQUEST_FILE))goto done;
+#ifdef RX_PREVIOUS
+    {
+        wchar_t previous[MAX_PATH],proof[MAX_PATH];
+        if(!join(previous,drive,RX_PREVIOUS)||GetFileAttributesW(previous)==INVALID_FILE_ATTRIBUTES||
+           (GetFileAttributesW(previous)&FILE_ATTRIBUTE_REPARSE_POINT)||
+           !join(proof,previous,L"request.txt")||!matches(proof,RX_PREV_REQUEST)||
+           !join(proof,previous,L"result.txt")||!matches(proof,RX_PREV_RESULT)||
+           !join(proof,previous,L"host-confirmed.txt")||!matches(proof,RX_PREV_RESULT)){
+            status(L"上次安装的请求、完成回执或电脑确认不匹配，已停止。",0);goto done;
+        }
+    }
+#endif
     if(sony_action(0,0,1,absent(path)&&absent(part)&&absent(request))!=1) {
         status(L"存在旧更新文件或请求。已停止，未删除或覆盖旧记录。",0);goto done;
     }
@@ -223,6 +248,7 @@ static int sony_lifetime_test(void) {
 void __cdecl rx_entry(void) {
     int count=0,result=2;LPWSTR *argv=CommandLineToArgvW(GetCommandLineW(),&count);
     if(argv&&count==2&&!wcscmp(argv[1],L"--self-test"))result=self_test();
+    else if(argv&&count==2&&!wcscmp(argv[1],L"--host-check"))result=rx_check_host(NULL);
 #ifdef RX_ENABLE_FIXTURE_TESTS
     else if(argv&&count==2&&!wcscmp(argv[1],L"--ack-self-test"))result=ack_self_test();
     else if(argv&&count==2&&!wcscmp(argv[1],L"--bridge-self-test"))result=sony_self_test();
@@ -234,3 +260,4 @@ void __cdecl rx_entry(void) {
     else if(argv&&count==1&&sony_self_test()==0)result=sony_bridge_main();
     if(argv)LocalFree(argv);ExitProcess((UINT)result);
 }
+#endif /* RX_UNIFIED */
