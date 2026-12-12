@@ -5,6 +5,7 @@
 #include "cJSON.h"
 #include "qrcodegen.h"
 #include "headphone_name.h"
+#include "../pan/network_time.h"
 #ifndef NROOT
 #define NROOT "/tmp/zx300-native-cloud"
 #endif
@@ -21,6 +22,7 @@ static cJSON*native_state(void){
  cJSON*j=cJSON_CreateObject();char net[64],phone[64];native_line("/tmp/zx300-pan-r22/status",net,sizeof(net));native_line("/data/rockbox-zx300/network/phone",phone,sizeof(phone));
  struct stat off;bool request_off=stat("/tmp/zx300-pan-r22/sony-off-request",&off)==0&&time(NULL)>=off.st_mtime&&time(NULL)-off.st_mtime<15;
  cJSON_AddBoolToObject(j,"sonyPowerOffRequested",request_off);
+ cJSON_AddBoolToObject(j,"clockNeedsSync",!network_clock_ready(time(NULL)));
  cJSON_AddStringToObject(j,"audioOutput",native_output());cJSON_AddBoolToObject(j,"panOwned",native_pan_owned());
  cJSON_AddBoolToObject(j,"panAudioAvailable",access(BASE "/network/client-audio",X_OK)==0);
  char audio_status[80];native_line("/tmp/zx300-pan-r22/audio-status",audio_status,sizeof(audio_status));audio_status[strcspn(audio_status," ")]=0;

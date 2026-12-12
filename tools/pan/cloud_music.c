@@ -8,6 +8,7 @@
 #include "cJSON.h"
 #include <mbedtls/md5.h>
 #include <mbedtls/version.h>
+#include "network_time.h"
 /* 2.x keeps fallible MD5 operations under _ret; 3.x uses the short names.
  * The player runtime uses 3.x, while Ubuntu 24.04 test builds use 2.28. */
 #if MBEDTLS_VERSION_MAJOR < 3
@@ -443,7 +444,7 @@ int main(int argc,char **argv) {
     umask(077);
     if(!strcmp(argv[1],"logout"))return account_command("logout",argv[2])?0:1;
     signal(SIGTERM,stop_request);signal(SIGINT,stop_request);mkdir(CACHE,0700);
-    if(time(NULL)<1767225600) { fprintf(stderr,"clock_needs_sync\n"); return 3; }
+    if(!network_clock_ready(time(NULL))) { fprintf(stderr,"clock_needs_sync\n"); return 3; }
     /* Linux 3.10 lacks getrandom. Use the kernel CSPRNG only after this boot's
      * persistent seed initialization; never substitute timestamps or rand(). */
     if(access(ROOT "/entropy-ready",R_OK)) { fprintf(stderr,"entropy_needs_seed\n"); return 3; }
