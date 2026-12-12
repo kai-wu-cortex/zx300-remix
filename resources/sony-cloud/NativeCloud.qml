@@ -227,10 +227,12 @@ Rectangle {
  }
  // A saved peer name is not evidence of a live PAN connection.
  property bool networkConnected:sessionData.network==="connected"
+ property bool clockNeedsSync:sessionData.clockNeedsSync===true
+ readonly property string clockHint:"请在 Sony 设置中校准日期和时间，再打开网易云音乐。无需重新配对手机。"
  property bool networkWorking:sessionData.busy===true||pending
  property string hotspotName:sessionData.phoneName||""
  property string hotspotTitle:hotspotName||(networkConnected?"热点名称未获取":sessionData.phone?"已保存的手机":"尚未选择手机")
- property string hotspotState:networkConnected?"已连接":sessionData.network==="connecting"||sessionData.network==="reconnecting"?"正在连接…":sessionData.network==="dhcp"?"正在获取网络…":sessionData.network==="scanning"?"正在搜索…":"未连接"
+ property string hotspotState:networkConnected?(clockNeedsSync?"热点已连接 · 请校准时间":"已连接"):sessionData.network==="connecting"||sessionData.network==="reconnecting"?"正在连接…":sessionData.network==="dhcp"?"正在获取网络…":sessionData.network==="scanning"?"正在搜索…":"未连接"
  property color menuSurface:"#18ffffff"
  property color menuPressed:"#30ffffff"
  property color menuEdge:"#20ffffff"
@@ -501,7 +503,7 @@ Rectangle {
   if(typeof s.thumbnailRevision==="number"&&s.thumbnailRevision!==thumbnailSeen){thumbnailSeen=s.thumbnailRevision;if(s.thumbnailId){var versions={};for(var key in thumbnailVersions)versions[key]=thumbnailVersions[key];if(Object.keys(versions).length>400)versions={};versions[s.thumbnailId]=s.thumbnailRevision;thumbnailVersions=versions;}}
   var vr=typeof s.volumeRevision==="number"?s.volumeRevision:0;
   if(volumeSeen>=0&&vr!==volumeSeen&&s.active)showVolume(s.player.volume);
-  volumeSeen=vr;syncSharedNetwork(s);sessionData=s;if(cacheFetchPending&&!s.busy&&!pending&&(page==="cache-settings"||(page==="list"&&listing==="cached")))fetchCache();if(s.active)ensureArt();if(s.active&&accountAfterConnect&&s.network==="connected"&&!s.busy&&!pending&&page!=="login"){accountAfterConnect=false;action("account");}if(!s.active){visible=false;return;}
+  volumeSeen=vr;syncSharedNetwork(s);sessionData=s;if(cacheFetchPending&&!s.busy&&!pending&&(page==="cache-settings"||(page==="list"&&listing==="cached")))fetchCache();if(s.active)ensureArt();if(s.active&&accountAfterConnect&&s.network==="connected"&&!s.clockNeedsSync&&!s.busy&&!pending&&page!=="login"){accountAfterConnect=false;action("account");}if(!s.active){visible=false;return;}
   if(requestedQuality&&s.quality===requestedQuality){requestedQuality="";showToast("已保存"+qualityName(s.quality)+" · 下次播放生效");}
   var message=s.message&&s.message!=="正在连接音源…"&&s.message!=="正在缓冲"?s.message:"";
   if(message)notice=message;else if(notice===backendNotice)notice="";backendNotice=message;
@@ -518,6 +520,9 @@ Rectangle {
   }
   if(requestedOutput&&!s.busy&&!pending){if(!s.message&&s.audioOutput===requestedOutput)outputFeedback(requestedOutput);requestedOutput="";}
   if(s.revision===seen)return;seen=s.revision;var k=s.kind,r=s.result||"";if(!s.message)notice="";
+  if(s.message&&(k==="select-phone"||k==="connect")){
+   accountAfterConnect=false;networkReturnPending=false;return;
+  }
   if(k==="account"){var a=r.trim().split("\t");account=a[0]==="account"?a[2]:"";if(a[0]==="login"&&a[1]==="8821"){loginState=8821;notice="请继续完成安全验证";}}
   else if(k==="search"||k==="favorites"||k==="playlists"||k==="playlist"){if(k===listing && (page==="list"||page==="search"))parseRows(r);}
   else if(k==="cached"||k==="clear-cache"){
@@ -880,8 +885,11 @@ Rectangle {
     Rectangle {objectName:"CloudHotspotCard";width:432;height:120;radius:18;color:menuSurface;border.width:1;border.color:menuEdge
      Text {x:18;y:14;font.family:app.uiFont;font.pixelSize:17;color:secondary;text:app.networkConnected?"当前热点":"手机热点"}
      Text {objectName:"CloudHotspotName";x:18;y:41;width:396;font.family:app.uiFont;font.pixelSize:27;font.bold:true;color:primary;text:app.hotspotTitle;textFormat:Text.PlainText;elide:Text.ElideRight}
-     Rectangle {x:19;y:91;width:7;height:7;radius:4;color:app.networkConnected?"#addac4":secondary}
-     Text {objectName:"CloudHotspotState";x:36;y:82;width:378;font.family:app.uiFont;font.pixelSize:17;color:secondary;text:app.hotspotState+(app.networkConnected?" · 蓝牙网络共享":"")}
+     Rectangle {x:19;y:91;width:7;height:7;radius:4;color:app.networkConnected?(app.clockNeedsSync?"#ffd398":"#addac4"):secondary}
+     Text {objectName:"CloudHotspotState";x:36;y:82;width:378;font.family:app.uiFont;font.pixelSize:17;color:secondary;text:app.hotspotState+(app.networkConnected&&!app.clockNeedsSync?" · 蓝牙网络共享":"")}
+    }
+    Text {objectName:"CloudClockHelp";width:416;x:8;visible:app.clockNeedsSync
+     font.family:app.uiFont;font.pixelSize:19;wrapMode:Text.Wrap;color:"#ffd398";text:app.clockHint
     }
     Text {x:18;font.family:app.uiFont;font.pixelSize:18;color:secondary;text:"连接管理"}
     Rectangle {width:432;height:networkActions.height;radius:18;color:menuSurface;border.width:1;border.color:menuEdge

@@ -132,8 +132,21 @@ case "${1:-}" in
     $B touch "$STATE/autoconnect"
     test -s "$STATE/phone" || { echo no_phone >&2; exit 2; }
     if test -d "$ROOT/lock"; then exit 0; fi
+    # PAN pairing and DHCP do not require wall time. Only a known clock
+    # failure after successful seeding may proceed. worker.sh still requires
+    # a fresh successful state init before running any online request.
+    init_rc=0
+    init_result=$("$BASE/state" init 2>&1) || init_rc=$?
+    if test "$init_rc" != 0; then
+        case "$init_rc:$init_result" in
+          4:clock_unavailable|4:clock_set_failed|4:rtc_checkpoint_failed)
+            test -f "$ROOT/entropy-ready" && test ! -L "$ROOT/entropy-ready" || {
+                echo entropy_needs_seed >&2; exit 3;
+            };;
+          *) printf '%s\n' "$init_result" >&2; exit 3;;
+        esac
+    fi
     radio_prepare || exit 5
-    "$BASE/state" init || exit 3
     trap '' HUP
     "$B" setsid "$B" sh "$BASE/service.sh" connect >"$ROOT/service.log" 2>&1 </dev/null &
     # Wait for the detached service's startup acknowledgement before the caller

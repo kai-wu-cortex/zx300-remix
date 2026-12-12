@@ -241,7 +241,12 @@ static const char*native_error(const char*s){
  if(strstr(s,"not_available"))return "该歌曲暂无可用音源或需要相应播放权限";
  if(strstr(s,"no_lyrics"))return "这首歌暂无歌词";
  if(strstr(s,"qr_expired"))return "二维码已过期，请重新获取";
- if(strstr(s,"clock")||strstr(s,"entropy"))return "联网初始化尚未完成，请稍后重试";
+ if(strstr(s,"clock_unavailable")||strstr(s,"clock_needs_sync")||strstr(s,"clock_set_failed"))
+  return "请在 Sony 设置中校准日期和时间，再打开网易云音乐";
+ if(strstr(s,"rtc_checkpoint_failed"))return "播放器无法保存时间，请检查日期和时间设置";
+ if(strstr(s,"seed_unavailable")||strstr(s,"entropy_needs_seed")||strstr(s,"seed_init_failed"))
+  return "播放器安全随机数初始化失败，请重启。若仍失败，请检查安装数据";
+ if(strstr(s,"no_phone"))return "请先选择已开启蓝牙网络共享的手机";
  return "请求未完成，请检查网络后重试";
 }
 #include "playback_engine.h"
