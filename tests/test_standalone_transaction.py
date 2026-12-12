@@ -101,6 +101,22 @@ class StandaloneTransaction(unittest.TestCase):
             self.assertEqual((device/TARGETS[0]).read_bytes(), b'new 0')
             self.assertEqual((tx/'state').read_text().strip(), 'writing')
 
+    def test_partial_copy_is_preserved_and_valid_backups_restore(self):
+        import json
+        for phase in ('writing','rolling-back'):
+            with self.subTest(phase=phase),tempfile.TemporaryDirectory(prefix='rx-fixture-') as t:
+                root=Path(t);tx,device,rows=self.prepare(root)
+                self.assertEqual(self.execute(root,rows,checkpoint='write-0').returncode,97)
+                (tx/'state').write_text(phase+'\n',newline='\n')
+                suffix='.rx-'+sha(json.dumps(rows,sort_keys=True).encode())[:12]
+                temporary=device/(TARGETS[0]+suffix)
+                temporary.write_bytes(b'interrupted partial copy')
+                result=self.execute(root,rows)
+                self.assertEqual(result.returncode,10,result.stderr)
+                self.assertEqual((device/TARGETS[0]).read_bytes(),b'original 0')
+                self.assertFalse(temporary.exists())
+                self.assertIn(b'interrupted partial copy',[p.read_bytes() for p in (tx/'interrupted').iterdir()])
+
     def test_rejects_unowned_or_duplicate_targets_and_real_fault_injection(self):
         row = dict(path='system/vendor/rockbox-zx300/launcher', before=None,
                    after=sha(b'x'), size=1, mode=0o755)

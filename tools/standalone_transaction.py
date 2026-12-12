@@ -89,8 +89,8 @@ def script(files, *, root='/', transaction, rollback=False, checkpoint=None):
         add(f'if test -e "{p}{suffix}"; then')
         add(' case "$phase" in prepared|writing|rolling-back) ;; *) exit 23;; esac')
         add(f' test -f "{p}{suffix}"')
-        allowed_hashes = f['after'] + ('|'+f['before'] if f['before'] else '')
-        add(f' case "$(digest "{p}{suffix}")" in {allowed_hashes}) ;; *) exit 24;; esac')
+        # A copy can be interrupted at any byte. Its incomplete destination is
+        # evidence, not a rollback source. Validate all originals first below.
         add('fi')
     add('if test "$phase" = committed; then')
     for f in files: add(f'check "{current(f)}" {f["after"]}')
@@ -109,8 +109,15 @@ def script(files, *, root='/', transaction, rollback=False, checkpoint=None):
             add(f'case "$(digest "{p}")" in {f["before"]}|{f["after"]}) ;; *) exit 25;; esac')
         else: add(f'if test -e "{p}"; then check "{p}" {f["after"]}; fi')
     add('state rolling-back')
+    add('test ! -L "$TX/interrupted"')
+    add('if test -e "$TX/interrupted"; then test -d "$TX/interrupted"; else $B mkdir "$TX/interrupted"; fi')
     for i, f in enumerate(files):
         p=current(f)
+        add(f'if test -e "{p}{suffix}"; then')
+        add(' n=0')
+        add(f' while test -e "$TX/interrupted/{i}.$n" || test -L "$TX/interrupted/{i}.$n"; do n=$((n+1)); done')
+        add(f' $B mv "{p}{suffix}" "$TX/interrupted/{i}.$n"')
+        add(' $B sync; fi')
         if f['before']:
             add(f'$B cp -p "$TX/backup/{i}" "{p}{suffix}"')
             add(f'check "{p}{suffix}" {f["before"]}')
