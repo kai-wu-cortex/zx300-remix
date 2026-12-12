@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import QtQuick 2.3
+import "FoliaTimeline.js" as FoliaTimeline
 Rectangle {
  id: app; objectName: "ZX300NativeCloud"; width: 480; height: 800; z: 150; color: "#25232d"; visible: false
  property string api: ""
@@ -12,6 +13,51 @@ Rectangle {
  property var history: []
  property var rows: []
  property var lyrics: []
+ // One owner for all lyric modes. Changing modes never changes navigation,
+ // song, worker requests, playback state or the original list's data source.
+ property string lyricStyle:"scroll"
+ readonly property var lyricStyles:[
+  {key:"scroll",name:"滚动"},
+  {key:"still",name:"静止"},
+  {key:"classic",name:"流光"},
+  {key:"partita",name:"云阶"},
+  {key:"tilt",name:"倾诉"},
+  {key:"cadenza",name:"心象"},
+  {key:"fume",name:"浮名"},
+  {key:"claddagh",name:"回环"},
+  {key:"monet",name:"莫奈"},
+  {key:"pendolo",name:"时计"},
+  {key:"cappella",name:"群唱"},
+  {key:"sonnet",name:"商籁"},
+  {key:"tempera",name:"凝彩"},
+  {key:"lumiere",name:"绘光"},
+  {key:"hanabi",name:"花火"},
+  {key:"machi",name:"町景"},
+  {key:"nebbia",name:"雾笺"},
+  {key:"metaphor",name:"隐喻"},
+  {key:"diorama",name:"镜台"}
+ ]
+ readonly property int lyricStyleIndex:{
+  for(var i=0;i<lyricStyles.length;i++)if(lyricStyle===lyricStyles[i].key)return i;
+  return 0;
+ }
+ readonly property bool foliaLyrics:page==="lyrics"&&lyricStyleIndex>0
+ property real lyricSampleTime:0
+ property real lyricSamplePosition:0
+ function lyricIndexAt(at){return FoliaTimeline.currentIndex(lyrics,at);}
+ function lyricPosition(tick,running){
+  var base=Math.max(0,Number(player.elapsed)||0);
+  return lyricSampleTime>0&&base===lyricSamplePosition?
+         FoliaTimeline.positionAt(base,lyricSampleTime,tick,running):base;
+ }
+ function cycleLyricStyle(){
+  if(page!=="lyrics"||lyricAnimating||coverMode)return;
+  lyricReturn.stop();lyricList.cancelFlick();lyricFollowing=true;
+  var next=lyricStyles[(lyricStyleIndex+1)%lyricStyles.length];
+  lyricStyle=next.key;
+  if(!foliaLyrics)enterLyrics(false);
+ }
+
  property int activeLine: -1
  property bool lyricReady: false
  property bool lyricEntering: false
@@ -35,18 +81,19 @@ Rectangle {
   onStopped:if(page==="lyrics"&&!lyricTransitionPending){if(lyricRefreshPending){lyricRefreshPending=false;lyricRows=lyrics;enterLyrics(false);}else updateActiveLyric();}
  }
  Component.onCompleted: {lyricReady=true;if(page==="lyrics")enterLyrics();}
- onPageChanged: {if(page!=="headphones"){audioScanPending=false;scanState="idle";}if(page!=="player"){capsuleMotion.stop();playerReveal=1;}if(page==="player"||page==="lyrics")ensureArt(true);if(!lyricReady)return;if(page==="lyrics")enterLyrics(true);else{lyricEntry.stop();lyricReturn.stop();lyricPageMotion.stop();lyricTransitionPending=false;lyricReveal=1;lyricEntering=false;resetLyricVisuals();if(lyricRefreshPending){lyricRefreshPending=false;lyricRows=lyrics;}updateActiveLyric();}}
- onLyricsChanged: {lyricPreparedLine=-2;if(lyricAnimating){lyricRefreshPending=true;return;}lyricRefreshPending=false;lyricRows=lyrics;if(lyricReady){updateActiveLyric();if(page==="lyrics")enterLyrics();}}
+ onPageChanged: {if(page!=="headphones"){audioScanPending=false;scanState="idle";}if(page!=="player"){capsuleMotion.stop();playerReveal=1;}if(page==="player"||page==="lyrics")ensureArt(true);if(!lyricReady)return;if(page==="lyrics")enterLyrics(!foliaLyrics);else{lyricEntry.stop();lyricReturn.stop();lyricPageMotion.stop();lyricTransitionPending=false;lyricReveal=1;lyricEntering=false;resetLyricVisuals();if(lyricRefreshPending){lyricRefreshPending=false;lyricRows=lyrics;}updateActiveLyric();}}
+ onLyricsChanged: {lyricPreparedLine=-2;if(lyricAnimating){lyricRefreshPending=true;return;}lyricRefreshPending=false;lyricRows=lyrics;if(lyricReady){updateActiveLyric();if(page==="lyrics"&&!foliaLyrics)enterLyrics();}}
  function resetLyricVisuals(){playerMetadata.y=0;coverPosition.y=0;coverPosition.opacity=1;playerControls.opacity=1;lyricList.y=480;lyricList.opacity=0;emptyLyrics.opacity=0;}
  function updateActiveLyric(){
   if(lyricAnimating&&!lyricEntering)return;
-  var at=-1,elapsed=player.elapsed||0;
-  for(var i=0;i<lyrics.length;i++){if(lyrics[i].at<=elapsed)at=i;else break;}
+  var at=FoliaTimeline.currentIndex(lyrics,player.elapsed||0);
+  if(foliaLyrics){activeLine=at;return;}
   activeLine=at;
   if(page==="lyrics"&&lyricFollowing&&!lyricEntering)lyricList.currentIndex=at;
   else if(page==="player"&&visible&&lyricPreparedLine!==at)lyricWarmup.restart();
  }
  function enterLyrics(animate){
+  if(foliaLyrics){lyricEntering=false;lyricTransitionPending=false;lyricEntry.stop();lyricReturn.stop();updateActiveLyric();return;}
   if(animate){lyricTransitionPending=true;lyricPageMotion.stop();resetLyricVisuals();lyricReveal=0;}
   lyricReturn.stop();lyricFollowing=true;lyricEntering=true;updateActiveLyric();
   lyricList.cancelFlick();lyricEntry.restart();
@@ -185,6 +232,7 @@ Rectangle {
  property color menuPressed:"#30ffffff"
  property color menuEdge:"#20ffffff"
  property var aboutProjects:[
+  {name:"Folia",repo:"chthollyphile/folia-major",role:"歌词排版与动效 · AGPL-3.0"},
   {name:"Netease_url",repo:"Suxiaoqinx/Netease_url",role:"音源与音质请求参考"},
   {name:"minimp3",repo:"lieff/minimp3",role:"MP3 解码"},
   {name:"dr_flac",repo:"mackron/dr_libs",role:"FLAC 解码"},
@@ -430,8 +478,22 @@ Rectangle {
  function cacheSize(n){return (n/1048576).toFixed(1)+" MB";}
  function clearPlaybackCache(){clearCacheConfirm=false;action("clear-cache","",{confirm:true});}
  function parseRows(text){var a=[],lines=text.split("\n");total=0;for(var i=0;i<lines.length;i++){var s=lines[i].split("\t");if(s[0]==="page"){offset=Number(s[1]);total=Number(s[2]);}else if(s.length>=4 && /^\d+$/.test(s[0]))a.push({id:s[0],duration:Number(s[1]),name:s[2],artist:s[3]});}rows=a;}
- function parseLyrics(text){var a=[],lines=text.split("\n");for(var i=0;i<lines.length;i++){var re=/\[(\d+):(\d+(?:\.\d+)?)\]/g,m;var words=lines[i].replace(/\[[^\]]*\]/g,"").trim();while((m=re.exec(lines[i]))!==null)if(words)a.push({at:Number(m[1])*60000+Number(m[2])*1000,text:words});}a.sort(function(a,b){return a.at-b.at;});lyrics=a;}
+ function parseLyrics(text,translation,yrc,wordTranslation){
+  lyrics=FoliaTimeline.trackLines(text,translation,yrc,wordTranslation);
+ }
  function consume(s){
+  var previousId=String(song.id||""), incoming=s.player||{};
+  var changed=previousId!==String((incoming.song||{}).id||"");
+  var newData=changed||s.lyricRevision!==lyricSeen||
+      (typeof s.lyrics==="string"&&s.lyrics!==sessionData.lyrics)||
+      s.translationLyrics!==sessionData.translationLyrics||s.wordLyrics!==sessionData.wordLyrics||
+      s.wordTranslationLyrics!==sessionData.wordTranslationLyrics;
+  var ms=Math.max(0,Number(incoming.elapsed)||0);
+  if(changed||ms!==lyricSamplePosition||incoming.paused!==player.paused||
+     incoming.running!==player.running||incoming.waiting!==player.waiting){
+   lyricSampleTime=Date.now();lyricSamplePosition=ms;
+  }
+  if(!s.active)lyricSeen=-1;
   if(typeof s.thumbnailRevision==="number"&&s.thumbnailRevision!==thumbnailSeen){thumbnailSeen=s.thumbnailRevision;if(s.thumbnailId){var versions={};for(var key in thumbnailVersions)versions[key]=thumbnailVersions[key];if(Object.keys(versions).length>400)versions={};versions[s.thumbnailId]=s.thumbnailRevision;thumbnailVersions=versions;}}
   var vr=typeof s.volumeRevision==="number"?s.volumeRevision:0;
   if(volumeSeen>=0&&vr!==volumeSeen&&s.active)showVolume(s.player.volume);
@@ -439,7 +501,7 @@ Rectangle {
   if(requestedQuality&&s.quality===requestedQuality){requestedQuality="";showToast("已保存"+qualityName(s.quality)+" · 下次播放生效");}
   var message=s.message&&s.message!=="正在连接音源…"&&s.message!=="正在缓冲"?s.message:"";
   if(message)notice=message;else if(notice===backendNotice)notice="";backendNotice=message;
-  if(s.lyricRevision!==lyricSeen){lyricSeen=s.lyricRevision;parseLyrics(s.lyrics||"");}
+  if(newData){lyricSeen=s.lyricRevision;parseLyrics(s.lyrics,s.translationLyrics,s.wordLyrics,s.wordTranslationLyrics);}
   updateActiveLyric();
   // Handoffs can finish without a new revision (including an already selected
   // output). Wait for the actual idle state, not only the job receipt.
@@ -499,7 +561,7 @@ Rectangle {
   Rectangle {anchors.fill:parent;color:mediaPage?"#301b1428":"#70100e19"}
   Rectangle {anchors.fill:parent;color:mediaTint;opacity:mediaPage?0.72:0}
  }
- Item {id:coverPosition;objectName:"CloudCoverPosition";width:480;height:800;visible:mediaPage
+ Item {id:coverPosition;objectName:"CloudCoverPosition";width:480;height:800;visible:mediaPage&&!foliaLyrics
  Canvas {id:coverFade;objectName:"CloudCoverFade";x:34*(1-playerReveal);y:capsuleOriginY*(1-playerReveal);width:480;height:480;visible:mediaPage
   transformOrigin:Item.TopLeft;scale:52/480+(1-52/480)*playerReveal
   // Retain exactly the current cover while navigating. Clearing its source on
@@ -859,12 +921,22 @@ Rectangle {
 
  Item {id:immersivePlayer;objectName:"CloudPlayerContent";anchors.fill:parent;visible:mediaPage;enabled:!capsuleAnimating&&!lyricAnimating
   opacity:playerReveal;transform:Translate {y:40*(1-app.playerReveal)}
-  MouseArea {objectName:"ZX300CoverHit";x:0;y:76;width:480;height:335;property real sx;property real sy;property bool held:false
+  MouseArea {objectName:"ZX300CoverHit";enabled:page==="player";x:0;y:76;width:480;height:335;property real sx;property real sy;property bool held:false
    onPressed:{sx=mouse.x;sy=mouse.y;held=false;}
    onPressAndHold:{held=true;coverMode=true;}
    onReleased:{if(held)return;if(Math.abs(mouse.x-sx)<16&&Math.abs(mouse.y-sy)<16)openLyrics();else if(mouse.y-sy< -65&&page==="player")openLyrics();}
   }
-  Item {id:playerMetadata;objectName:"CloudPlayerMetadata";width:480;height:520
+  MouseArea {
+   objectName:"CloudLyricCoverHit";visible:page==="lyrics";enabled:visible&&!coverMode
+   x:0;y:0;width:parent.width;height:foliaLyrics?parent.height:Math.min(448,lyricList.y)
+   property real sx;property real sy;property bool consumed:false
+   onPressed:{sx=mouse.x;sy=mouse.y;consumed=false;}
+   onPositionChanged:if(Math.abs(mouse.x-sx)>=16||Math.abs(mouse.y-sy)>=16)consumed=true
+   onCanceled:consumed=true
+   onPressAndHold:{if(!consumed&&!foliaLyrics)coverMode=true;consumed=true;}
+   onClicked:if(!consumed&&Math.abs(mouse.x-sx)<16&&Math.abs(mouse.y-sy)<16)cycleLyricStyle()
+  }
+  Item {id:playerMetadata;objectName:"CloudPlayerMetadata";visible:!foliaLyrics;width:480;height:520
   Text {id:playerTitle;font.family:app.uiFont;x:34;y:444;width:345;text:song.name;color:"white";font.pixelSize:29;font.bold:true;elide:Text.ElideRight}
   Text {id:playerArtist;font.family:app.uiFont;x:34;y:483;width:345;text:song.artist+(player.offline?" · 离线":"");color:"#ccffffff";font.pixelSize:21;elide:Text.ElideRight}
   Rectangle {id:playerMore;x:394;y:452;width:50;height:50;radius:25;color:"#18ffffff"
@@ -902,7 +974,7 @@ Rectangle {
     }
    }
   }
-  ListView {id:lyricList;objectName:"CloudLyrics";visible:mediaPage;enabled:page==="lyrics";opacity:0;x:34;y:480;width:412;height:322;clip:true;model:lyricRows;boundsBehavior:Flickable.StopAtBounds;flickDeceleration:1700
+  ListView {id:lyricList;objectName:"CloudLyrics";visible:mediaPage&&!foliaLyrics;enabled:page==="lyrics"&&!foliaLyrics;opacity:0;x:34;y:480;width:412;height:322;clip:true;model:lyricRows;boundsBehavior:Flickable.StopAtBounds;flickDeceleration:1700
    highlightRangeMode:lyricFollowing?ListView.ApplyRange:ListView.NoHighlightRange
    preferredHighlightBegin:Math.max(0,(height-(currentItem?currentItem.height:94))/2)
    preferredHighlightEnd:preferredHighlightBegin+(currentItem?currentItem.height:94)
@@ -924,7 +996,17 @@ Rectangle {
     MouseArea {anchors.fill:parent;onClicked:{lyricReturn.stop();lyricFollowing=true;action("seek","",{value:Math.round(modelData.at)});}}
    }
   }
-  Text {id:emptyLyrics;font.family:app.uiFont;visible:page==="lyrics"&&lyrics.length===0;x:34;y:520;width:412;text:"暂无同步歌词";color:secondary;font.pixelSize:26}
+  Loader {
+   id:foliaLoader;objectName:"CloudFoliaLoader";anchors.fill:parent
+   active:app.visible&&app.foliaLyrics
+   sourceComponent:Component { FoliaCarousel { cloud:app } }
+  }
+  Rectangle {
+   visible:app.foliaLyrics;x:204;y:13;width:60;height:54;radius:27;color:"#19ffffff"
+   Loader {anchors.centerIn:parent;width:25;height:25;sourceComponent:glyph;property string symbol:player.running&&!player.paused?"pause":"play"}
+   MouseArea {objectName:"CloudFoliaPause";anchors.fill:parent;onClicked:action("toggle")}
+  }
+  Text {id:emptyLyrics;font.family:app.uiFont;visible:page==="lyrics"&&!foliaLyrics&&lyrics.length===0;x:34;y:520;width:412;text:"暂无同步歌词";color:secondary;font.pixelSize:26}
  }
  Item {visible:page==="flow";anchors.fill:parent
   PathView {id:coverFlow;objectName:"CloudCoverFlow";x:0;y:84;width:480;height:520;clip:true;model:page==="flow"?rows:[];pathItemCount:7;preferredHighlightBegin:0.5;preferredHighlightEnd:0.5;highlightRangeMode:PathView.StrictlyEnforceRange;snapMode:PathView.SnapToItem;dragMargin:200;flickDeceleration:1200;maximumFlickVelocity:1500;highlightMoveDuration:260
