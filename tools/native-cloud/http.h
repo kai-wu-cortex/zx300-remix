@@ -39,6 +39,10 @@ static void cloud_accept(int server,pid_t child){
     int n=native_qr_encode(url,bits,sizeof(bits));
     if(n){native_reply(fd,200,"text/plain",bits,(size_t)n*n);close(fd);return;}
    }
+#ifdef ZX_WAVE
+  }else if(!strcmp(method,"GET")&&native.active&&!strcmp(route,"wave-card")){
+   payload=wave_card();code=payload?200:503;
+#endif
 #ifdef ZX_ANALYZER
   }else if(!strcmp(method,"GET")&&!strcmp(route,"analysis")&&native.active){
    payload=az_report();code=payload?200:503;

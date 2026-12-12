@@ -321,7 +321,7 @@ Rectangle {
  property alias flowIndex:coverFlow.currentIndex
  property int settledFlowIndex:0
  property bool flowVertical:false
- property bool sceneMoving:lyricAnimating||(page==="flow"?coverFlow.moving:page==="lyrics"?(!lyricFollowing&&lyricList.moving):coverList?results.moving:false)
+ property bool sceneMoving:lyricAnimating||(page==="flow"?(waveActive?!!waveView.item&&waveView.item.moving:coverFlow.moving):page==="lyrics"?(!lyricFollowing&&lyricList.moving):coverList?results.moving:false)
  property var deferredSession:null
  onSceneMovingChanged:if(!sceneMoving&&deferredSession){var latest=deferredSession;deferredSession=null;consume(latest);}
  function receive(s){if(sceneMoving&&s.active&&s.hold===sessionData.hold&&s.volumeRevision===volumeSeen){deferredSession=s;return;}deferredSession=null;consume(s);}
@@ -986,8 +986,13 @@ Rectangle {
   }
   Text {id:emptyLyrics;font.family:app.uiFont;visible:page==="lyrics"&&lyrics.length===0;x:34;y:520;width:412;text:"暂无同步歌词";color:secondary;font.pixelSize:26}
  }
- Item {visible:page==="flow";anchors.fill:parent
-  PathView {id:coverFlow;objectName:"CloudCoverFlow";x:0;y:84;width:480;height:520;clip:true;model:page==="flow"?rows:[];pathItemCount:7;preferredHighlightBegin:0.5;preferredHighlightEnd:0.5;highlightRangeMode:PathView.StrictlyEnforceRange;snapMode:PathView.SnapToItem;dragMargin:200;flickDeceleration:1200;maximumFlickVelocity:1500;highlightMoveDuration:260
+ property bool waveActive:page==="flow"&&listing==="cached"
+ Loader {
+  id:waveView;active:app.visible&&app.waveActive;anchors.fill:parent
+  sourceComponent:Component { WaveLibrary { host:app } }
+ }
+ Item {visible:page==="flow"&&!app.waveActive;anchors.fill:parent
+  PathView {id:coverFlow;objectName:app.waveActive?"QueueFlow":"CloudCoverFlow";x:0;y:84;width:480;height:520;clip:true;model:page==="flow"&&!app.waveActive?rows:[];pathItemCount:7;preferredHighlightBegin:0.5;preferredHighlightEnd:0.5;highlightRangeMode:PathView.StrictlyEnforceRange;snapMode:PathView.SnapToItem;dragMargin:200;flickDeceleration:1200;maximumFlickVelocity:1500;highlightMoveDuration:260
    path:Path {startX:app.flowVertical?240:10;startY:app.flowVertical?-20:268
     PathAttribute {name:"turn";value:80}PathAttribute {name:"size";value:0.55}PathAttribute {name:"depth";value:0}
     PathLine {x:app.flowVertical?240:66;y:app.flowVertical?90:268}PathPercent {value:0.4}PathAttribute {name:"turn";value:74}PathAttribute {name:"size";value:0.72}PathAttribute {name:"depth";value:2}
@@ -1006,7 +1011,7 @@ Rectangle {
   }
   Text {font.family:app.uiFont;x:32;y:620;width:416;text:flowSong.name;color:primary;font.pixelSize:26;font.bold:true;horizontalAlignment:Text.AlignHCenter;elide:Text.ElideRight}
   Text {font.family:app.uiFont;x:32;y:658;width:416;text:flowSong.artist;color:secondary;font.pixelSize:19;horizontalAlignment:Text.AlignHCenter;elide:Text.ElideRight}
-  Rectangle {x:156;y:708;width:168;height:52;radius:26;color:"#25ffffff";border.width:1;border.color:"#20ffffff";Text {font.family:app.uiFont;anchors.centerIn:parent;text:app.flowVertical?"切换横向浏览":"切换纵向浏览";color:primary;font.pixelSize:18}MouseArea {objectName:"CloudFlowOrientation";anchors.fill:parent;onClicked:app.flowVertical=!app.flowVertical}}
+  Rectangle {x:156;y:708;width:168;height:52;radius:26;color:"#25ffffff";border.width:1;border.color:"#20ffffff";Text {font.family:app.uiFont;anchors.centerIn:parent;text:app.flowVertical?"切换横向浏览":"切换纵向浏览";color:primary;font.pixelSize:18}MouseArea {objectName:app.waveActive?"QueueFlowOrientation":"CloudFlowOrientation";anchors.fill:parent;onClicked:app.flowVertical=!app.flowVertical}}
  }
  property bool cachedList:page==="list"&&listing==="cached"
  property bool batchList:page==="list"&&(listing==="playlist"||listing==="favorites")

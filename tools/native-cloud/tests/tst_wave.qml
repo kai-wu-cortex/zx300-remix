@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: MIT
+import QtQuick 2.3
+import QtTest 1.1
+import "../../../resources/sony-cloud" as Cloud
+Item {
+ width:480;height:800
+ Cloud.NativeCloud {
+  id:app
+  function art(id){return "";}
+  function poll(){}
+  function action(cmd,arg,opts){spec.command=cmd;spec.opts=opts||{};}
+  function request(method,path,body,done){
+   spec.paths.push(path);
+   if(path==="wave-card")done(200,'{"seconds":3661,"artist":"A","song":"B","level":4,"days":5}');
+   else if(path==="analysis-health")done(200,'{"pressure":0,"cpu":29}');
+   else if(path==="analysis/0")done(200,JSON.stringify({live:true,left:new Array(64).join("-10,").split(",")}));
+  }
+ }
+ TestCase {
+  id:spec;name:"WaveLibrary";when:windowShown
+  property string command:""
+  property var opts:({})
+  property var paths:[]
+  function item(n){return findChild(app,n);}
+  function init(){
+   app.api="";app.visible=true;app.history=[];app.page="list";app.listing="cached";app.flowVertical=false;
+   var songs=[];for(var i=0;i<12;i++)songs.push({id:String(i+1),name:"曲目 "+i,artist:"歌手",duration:190000});
+   app.rows=songs;app.sessionData={active:true,network:"disconnected",player:{running:false,song:songs[0]},queue:songs};
+   command="";opts={};paths=[];app.openFlow();wait(300);
+  }
+  function cleanup(){app.api="";app.visible=false;}
+  function test_choose_then_offline(){
+   var w=item("WaveLibrary");verify(!!w);
+   var flow=item("CloudCoverFlow");mouseClick(flow,380,240);compare(w.selected,1);compare(command,"");wait(350);
+   mouseClick(flow,234,240);compare(command,"play");verify(opts.offline);compare(opts.index,1);compare(opts.queue.length,12);
+   compare(app.page,"player");tryVerify(function(){return !item("WaveLibrary");});
+  }
+  function test_shelf_wrap_and_wall(){
+   var w=item("WaveLibrary"),flow=item("CloudCoverFlow");
+   verify(!w.showWall);compare(item("WaveJacket0").angle,0);
+   compare(item("WaveJacket11").angle,70);compare(item("WaveJacket1").angle,-70);
+   mouseClick(flow,84,240);wait(350);compare(w.selected,11);compare(command,"");
+   mouseClick(item("WaveLayout"));verify(w.showWall);wait(100);
+   mouseClick(item("WaveLayout"));wait(100);compare(item("WaveJacket11").angle,0);compare(command,"");
+  }
+  function test_short_cache(){
+   app.back();app.rows=app.rows.slice(0,2);app.openFlow();wait(300);
+   var flow=item("CloudCoverFlow");mouseClick(flow,85,225);wait(320);compare(flow.currentIndex,1);
+   mouseClick(flow,380,225);wait(320);compare(flow.currentIndex,0);compare(command,"");
+   app.back();app.rows=app.rows.slice(0,1);app.openFlow();wait(300);
+   flow=item("CloudCoverFlow");mouseClick(flow,85,225);wait(320);compare(flow.currentIndex,0);compare(command,"");
+   mouseClick(flow,230,225);compare(command,"play");verify(opts.offline);compare(opts.index,0);
+  }
+  function test_mini_player_is_independent(){
+   app.sessionData={active:true,player:{running:true,song:app.rows[5]}};
+   mouseClick(item("CloudCoverFlow"),380,225);wait(350);
+   var w=item("WaveLibrary");compare(w.selected,1);compare(w.displaySong.id,app.rows[5].id);
+   mouseClick(item("WavePlay"));compare(command,"toggle");compare(app.page,"flow");
+   mouseClick(item("CloudCoverFlow"),234,225);compare(command,"play");compare(opts.index,1);verify(opts.offline);
+  }
+  function test_space(){
+   var w=item("WaveLibrary");app.api="http://fixture/";mouseClick(item("WaveTab1"));
+   compare(w.section,1);verify(!!item("WaveVisualizer"));
+   for(var i=0;i<4;i++){mouseClick(item("WaveScene"+i));compare(w.mode,i);wait(60);}
+   mouseClick(item("WavePlay"));compare(command,"play");verify(opts.offline);compare(app.page,"flow");
+   app.sessionData={active:true,player:{running:true,song:app.rows[2]}};
+   wait(190);verify(paths.indexOf("analysis/0")>=0);compare(w.displaySong.id,app.rows[2].id);
+   w.pressure=2;wait(50);verify(!item("WaveVisualizer"));
+   w.pressure=0;wait(50);verify(!!item("WaveVisualizer"));mouseClick(item("WavePlay"));compare(command,"toggle");
+  }
+  function test_card(){
+   app.api="http://fixture/";var w=item("WaveLibrary");mouseClick(item("WaveTab2"));wait(50);
+   compare(w.stats.level,4);compare(w.timeText(w.stats.seconds),"1 小时 1 分");
+   mouseClick(item("WaveFlip"));wait(520);verify(item("WaveIdentity").backSide);
+   mouseClick(item("WaveFlip"));wait(520);verify(!item("WaveIdentity").backSide);
+   app.back();compare(app.page,"list");compare(app.listing,"cached");tryVerify(function(){return !item("WaveLibrary");});
+  }
+  function test_other_lists_unchanged(){
+   app.back();app.listing="favorites";app.openFlow();
+   tryVerify(function(){return !item("WaveLibrary");});verify(!!item("CloudCoverFlow"));
+  }
+ }
+}
