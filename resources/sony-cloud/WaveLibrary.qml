@@ -69,7 +69,8 @@ Item {
  onSectionChanged:{wide=false;flipped=false;refreshCard();}
  Timer {running:wave.visible;repeat:true;triggeredOnStart:true;interval:1500;onTriggered:wave.health()}
  Timer {running:wave.visible&&wave.section===1;repeat:true;interval:5000;onTriggered:wave.refreshCard()}
- Rectangle {anchors.fill:parent;gradient:Gradient {GradientStop {position:0;color:wave.section===0?"#131416":"#242333"} GradientStop {position:0.48;color:wave.section===0?"#030405":"#101018"} GradientStop {position:1;color:wave.section===0?"#141619":"#14151e"}}}
+ Rectangle {anchors.fill:parent;visible:wave.wide;color:"#090a0c"}
+ Rectangle {anchors.fill:parent;visible:!wave.wide;gradient:Gradient {GradientStop {position:0;color:wave.section===0?"#131416":"#242333"} GradientStop {position:0.48;color:wave.section===0?"#030405":"#101018"} GradientStop {position:1;color:wave.section===0?"#141619":"#14151e"}}}
  Row {
   visible:!wave.wide;x:18;y:87;spacing:4
   Repeater {
@@ -88,6 +89,23 @@ Item {
   rotation:wave.wide?90:0
   active:wave.pressure!==2||wave.section===1
   sourceComponent:wave.section===0?(wave.showWall?wall:albumFlow):card
+ }
+ // Keep the return control available even when memory pressure unloads the art.
+ Item {
+  visible:wave.wide;z:9;anchors.fill:body;rotation:body.rotation
+  Rectangle {
+   anchors.right:parent.right;anchors.rightMargin:16;y:14;width:96;height:46;radius:23
+   color:portraitHit.pressed?"#ee464952":"#d9212328";border.color:"#55ffffff"
+   Rectangle {
+    x:18;y:12;width:15;height:22;radius:3;color:"transparent";border.width:2;border.color:wave.bright
+    Rectangle {anchors.horizontalCenter:parent.horizontalCenter;y:16;width:5;height:2;radius:1;color:wave.bright}
+   }
+   Text {x:42;anchors.verticalCenter:parent.verticalCenter;text:"竖屏";font.family:wave.face;font.pixelSize:18;color:wave.bright}
+   MouseArea {
+    id:portraitHit;objectName:"WavePortrait";anchors.fill:parent;anchors.margins:-6
+    preventStealing:true;onClicked:wave.wide=false
+   }
+  }
  }
  // With a clockwise display rotation the logical left edge is the physical top.
  MouseArea {
@@ -131,13 +149,14 @@ Item {
      property real depth:Math.abs(delta)
      property real turn:Math.min(1,depth)
      property int side:delta<0?-1:1
-     property real offset:turn*145+Math.max(0,depth-1)*68
+     // Move the last jacket fully offscreen before recycling it without a vignette.
+     property real offset:turn*145+Math.max(0,depth-1)*68+(wave.wide?Math.max(0,depth-3)*76:0)
      property real angle:side*-70*turn
      property real half:100*Math.cos(angle*Math.PI/180)
      objectName:"WaveJacket"+row
-     visible:depth<3.2&&(strip.count!==2||depth<1.5)
+     visible:depth<(wave.wide?3.5:3.2)&&(strip.count!==2||depth<1.5)
      x:strip.width/2+side*offset*strip.zoom;y:strip.midY;scale:strip.zoom;z:5-depth
-     opacity:Math.max(0,1-Math.max(0,depth-1)*(strip.count===2?2:wave.wide ? .28:.46))
+     opacity:wave.wide&&strip.count!==2?1:Math.max(0,1-Math.max(0,depth-1)*(strip.count===2?2:.46))
      Item {
       x:-half;y:-183;width:Math.max(56,half*2-5);height:60
       opacity:Math.max(0,1-.28*jacket.turn-Math.max(0,jacket.depth-1)*.9)
@@ -154,7 +173,7 @@ Item {
        sourceSize.width:wave.pressure?96:264;sourceSize.height:wave.pressure?96:264
       }
       Rectangle {
-       anchors.fill:parent;opacity:jacket.turn;rotation:jacket.side*90
+       anchors.fill:parent;visible:!wave.wide;opacity:jacket.turn;rotation:jacket.side*90
        gradient:Gradient {GradientStop {position:0;color:"#08ffffff"} GradientStop {position:.5;color:"#08000000"} GradientStop {position:1;color:"#b0000000"}}
       }
       Rectangle {anchors.fill:parent;color:"transparent";border.color:"#38ffffff"}
@@ -168,9 +187,9 @@ Item {
     }
    }
    Repeater {
-    model:2
+    model:wave.wide?0:2
     Rectangle {
-     z:6;width:strip.zoom*256;height:52*strip.zoom;x:(index?strip.width-height/2:height/2)-width/2;y:strip.midY-height/2;rotation:index?90:-90
+     objectName:"WaveEdgeShade"+index;z:6;width:strip.zoom*256;height:52*strip.zoom;x:(index?strip.width-height/2:height/2)-width/2;y:strip.midY-height/2;rotation:index?90:-90
      gradient:Gradient {GradientStop {position:0;color:"#ef050608"} GradientStop {position:1;color:"transparent"}}
     }
    }

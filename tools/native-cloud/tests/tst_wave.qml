@@ -67,6 +67,21 @@ Item {
    verify(!w.wide);compare(w.selected,1);compare(app.page,"flow");compare(b.rotation,0);
    verify(item("CloudNavBack").visible&&item("WavePlay").visible);
   }
+  function test_portrait_button_and_unshaded_edges(){
+   var w=item("WaveLibrary");
+   verify(!item("WavePortrait").visible);verify(!!item("WaveEdgeShade0"));
+   mouseClick(item("CloudFlowOrientation"));wait(50);
+   verify(item("WavePortrait").visible);verify(!item("WaveEdgeShade0")&&!item("WaveEdgeShade1"));
+   compare(item("WaveJacket3").opacity,1);compare(item("WaveJacket9").opacity,1);
+   mouseClick(app,210,595);wait(320);compare(w.selected,1);
+   // Landscape (736,37) is (443,736) on the portrait touchscreen.
+   mouseClick(app,443,736);verify(!w.wide);compare(w.selected,1);compare(app.page,"flow");
+   verify(!!item("WaveEdgeShade0"));verify(!item("WavePortrait").visible);
+   mouseClick(item("WaveLayout"));mouseClick(item("CloudFlowOrientation"));wait(50);
+   mouseClick(app,443,736);verify(!w.wide);verify(w.showWall);compare(w.selected,1);
+   mouseClick(item("CloudFlowOrientation"));w.pressure=2;wait(50);verify(!item("WaveWall"));
+   mouseClick(app,443,736);verify(!w.wide);compare(command,"");
+  }
   function test_fling_then_stop(){
    var flow=item("CloudCoverFlow");
    mousePress(flow,350,240);
