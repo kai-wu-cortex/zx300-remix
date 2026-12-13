@@ -16,6 +16,20 @@
 #endif
 #endif
 #define NETEASE_KEEP_SONGS 1
+#include "account_session.h"
+static struct account_session cloud_login;
+static bool restore_blocked;
+static void native_open_account(void){
+ /* Once per open, never on the polling or audio paths. Do not promote the
+  * saved hint to a verified account or clear an earlier server rejection. */
+ int fd=open("/data/rockbox-zx300/cloud-account/cookies.txt",O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
+ if(fd<0){if(errno==ENOENT)cloud_login.saved=false;return;}
+ struct stat st;
+ if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_uid!=geteuid()||(st.st_mode&077)){close(fd);return;}
+ FILE *fp=fdopen(fd,"r");if(!fp){close(fd);return;}
+ bool saved=account_cookie_present(fp);if(!ferror(fp))cloud_login.saved=saved;
+ fclose(fp);
+}
 #include "playback_service.h"
 #include "cache_delete.h"
 static void native_lookup_like(const char *id){native_job_start(3,"liked","ui-liked",id,false);}
@@ -24,6 +38,9 @@ static cJSON*native_state(void){
  struct stat off;bool request_off=stat("/tmp/zx300-pan-r22/sony-off-request",&off)==0&&time(NULL)>=off.st_mtime&&time(NULL)-off.st_mtime<15;
  cJSON_AddBoolToObject(j,"sonyPowerOffRequested",request_off);
  cJSON_AddBoolToObject(j,"clockNeedsSync",!network_clock_ready(time(NULL)));
+ cJSON_AddBoolToObject(j,"savedAccount",cloud_login.saved);
+ cJSON_AddBoolToObject(j,"accountExpired",cloud_login.expired);
+ cJSON_AddBoolToObject(j,"restoreBlocked",restore_blocked&&!strcmp(native.kind,"restore-network"));
  cJSON_AddStringToObject(j,"audioOutput",native_output());cJSON_AddBoolToObject(j,"panOwned",native_pan_owned());
  cJSON_AddBoolToObject(j,"panAudioAvailable",access(BASE "/network/client-audio",X_OK)==0);
  char audio_status[80];native_line("/tmp/zx300-pan-r22/audio-status",audio_status,sizeof(audio_status));audio_status[strcspn(audio_status," ")]=0;
@@ -108,6 +125,10 @@ static bool native_action(cJSON*j){
  if(!strcmp(cmd,"cached")){char*end;unsigned long offset=strtoul(*arg?arg:"0",&end,10);if(*end||offset>1000000)return false;return native_cache_job(false,offset,NULL);}
  if(!strcmp(cmd,"clear-cache")){if(!cJSON_IsTrue(cJSON_GetObjectItem(j,"confirm")))return false;return native_cache_job(true,0,NULL);}
  if(native.clearing)return false;
+ if(!strcmp(cmd,"restore-network")){
+  if(native_bluetooth()||native_pan_owned()||native.output_resume||batch.running)return false;
+  return native_job_start(0,cmd,"restore","",true);
+ }
  if(!strcmp(cmd,"thumbnail"))return native_thumbnail(arg);
  if(!strcmp(cmd,"cancel")){if(!strcmp(native.jobs[0].kind,"audio-output")||!strcmp(native.jobs[0].kind,"delete-cache"))return false;native_cancel(&native.jobs[0].pid);return true;}
  if(!strcmp(cmd,"art")){

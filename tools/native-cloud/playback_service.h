@@ -241,6 +241,8 @@ static const char*native_error(const char*s){
  if(strstr(s,"insufficient_cache_space"))return "存储空间不足，请清理播放缓存";
  if(strstr(s,"select_headphone_first"))return "请先扫描并选择实验耳机";
  if(strstr(s,"pan_audio_unavailable"))return "尚未安装热点与耳机实验后端";
+ if(strstr(s,"radio_reserved"))return "蓝牙正在使用。连接热点请前往蓝牙联网";
+ if(strstr(s,"pairing_required"))return "请在蓝牙联网中确认手机配对";
  if(strstr(s,"sony_audio_in_use"))return "请先在 Sony 设置关闭蓝牙音频，再连接手机热点";
  if(strstr(s,"sony_audio_active"))return "当前为蓝牙耳机模式，请在音频输出中切回有线模式后联网";
  if(strstr(s,"sony_audio_unavailable"))return "Sony 蓝牙服务尚未恢复，请返回 Sony 设置检查蓝牙";
@@ -277,6 +279,8 @@ static void native_tick(void){
   native.revision++;snprintf(native.kind,sizeof(native.kind),"%s",j->kind);
   if(ok){native_read(j->out,native.result,sizeof(native.result));native.message[0]=0;if(!strcmp(j->kind,"clear-cache"))native.clearing=false;
 #ifdef NETEASE_KEEP_SONGS
+   account_result(&cloud_login,j->kind,true,native.result,"");
+   restore_blocked=false;
    if(!strcmp(j->kind,"delete-cache"))cache_prune_queue();
 #endif
    if(!strcmp(j->kind,"audio-output"))native_load_volume();
@@ -284,7 +288,16 @@ static void native_tick(void){
     char *url=strchr(native.result,'\t');if(url){url++;url[strcspn(url,"\r\n")]=0;native_qr(url);}
    }
    if(!strcmp(j->arg,nstr(native_song(),"id"))){if(!strcmp(j->kind,"like"))native.liked=true;if(!strcmp(j->kind,"unlike"))native.liked=false;}
-  }else{if(!strcmp(j->kind,"audio-output")){native.output_resume=false;native.paused=true;native.decoder_error=true;}if(!strcmp(j->kind,"clear-cache"))native.clearing=false;char err[2048];native_read(j->err,err,sizeof(err));native.result[0]=0;snprintf(native.message,sizeof(native.message),"%s",native_error(err));}
+  }else{
+   if(!strcmp(j->kind,"audio-output")){native.output_resume=false;native.paused=true;native.decoder_error=true;}
+   if(!strcmp(j->kind,"clear-cache"))native.clearing=false;
+   char err[2048];native_read(j->err,err,sizeof(err));native.result[0]=0;
+#ifdef NETEASE_KEEP_SONGS
+   account_result(&cloud_login,j->kind,false,"",err);
+   restore_blocked=!strcmp(j->kind,"restore-network")&&strstr(err,"radio_reserved");
+#endif
+   snprintf(native.message,sizeof(native.message),"%s",native_error(err));
+  }
  }
  if(native.art_retry_at&&now()>=native.art_retry_at)native_art_start();
  native_playback_tick();

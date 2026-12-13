@@ -26,6 +26,9 @@ class PlaybackRuntime(unittest.TestCase):
             subprocess.run(cmd + ["-o", str(exe)], check=True, timeout=120)
             subprocess.run([str(exe)], check=True, timeout=90)
 
+    def test_account_restore(self):
+        self.run_native("account_session")
+
     def test_session(self):
         self.run_native("playback_session")
 

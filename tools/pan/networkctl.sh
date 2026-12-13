@@ -15,8 +15,28 @@ clear_request() {
 }
 trap clear_request EXIT
 trap 'exit 143' HUP INT TERM
+passive=0
+saved_peer() {
+    test -f "$1" && test ! -L "$1" && test -s "$1" || return 1
+    # Require one complete address and compare peers without regard to case.
+    $B awk -F: '
+        NR != 1 || NF != 6 {exit 1}
+        {
+            for (i=1; i<=6; i++) if ($i !~ /^[0-9A-Fa-f][0-9A-Fa-f]$/) exit 1
+            peer=toupper($0)
+            if (peer=="00:00:00:00:00:00" || peer=="FF:FF:FF:FF:FF:FF") exit 1
+            print peer
+        }' "$1"
+}
 radio_prepare() {
-    owners=$($B fuser /dev/stpbt 2>/dev/null || true)
+    owner_rc=0
+    owners=$($B fuser /dev/stpbt 2>/dev/null) || owner_rc=$?
+    # Passive recovery must never request an RF handoff from Sony, including
+    # when an idle native headset has no active PCM socket.
+    if test "$passive" = 1; then
+        if test -n "$owners" || test "$owner_rc" != 1; then echo radio_reserved >&2; return 5; fi
+        return 0
+    fi
     test -n "$owners" || return 0
     for owner in $owners; do
         test "$($B cat /proc/$owner/comm 2>/dev/null)" = mtkbt || { echo radio_busy >&2; return 3; }
@@ -34,6 +54,9 @@ radio_prepare() {
 }
 # The same radio cannot be owned by PAN and Sony A2DP. Explicit audio mode
 # survives app changes/reboots; an app's resume must never steal it back.
+# A distinct verb fails closed if a new launcher encounters an older controller
+# that ignores extra arguments to resume and would instead request RF handoff.
+if test "${1:-}" = restore; then set -- resume passive; fi
 case "${1:-}" in
  scan|connect|resume)
     if test -f "$STATE/sony-audio"; then echo sony_audio_active >&2; exit 5; fi;;
@@ -128,10 +151,25 @@ case "${1:-}" in
     radio_prepare || exit 5
     "$B" sh "$BASE/service.sh" scan;;
  connect|resume)
-    if test "$1" = resume && test ! -f "$STATE/autoconnect"; then exit 0; fi
-    $B touch "$STATE/autoconnect"
-    test -s "$STATE/phone" || { echo no_phone >&2; exit 2; }
+    if test "$1" = resume; then
+        test -f "$STATE/autoconnect" || exit 0
+        case "${2:-}" in passive) passive=1;; '') ;; *) exit 2;; esac
+    else
+        $B touch "$STATE/autoconnect"
+    fi
     if test -d "$ROOT/lock"; then exit 0; fi
+    test -s "$STATE/phone" || { echo no_phone >&2; exit 2; }
+    if test "$passive" = 1; then
+        phone=$(saved_peer "$STATE/phone") || { echo no_phone >&2; exit 2; }
+        test -f "$STATE/keys.tlv" && test ! -L "$STATE/keys.tlv" && test -s "$STATE/keys.tlv" || {
+            echo pairing_required >&2; exit 5;
+        }
+        if test -f "$STATE/pan-audio"; then
+            test -f "$BASE/client-audio" && test -x "$BASE/client-audio" || { echo pan_audio_unavailable >&2; exit 5; }
+            headphone=$(saved_peer "$STATE/headphone") || { echo select_headphone_first >&2; exit 5; }
+            test "$phone" != "$headphone" || { echo select_headphone_first >&2; exit 5; }
+        fi
+    fi
     # PAN pairing and DHCP do not require wall time. Only a known clock
     # failure after successful seeding may proceed. worker.sh still requires
     # a fresh successful state init before running any online request.
@@ -148,6 +186,12 @@ case "${1:-}" in
     fi
     radio_prepare || exit 5
     trap '' HUP
+    # A manual disconnect or mode change during initialization takes priority.
+    if test "$1" = resume; then
+        test -f "$STATE/autoconnect" || exit 0
+        if test -f "$STATE/sony-audio"; then echo sony_audio_active >&2; exit 5; fi
+        if test -d "$ROOT/lock"; then exit 0; fi
+    fi
     "$B" setsid "$B" sh "$BASE/service.sh" connect >"$ROOT/service.log" 2>&1 </dev/null &
     # Wait for the detached service's startup acknowledgement before the caller
     # exits (old adbd tears down a foreground terminal very quickly).

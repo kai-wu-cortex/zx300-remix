@@ -69,6 +69,15 @@ Rectangle {
  property string listing: ""
  property string playlistId: ""
  property string account: ""
+ property bool accountSaved:sessionData.savedAccount===true&&!sessionData.accountExpired&&loginState!==8821
+ property string accountLabel:account||(accountSaved?"登录信息已保存":loginState===8821?"请继续完成安全验证":sessionData.accountExpired?"登录已失效，请重新登录":"登录网易云音乐")
+ property string accountHint:account?"账号已保存在播放器":accountSaved?(networkConnected&&!clockNeedsSync?"等待账号验证":"联网后自动验证"):"同步收藏和歌单"
+ property bool firstStatus:false
+ property bool restorePending:false
+ property int restoreAttempts:0
+ property double restoreAfter:0
+ property int accountRetries:0
+ property double accountRetryAfter:0
  property string notice: ""
  property string backendNotice: ""
  property bool polling: false
@@ -216,7 +225,7 @@ Rectangle {
  }
  function openSetting(key){
   if(key==="connection")go("connection","蓝牙联网");
-  else if(key==="account"){if(account)go("account","账号管理");else login();}
+  else if(key==="account"){if(account||accountSaved)go("account","账号管理");else login();}
   else if(key==="cache"){go("cache-settings","播放缓存");offset=0;fetchCache();}
   else if(key==="output")go("audio-output","音频输出");
   else if(key==="quality")go("source-quality","音源与音质");
@@ -412,16 +421,76 @@ Rectangle {
   }
   return found;
  }
- function openApp(){if(opening)return;outputMenu=false;volumeSeen=-1;volumeVisible=false;artRequested="";opening=true;request("POST","open",{},function(code){opening=false;if(code===202){visible=true;page="home";pageTitle="网易云音乐";history=[];notice="";seen=-1;networkReturnPending=false;accountAfterConnect=true;request("GET","status",null,function(code,text){if(code===200){var s=JSON.parse(text);consume(s);if(s.network!=="connected"){if(s.audioOutput==="sony-bluetooth")notice="蓝牙耳机模式 · 请先连接 Sony 耳机，再打开已缓存音乐";else if(s.autoConnect)action("connect");else notice="请在设置中连接蓝牙网络";}}});}else{notice="请先暂停 Sony 播放，再打开网易云音乐";}});}
- function closeApp(){cachePrompt=null;exitCacheSelection();closeAnalyzer();clearCacheConfirm=false;coverMode=false;loginPolling=false;keyboard=false;request("POST","action",{command:"close"},function(){visible=false;});}
- function action(cmd,arg,extra){if(cmd==="audio-output"||cmd==="scan-headphones"||cmd==="select-headphone"){accountAfterConnect=false;networkReturnPending=false;}if(cmd==="connect"){accountAfterConnect=true;networkReturnPending=(page==="network"||page==="headphones");}if(cmd==="disconnect"){accountAfterConnect=false;networkReturnPending=false;}var body=extra||{};body.command=cmd;body.arg=arg||"";pending=true;request("POST","action",body,function(code){pending=false;if(code!==202){notice=batchRunning?"请先停止批量缓存再执行此操作":cmd==="delete-cache"?"正在写入缓存，请稍后再删除":cmd==="cache-batch"?"无法开始缓存，请检查网络和当前任务":"操作未完成，请稍后重试";if(cmd==="connect")networkReturnPending=false;if(cmd==="audio-output")requestedOutput="";if(cmd==="quality")requestedQuality="";if(cmd==="scan-headphones"||(cmd==="audio-output"&&audioScanPending)){audioScanPending=false;scanState="error";scanError=notice;}}else poll();});}
+ function openApp(){
+  if(opening)return;
+  outputMenu=false;volumeSeen=-1;volumeVisible=false;artRequested="";opening=true;
+  request("POST","open",{},function(code){
+   opening=false;
+   if(code!==202){notice="请先暂停 Sony 播放，再打开网易云音乐";return;}
+   page="home";pageTitle="网易云音乐";history=[];notice="";networkReturnPending=false;
+   firstStatus=true;seen=-1;deferredSession=null;loginPolling=false;loginState=0;
+   restorePending=true;restoreAttempts=0;restoreAfter=0;
+   wantAccount();visible=true;
+   request("GET","status",null,function(code,text){
+    if(code===200&&firstStatus&&visible)consume(JSON.parse(text));
+   });
+  });
+ }
+ function wantAccount(){
+  accountAfterConnect=true;accountRetries=0;accountRetryAfter=0;
+ }
+ function cancelRestore(){
+  restorePending=false;restoreAttempts=0;restoreAfter=0;
+ }
+ function restoreSession(s,fresh){
+  if(!s.active){cancelRestore();accountAfterConnect=false;return;}
+  if(s.accountExpired||s.savedAccount===false){
+   account="";accountAfterConnect=false;
+  }
+  if(s.network==="connected"||s.panOwned||!s.autoConnect||!s.phone||
+     s.audioOutput==="sony-bluetooth"||(s.network&&s.network!=="disconnected")||
+     (s.audioOutput==="pan-bluetooth"&&!s.panAudioAvailable))cancelRestore();
+  // Only retry a temporary controller conflict. The PAN daemon handles link
+  // loss itself. Never retry a failed pairing, take RF from Sony or rescan.
+  if(fresh&&s.kind==="restore-network"&&restoreAttempts>0){
+   if(s.restoreBlocked&&restoreAttempts<3){
+    restorePending=true;restoreAfter=Date.now()+(restoreAttempts===1?3000:10000);
+   }else cancelRestore();
+  }
+  if(s.busy||pending||s.outputSwitching||audioScanPending||page==="login"||batchRunning)return;
+  if(restorePending&&Date.now()>=restoreAfter){
+   restorePending=false;restoreAttempts++;action("restore-network");return;
+  }
+  if(accountAfterConnect&&s.network==="connected"&&!s.clockNeedsSync&&Date.now()>=accountRetryAfter){
+   accountAfterConnect=false;action("account");
+  }
+ }
+ function consumeAccount(s,r){
+  var a=r.trim().split("\t");
+  if(s.accountExpired){account="";accountAfterConnect=false;return;}
+  if(a[0]==="login"&&a[1]==="8821"){
+   loginState=8821;account="";accountAfterConnect=false;notice="请继续完成安全验证";return;
+  }
+  if(a[0]==="account"&&a.length>=3&&a[2]){
+   loginState=0;account=a[2];accountAfterConnect=false;accountRetries=0;return;
+  }
+  if(s.message&&accountSaved&&accountRetries<2&&page!=="login"&&!pending){
+   accountRetryAfter=Date.now()+(accountRetries===0?3000:10000);
+   accountRetries++;accountAfterConnect=true;
+  }
+ }
+ function closeApp(){cancelRestore();firstStatus=false;accountAfterConnect=false;cachePrompt=null;exitCacheSelection();closeAnalyzer();clearCacheConfirm=false;coverMode=false;loginPolling=false;keyboard=false;request("POST","action",{command:"close"},function(){visible=false;});}
+ function action(cmd,arg,extra){
+  if(["connect","disconnect","scan","select-phone","scan-headphones","select-headphone","audio-output","cancel"].indexOf(cmd)>=0)cancelRestore();
+  if(cmd==="logout"||cmd==="login"||cmd==="verify")accountAfterConnect=false;
+  if(cmd==="audio-output"||cmd==="scan-headphones"||cmd==="select-headphone"){accountAfterConnect=false;networkReturnPending=false;}if(cmd==="connect"){wantAccount();networkReturnPending=(page==="network"||page==="headphones");}if(cmd==="disconnect"){accountAfterConnect=false;networkReturnPending=false;}var body=extra||{};body.command=cmd;body.arg=arg||"";pending=true;request("POST","action",body,function(code){pending=false;if(code!==202){notice=batchRunning?"请先停止批量缓存再执行此操作":cmd==="delete-cache"?"正在写入缓存，请稍后再删除":cmd==="cache-batch"?"无法开始缓存，请检查网络和当前任务":"操作未完成，请稍后重试";if(cmd==="connect")networkReturnPending=false;if(cmd==="audio-output")requestedOutput="";if(cmd==="quality")requestedQuality="";if(cmd==="scan-headphones"||(cmd==="audio-output"&&audioScanPending)){audioScanPending=false;scanState="error";scanError=notice;}}else poll();});}
  function syncSharedNetwork(s){
-  if(s.active&&s.network==="connected"&&sessionData.network!=="connected"&&page!=="login"&&page!=="headphones"&&!audioScanPending)accountAfterConnect=true;
+  if(s.active&&s.network==="connected"&&sessionData.network!=="connected"&&page!=="login"&&page!=="headphones"&&!audioScanPending)wantAccount();
   if(s.network==="connected"&&networkReturnPending){networkReturnPending=false;if((page==="network"||page==="headphones"))back();}
  }
  function go(p,title){coverMode=false;history=history.concat([{page:page,title:pageTitle,rows:rows,listing:listing,offset:offset,total:total,playlistId:playlistId}]);page=p;pageTitle=title;keyboard=false;notice="";motion=1;if(mediaPage)transition.stop();else transition.restart();}
  function back(){if(waveWide){waveView.item.wide=false;return;}if(cachePrompt){cachePrompt=null;return;}if(selectingCache){exitCacheSelection();return;}if(analysisOpen){analyzerLoader.item.closeView();return;}if(outputMenu){outputMenu=false;return;}if(playerMenu){playerMenu=false;return;}if(clearCacheConfirm){clearCacheConfirm=false;return;}if(coverMode){coverMode=false;return;}keyboard=false;modal=false;loginPolling=false;if(history.length){var h=history.slice(),last=h.pop();history=h;page=last.page;pageTitle=last.title;rows=last.rows;listing=last.listing;offset=last.offset;total=last.total;playlistId=last.playlistId;}else{page="home";pageTitle="网易云音乐";}motion=-1;transition.restart();}
- function chooseTab(t){playerMenu=false;clearCacheConfirm=false;coverMode=false;tab=t;history=[];keyboard=false;loginPolling=false;notice="";rows=[];page=["home","search","library","settings"][t];pageTitle=["网易云音乐","搜索","我的音乐","设置"][t];motion=1;transition.restart();if(t===2&&sessionData.network==="connected")action("account");}
+ function chooseTab(t){playerMenu=false;clearCacheConfirm=false;coverMode=false;tab=t;history=[];keyboard=false;loginPolling=false;notice="";rows=[];page=["home","search","library","settings"][t];pageTitle=["网易云音乐","搜索","我的音乐","设置"][t];motion=1;transition.restart();if(t===2&&networkConnected&&!clockNeedsSync&&!pending&&!sessionData.busy&&sessionData.savedAccount!==false&&!sessionData.accountExpired){wantAccount();restoreSession(sessionData,false);}}
  function time(ms){var s=Math.max(0,Math.floor((ms||0)/1000));return Math.floor(s/60)+":"+(s%60<10?"0":"")+(s%60);}
  function artVersion(id){return String(id)===String(song.id)?sessionData.artRevision||0:thumbnailVersions[id]||0;}
  function art(id){return id && api ? api+"art/"+id+"?v="+artVersion(id)+"r"+(imageRetries[id]||0) : "";}
@@ -439,7 +508,17 @@ Rectangle {
   if(volumeSeen>=0&&vr!==volumeSeen&&s.active)showVolume(s.player.volume);
   var refreshAfterBatch=cachedList&&batchRunning&&(!s.batch||!s.batch.running);
   if(refreshAfterBatch)cacheFetchPending=true;
-  volumeSeen=vr;syncSharedNetwork(s);sessionData=s;if(cacheFetchPending&&!s.busy&&!pending&&(page==="cache-settings"||(page==="list"&&listing==="cached")))fetchCache();if(s.active)ensureArt();if(s.active&&accountAfterConnect&&s.network==="connected"&&!s.clockNeedsSync&&!s.busy&&!pending&&page!=="login"){accountAfterConnect=false;action("account");}if(!s.active){visible=false;return;}
+  var first=firstStatus;firstStatus=false;
+  // status holds the last completed command, even across closing and reopening
+  // the app. Snapshot it once, without replaying selection, login or logout.
+  if(first)seen=s.revision;
+  volumeSeen=vr;syncSharedNetwork(s);sessionData=s;if(cacheFetchPending&&!s.busy&&!pending&&(page==="cache-settings"||(page==="list"&&listing==="cached")))fetchCache();if(s.active)ensureArt();
+  restoreSession(s,s.revision!==seen);
+  if(!s.active){visible=false;return;}
+  if(first&&!networkConnected){
+   if(s.audioOutput==="sony-bluetooth")notice="蓝牙耳机由 Sony 管理，可播放已缓存音乐";
+   else if(!s.autoConnect||!s.phone)notice="请在设置中连接蓝牙网络";
+  }
   if(requestedQuality&&s.quality===requestedQuality){requestedQuality="";showToast("已保存"+qualityName(s.quality)+" · 下次播放生效");}
   var message=s.message&&s.message!=="正在连接音源…"&&s.message!=="正在缓冲"?s.message:"";
   if(message)notice=message;else if(notice===backendNotice)notice="";backendNotice=message;
@@ -459,15 +538,15 @@ Rectangle {
   if(s.message&&(k==="select-phone"||k==="connect")){
    accountAfterConnect=false;networkReturnPending=false;return;
   }
-  if(k==="account"){var a=r.trim().split("\t");account=a[0]==="account"?a[2]:"";if(a[0]==="login"&&a[1]==="8821"){loginState=8821;notice="请继续完成安全验证";}}
+  if(k==="account")consumeAccount(s,r);
   else if(k==="search"||k==="favorites"||k==="playlists"||k==="playlist"){if(k===listing && (page==="list"||page==="search"))parseRows(r);}
   else if(k==="cached"||k==="clear-cache"||k==="delete-cache"){
    applyCacheResult(k,r);
   }
   else if(k==="login"){loginPolling=page==="login"&&s.qrSize>0;loginState=801;}
   else if(k==="verify"){loginPolling=page==="login"&&s.qrSize>0;loginState=8821;}
-  else if(k==="login-poll") {var c=Number(r.trim().split("\t")[1]);loginState=c;if(c===803){loginPolling=false;if(page==="login")back();action("account");}else if(c===800){loginPolling=false;notice="二维码已过期，请重新获取";}else if(c===8821){loginPolling=false;notice="需要安全验证，请点下方继续";}}
-  else if(k==="logout"){account="";notice="已退出账号";}
+  else if(k==="login-poll") {var c=Number(r.trim().split("\t")[1]);loginState=c;if(c===803){account="";accountRetries=0;loginPolling=false;if(page==="login")back();action("account");}else if(c===800){loginPolling=false;notice="二维码已过期，请重新获取";}else if(c===8821){loginPolling=false;notice="需要安全验证，请点下方继续";}}
+  else if(k==="logout"&&!s.message){account="";loginState=0;accountAfterConnect=false;notice="已退出账号";}
   else if(k==="scan"&&page==="network")rows=parseDevices(r,"");
   else if(k==="scan-headphones"&&page==="headphones"){rows=parseDevices(r,s.phone||"");scanState=s.message?"error":"done";scanError=s.message||"";}
   else if(k==="select-phone")action("connect");
@@ -695,9 +774,9 @@ Rectangle {
   Column {visible:page==="library";width:432;spacing:16
    Rectangle {width:432;height:108;radius:16;color:"#191919"
     Loader {x:20;y:30;width:42;height:42;sourceComponent:glyph;property string symbol:"user"}
-    Text {font.family:app.uiFont;x:82;y:20;width:330;text:account||"登录网易云音乐";font.pixelSize:26;font.bold:true;color:primary;elide:Text.ElideRight}
-    Text {font.family:app.uiFont;x:82;y:62;text:account?"账号已保存在播放器":"同步收藏和歌单";color:secondary;font.pixelSize:19}
-    MouseArea {anchors.fill:parent;enabled:!account;onClicked:login()}
+    Text {font.family:app.uiFont;x:82;y:20;width:330;text:app.accountLabel;textFormat:Text.PlainText;font.pixelSize:26;font.bold:true;color:primary;elide:Text.ElideRight}
+    Text {font.family:app.uiFont;x:82;y:62;text:app.accountHint;color:secondary;font.pixelSize:19}
+    MouseArea {anchors.fill:parent;enabled:!account;onClicked:app.openSetting("account")}
    }
    Repeater {model:["喜欢的歌曲","我的歌单","已缓存音乐","播放队列"]
     Rectangle {width:432;height:82;radius:0;color:libraryHit.pressed?"#2b2b28":"transparent"
@@ -713,7 +792,7 @@ Rectangle {
   Flickable {objectName:"CloudSettingsScroll";visible:page==="settings";anchors.fill:parent;contentHeight:settingsColumn.height+16;clip:true;boundsBehavior:Flickable.StopAtBounds;flickDeceleration:2000
    Column {id:settingsColumn;width:432;spacing:12
     Repeater {model:[
-     {label:"设备与服务",items:[{key:"connection",name:"蓝牙联网",detail:app.networkConnected?app.hotspotTitle+" · 已连接":app.hotspotName?app.hotspotName+" · "+app.hotspotState:"选择手机热点",symbol:"bluetooth"},{key:"account",name:"网易云账号",detail:account||"登录以同步收藏",symbol:"user"}]},
+     {label:"设备与服务",items:[{key:"connection",name:"蓝牙联网",detail:app.networkConnected?app.hotspotTitle+" · 已连接":app.hotspotName?app.hotspotName+" · "+app.hotspotState:"选择手机热点",symbol:"bluetooth"},{key:"account",name:"网易云账号",detail:app.accountLabel,symbol:"user"}]},
      {label:"聆听",items:[{key:"output",name:"音频输出",detail:outputName(sessionData.audioOutput),symbol:"volume"},{key:"quality",name:"音源与音质",detail:qualityName(sessionData.quality||"default"),symbol:"music"},{key:"cache",name:"播放缓存",detail:"MUSIC / NetEase",symbol:"download"}]}
     ]
      Column {id:settingsGroup;width:432;spacing:8;property var group:modelData
@@ -900,7 +979,7 @@ Rectangle {
    }
   }
   Column {visible:page==="account";width:432;spacing:18
-   Text {font.family:app.uiFont;width:432;text:account||"未登录";color:primary;font.pixelSize:30;font.bold:true;wrapMode:Text.Wrap;textFormat:Text.PlainText}
+   Text {font.family:app.uiFont;width:432;text:app.accountLabel;color:primary;font.pixelSize:30;font.bold:true;wrapMode:Text.Wrap;textFormat:Text.PlainText}
    Text {font.family:app.uiFont;width:432;text:"账号授权保存在播放器中。退出账号会移除本机授权。";color:secondary;font.pixelSize:22;lineHeight:1.4;wrapMode:Text.Wrap}
    Rectangle {width:432;height:64;radius:18;color:logoutHit.pressed?menuPressed:menuSurface;border.width:1;border.color:menuEdge
     Text {font.family:app.uiFont;anchors.centerIn:parent;text:"退出账号";color:primary;font.pixelSize:24}

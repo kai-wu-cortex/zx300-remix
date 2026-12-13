@@ -1,9 +1,9 @@
 name: Cloud audio and Bluetooth checks
 on:
   push:
-    paths: ['resources/sony-cloud/**', 'tools/native-cloud/**', 'tools/music-plus/**', 'tools/zx300_launcher.c', 'tests/test_playback_runtime.py', 'tests/test_stream_power.py', 'tools/pan/**', 'tools/prepare_sony_session_bundle.py', 'tests/test_sony_session_bundle.py', 'tests/tst_sony_playback_session.qml', 'tests/test_pan*.py', 'tests/test_headphone_name.py', 'tests/test_cloud_quality.py', 'tests/test_cloud_stream.py', 'tests/test_stream_ranges.py', 'tests/test_range_http.py', 'tests/test_cloud_resume.py', 'tests/test_cloud_publish.py', 'tests/test_flac_stream.py', 'tests/test_quality_cache.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
+    paths: ['resources/sony-cloud/**', 'tools/native-cloud/**', 'tools/music-plus/**', 'tools/zx300_launcher.c', 'tests/test_playback_runtime.py', 'tests/test_stream_power.py', 'tools/pan/**', 'tools/prepare_sony_session_bundle.py', 'tests/test_sony_session_bundle.py', 'tests/tst_sony_playback_session.qml', 'tests/test_pan*.py', 'tools/upgrade_session.py', 'tests/test_upgrade_session.py', 'tests/test_headphone_name.py', 'tests/test_cloud_quality.py', 'tests/test_cloud_stream.py', 'tests/test_stream_ranges.py', 'tests/test_range_http.py', 'tests/test_cloud_resume.py', 'tests/test_cloud_publish.py', 'tests/test_flac_stream.py', 'tests/test_quality_cache.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
   pull_request:
-    paths: ['resources/sony-cloud/**', 'tools/native-cloud/**', 'tools/music-plus/**', 'tools/zx300_launcher.c', 'tests/test_playback_runtime.py', 'tests/test_stream_power.py', 'tools/pan/**', 'tools/prepare_sony_session_bundle.py', 'tests/test_sony_session_bundle.py', 'tests/tst_sony_playback_session.qml', 'tests/test_pan*.py', 'tests/test_headphone_name.py', 'tests/test_cloud_quality.py', 'tests/test_cloud_stream.py', 'tests/test_stream_ranges.py', 'tests/test_range_http.py', 'tests/test_cloud_resume.py', 'tests/test_cloud_publish.py', 'tests/test_flac_stream.py', 'tests/test_quality_cache.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
+    paths: ['resources/sony-cloud/**', 'tools/native-cloud/**', 'tools/music-plus/**', 'tools/zx300_launcher.c', 'tests/test_playback_runtime.py', 'tests/test_stream_power.py', 'tools/pan/**', 'tools/prepare_sony_session_bundle.py', 'tests/test_sony_session_bundle.py', 'tests/tst_sony_playback_session.qml', 'tests/test_pan*.py', 'tools/upgrade_session.py', 'tests/test_upgrade_session.py', 'tests/test_headphone_name.py', 'tests/test_cloud_quality.py', 'tests/test_cloud_stream.py', 'tests/test_stream_ranges.py', 'tests/test_range_http.py', 'tests/test_cloud_resume.py', 'tests/test_cloud_publish.py', 'tests/test_flac_stream.py', 'tests/test_quality_cache.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
 permissions:
   contents: read
 jobs:
@@ -24,6 +24,7 @@ jobs:
           python -m unittest discover -s tests -p test_pan_scan_completion.py -v
           python -m unittest discover -s tests -p test_pan_reconnect.py -v
           python -m unittest discover -s tests -p test_pan_initialization.py -v
+          python -m unittest discover -s tests -p test_upgrade_session.py -v
           python -m unittest discover -s tests -p test_cloud_quality.py -v
           python -m unittest discover -s tests -p test_quality_cache.py -v
           python -m unittest discover -s tests -p test_flac_stream.py -v

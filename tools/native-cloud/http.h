@@ -25,7 +25,7 @@ static void cloud_accept(int server,pid_t child){
   char*route=path+strlen(cloud_prefix);
   if(!strcmp(method,"POST")&&!strcmp(route,"open")){
    code=409;if(!child&&access("/tmp/zx300-launch-session",F_OK)!=0&&(native.active||audio_idle())){
-    native.active=true;native.heartbeat=now();code=202;
+    native_open_account();native.active=true;native.heartbeat=now();code=202;
    }
   }else if(!strcmp(method,"GET")&&native.active&&!strncmp(route,"project-qr/",11)){
    /* Local rendering only. Never expose or mutate the sign-in QR state. */
