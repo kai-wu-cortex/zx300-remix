@@ -5,15 +5,21 @@ BASE=/system/vendor/rockbox-zx300/network
 STATE=/data/rockbox-zx300/network
 ROOT=/tmp/zx300-pan-r22
 umask 077
-$B mkdir -p "$STATE" "$ROOT" /contents/.astrapod-zx300/cloud
-$B chmod 700 "$STATE" "$ROOT"
-$B ln -sf "$BASE/ca.pem" "$ROOT/ca.pem"
+if test -L "$STATE" || test -L "${STATE%/*}" || test -L "$ROOT"; then echo phone_forget_failed >&2; exit 3; fi
+if test "${1:-}" = forget-phone; then
+    # Forget is local and does not require writable music storage or a CA.
+    $B mkdir -p "$ROOT"
+else
+    $B mkdir -p "$STATE" "$ROOT" /contents/.astrapod-zx300/cloud
+    $B chmod 700 "$STATE" "$ROOT"
+    $B ln -sf "$BASE/ca.pem" "$ROOT/ca.pem"
+fi
 clear_request() {
     if test "$($B cat "$ROOT/sony-off-request" 2>/dev/null || true)" = "$$"; then
         $B rm -f "$ROOT/sony-off-request"
     fi
 }
-trap clear_request EXIT
+if test "${1:-}" != forget-phone; then trap clear_request EXIT; fi
 trap 'exit 143' HUP INT TERM
 passive=0
 saved_peer() {
@@ -27,6 +33,18 @@ saved_peer() {
             if (peer=="00:00:00:00:00:00" || peer=="FF:FF:FF:FF:FF:FF") exit 1
             print peer
         }' "$1"
+}
+phone_error() { echo "$1" >&2; exit 3; }
+check_forget_target() {
+    for flag in /tmp/zx300-wiliwili/active /tmp/zx300-launch-session /tmp/zx300-sony-dispatch.lock; do
+        if test -e "$flag" || test -L "$flag"; then phone_error phone_busy; fi
+    done
+    for file in "$STATE/phone" "$STATE/phone-info" "$STATE/autoconnect" "$ROOT/active" "$ROOT/status"; do
+        test ! -L "$file" && { test ! -e "$file" || test -f "$file"; } || phone_error phone_forget_failed
+    done
+    test ! -L "$ROOT/lock" || phone_error phone_forget_failed
+    current=$(saved_peer "$STATE/phone") || phone_error phone_changed
+    test "$current" = "$expected" || phone_error phone_changed
 }
 radio_prepare() {
     owner_rc=0
@@ -57,6 +75,14 @@ radio_prepare() {
 # A distinct verb fails closed if a new launcher encounters an older controller
 # that ignores extra arguments to resume and would instead request RF handoff.
 if test "${1:-}" = restore; then set -- resume passive; fi
+case "${1:-}" in
+ select|forget-phone|scan|connect|resume)
+    # Serialize peer changes with service startup, including from other apps.
+    # Drop fd 8 in detached workers so the lock never lasts for a PAN session.
+    test ! -L "$ROOT/phone-control.lock" && { test ! -e "$ROOT/phone-control.lock" || test -f "$ROOT/phone-control.lock"; } || phone_error phone_forget_failed
+    exec 8>>"$ROOT/phone-control.lock"
+    $B flock -n 8 || phone_error phone_busy;;
+esac
 case "${1:-}" in
  scan|connect|resume)
     if test -f "$STATE/sony-audio"; then echo sony_audio_active >&2; exit 5; fi;;
@@ -94,6 +120,38 @@ case "${1:-}" in
       *) exit 2;;
     esac;;
  init) exec "$BASE/state" init;;
+ forget-phone)
+    # The confirmation belongs to one address. A delayed click must not
+    # disconnect a replacement phone or stop an in-progress inquiry.
+    test "$#" = 2 && test "${#2}" = 17 || phone_error phone_changed
+    expected=$(printf '%s\n' "$2" | $B awk '{print toupper($0)}')
+    check_forget_target
+    if test -e "$ROOT/active"; then
+        test -d "$ROOT/lock" || phone_error phone_busy
+        session=$($B cat "$ROOT/active") || phone_error phone_busy
+        case "$session" in "$ROOT"/session-*) ;; *) phone_error phone_forget_failed;; esac
+        case "${session#"$ROOT"/session-}" in ''|*[!a-zA-Z0-9_-]*) phone_error phone_forget_failed;; esac
+        test ! -L "$session" && test -d "$session" && test ! -L "$session/mode" && test -f "$session/mode" || phone_error phone_forget_failed
+        test "$($B cat "$session/mode")" = connect || phone_error phone_busy
+        test ! -L "$session/stop" && test ! -e "$session/stop" || phone_error phone_busy
+        # Same graceful stop as suspend. Never use disconnect here: it drops
+        # autoconnect before the service has acknowledged the stop.
+        $B touch "$session/stop" || phone_error phone_stop_failed
+        n=0
+        while test -d "$ROOT/lock"; do
+            n=$((n+1)); test "$n" -le 8 || phone_error phone_stop_failed
+            $B sleep 1
+        done
+        test ! -e "$ROOT/active" || phone_error phone_stop_failed
+        check_forget_target
+    fi
+    test ! -e "$ROOT/lock" && test ! -e "$ROOT/active" || phone_error phone_busy
+    if test -f "$ROOT/status"; then
+        case "$($B cat "$ROOT/status")" in disconnected|failed) ;; *) phone_error phone_busy;; esac
+    fi
+    # This is a saved hotspot, not a request to unpair Bluetooth devices.
+    # In particular keys.tlv is shared by the phone and headphones.
+    $B rm -f "$STATE/autoconnect" && $B rm -f "$STATE/phone-info" && $B rm -f "$STATE/phone" || phone_error phone_forget_failed;;
  select-headphone)
     printf '%s\n' "${2:-}" | $B grep -Eq '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$' || exit 2
     phone=$($B cat "$STATE/phone" 2>/dev/null || true)
@@ -141,6 +199,7 @@ case "${1:-}" in
         result=$?
         trap - EXIT HUP INT TERM
         clear_request
+        exec 8>&-
         if test "$scan_resume" = 1; then
             "$B" sh "$BASE/networkctl.sh" resume >/dev/null 2>&1 || true
         fi
@@ -149,12 +208,13 @@ case "${1:-}" in
     trap scan_restore EXIT
     trap 'exit 143' HUP INT TERM
     radio_prepare || exit 5
-    "$B" sh "$BASE/service.sh" scan;;
+    "$B" sh "$BASE/service.sh" scan 8>&-;;
  connect|resume)
     if test "$1" = resume; then
         test -f "$STATE/autoconnect" || exit 0
         case "${2:-}" in passive) passive=1;; '') ;; *) exit 2;; esac
     else
+        test -s "$STATE/phone" || { echo no_phone >&2; exit 2; }
         $B touch "$STATE/autoconnect"
     fi
     if test -d "$ROOT/lock"; then exit 0; fi
@@ -192,7 +252,7 @@ case "${1:-}" in
         if test -f "$STATE/sony-audio"; then echo sony_audio_active >&2; exit 5; fi
         if test -d "$ROOT/lock"; then exit 0; fi
     fi
-    "$B" setsid "$B" sh "$BASE/service.sh" connect >"$ROOT/service.log" 2>&1 </dev/null &
+    "$B" setsid "$B" sh "$BASE/service.sh" connect >"$ROOT/service.log" 2>&1 </dev/null 8>&- &
     # Wait for the detached service's startup acknowledgement before the caller
     # exits (old adbd tears down a foreground terminal very quickly).
     n=0

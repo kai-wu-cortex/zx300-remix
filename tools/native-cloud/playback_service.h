@@ -155,7 +155,11 @@ static bool native_thumbnail(const char*id){
  bool ok=native_job_start(4,"thumbnail","ui-art",id,false);
  if(ok)native.thumb_started=now();return ok;
 }
+static bool native_forgetting_phone(void){
+ return native.jobs[0].pid&&!strcmp(native.jobs[0].kind,"forget-phone");
+}
 static void native_play(int index){
+ if(native_forgetting_phone())return;
  if(native.output_resume||(native.jobs[0].pid&&!strcmp(native.jobs[0].kind,"audio-output"))||(native_bluetooth()&&native_pan_owned())){snprintf(native.message,sizeof(native.message),"正在交还蓝牙控制器，请稍后播放");return;}
  if(native_pan_audio()){
   char state[80];native_line("/tmp/zx300-pan-r22/audio-status",state,sizeof(state));state[strcspn(state," ")]=0;
@@ -195,10 +199,15 @@ static void native_close(void){
 #ifdef NETEASE_KEEP_SONGS
  batch_stop();
 #endif
- native_stop_audio();native_drop_prefetch();for(int i=0;i<5;i++)if(strcmp(native.jobs[i].kind,"delete-cache"))native_cancel(&native.jobs[i].pid);
+ native_stop_audio();native_drop_prefetch();
+ for(int i=0;i<5;i++){
+  if(i==0&&(native_forgetting_phone()||!strcmp(native.jobs[i].kind,"delete-cache")))continue;
+  native_cancel(&native.jobs[i].pid);
+ }
  native.active=false;native.clearing=false;native.hold=false;native.qr_size=0;memset(native.key_down,0,sizeof(native.key_down));
 }
 static void native_toggle(void){
+ if(native_forgetting_phone())return;
  if(native.download_recovering){native.paused=!native.paused;if(!native.paused)native.download_deadline=now()+180000;return;}
  if(native.output_resume){native.paused=!native.paused;return;}
  if(!native.player){if(native.start_seek&&!native.waiting&&*native.stream_path){native.paused=false;native.download_attempt=0;native.download_deadline=0;native.output_resume=true;native.reconnect_deadline=native.reconnect_after=0;native.reconnect_attempt=0;native.output_deadline=now()+60000;return;}if(native.waiting){native.paused=!native.paused;return;}if(native.queue)native_play(native.index);return;}
@@ -236,6 +245,10 @@ static const char*native_error(const char*s){
  if(strstr(s,"unsupported_source_format"))return "该音源格式暂不支持，请选择其他音质";
  if(strstr(s,"quality_request_failed"))return "音质请求失败，请重试";
  if(strstr(s,"bluetooth_scan_failed"))return "蓝牙搜索未完成，请确认耳机处于配对状态后重试";
+ if(strstr(s,"phone_changed"))return "已选手机已变更，请重新确认";
+ if(strstr(s,"phone_busy"))return "蓝牙正在使用，请稍后再试";
+ if(strstr(s,"phone_stop_failed"))return "未能断开热点，已保留手机记录";
+ if(strstr(s,"phone_forget_failed"))return "无法忽略此热点，请检查连接后重试";
  if(strstr(s,"audio_range_rejected"))return "音源不支持续传，请重新播放当前歌曲";
  if(strstr(s,"audio_checksum_mismatch"))return "歌曲下载校验失败，请重新下载";
  if(strstr(s,"insufficient_cache_space"))return "存储空间不足，请清理播放缓存";

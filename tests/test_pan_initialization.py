@@ -53,6 +53,9 @@ int main(void) {
         for original, local in [("/system/xbin/busybox", "./bb"),
                                 ("/system/vendor/rockbox-zx300/network", "./bin"),
                                 ("/tmp/zx300-pan-r22", "./run"),
+                                ("/tmp/zx300-wiliwili/active", "./run/wili-active"),
+                                ("/tmp/zx300-launch-session", "./run/pod-active"),
+                                ("/tmp/zx300-sony-dispatch.lock", "./run/sony-active"),
                                 ("/data/rockbox-zx300/network", "./prefs"),
                                 ("/contents/.astrapod-zx300/cloud", "./cloud")]:
             ctl = ctl.replace(original, local)
@@ -60,6 +63,20 @@ int main(void) {
             "control": ctl,
             "bb": """#!/bin/sh
 case "$1" in
+  flock)
+    test "$MODE" != busy || exit 1
+    if command -v flock >/dev/null; then exec "$@"; fi
+    test "$2" = -n && test "$3" = 8;; # Git Bash has no flock
+  sleep)
+    if test -f run/session-11-22/stop; then
+      if test "$MODE" = stuck; then exit 0; fi
+      if test "$MODE" = changed; then echo 00:11:22:33:44:BB > prefs/phone; fi
+      echo disconnected > run/status
+      rm -f run/active
+      rmdir run/lock
+    else
+      exec "$@"
+    fi;;
   fuser)
     if test -e run/sony-off-request; then touch run/radio-switched; exit 1; fi
     if test "$MODE" = occupied; then echo 777; exit 0; fi
@@ -113,6 +130,107 @@ echo mock > run/active
         (work/"prefs/autoconnect").touch()
         (work/"prefs/phone").write_bytes(b"00:11:22:33:44:AA\n")
         (work/"prefs/keys.tlv").write_bytes(b"fixture")
+
+    def active_phone(self, work, mode="connect"):
+        self.saved_network(work)
+        (work/"prefs/phone-info").write_bytes(b"00:11:22:33:44:aa\nTest Phone\n")
+        (work/"run/lock").mkdir()
+        (work/"run/active").write_bytes(b"./run/session-11-22\n")
+        (work/"run/session-11-22").mkdir()
+        (work/"run/session-11-22/mode").write_bytes(mode.encode()+b"\n")
+
+    def test_forget_stops_only_the_selected_phone_and_preserves_bonds(self):
+        with self.mock_controller() as (work, call):
+            self.active_phone(work)
+            prefs = work/"prefs"
+            for name in ("headphone", "headphone-info", "pan-audio", "balanced-audio"):
+                (prefs/name).write_bytes(b"kept")
+            result = call("forget-phone", "00:11:22:33:44:aa")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertTrue((work/"run/session-11-22/stop").exists())
+            self.assertFalse((work/"run/lock").exists())
+            for name in ("phone", "phone-info", "autoconnect"):
+                self.assertFalse((prefs/name).exists())
+            self.assertEqual((prefs/"keys.tlv").read_bytes(), b"fixture")
+            for name in ("headphone", "headphone-info", "pan-audio", "balanced-audio"):
+                self.assertEqual((prefs/name).read_bytes(), b"kept")
+            self.assertEqual(call("restore").returncode, 0)
+            self.assertNotEqual(call("connect").returncode, 0)
+            self.assertFalse((prefs/"autoconnect").exists())
+            self.assertFalse((work/"run/active").exists())
+
+    def test_forget_disconnected_phone_without_turning_on_rf(self):
+        with self.mock_controller() as (work, call):
+            self.saved_network(work)
+            (work/"prefs/sony-audio").touch()
+            (work/"prefs/autoconnect").unlink()
+            result = call("forget-phone", "00:11:22:33:44:AA", mode="occupied")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((work/"prefs/sony-audio").exists())
+            self.assertFalse((work/"run/radio-switched").exists())
+            self.assertFalse((work/"prefs/phone").exists())
+            self.assertTrue((work/"prefs/keys.tlv").exists())
+
+    def test_forget_rejects_wrong_peer_or_unsafe_state_before_stop(self):
+        for case, error in (("different", "phone_changed"), ("invalid", "phone_changed"),
+                            ("missing", "phone_changed"), ("scan", "phone_busy"), ("busy", "phone_busy"),
+                            ("traversal", "phone_forget_failed"), ("directory", "phone_forget_failed"),
+                            ("orphan", "phone_busy"),
+                            ("wili-active", "phone_busy"), ("pod-active", "phone_busy"), ("sony-active", "phone_busy")):
+            with self.subTest(case=case), self.mock_controller() as (work, call):
+                self.active_phone(work, "scan" if case=="scan" else "connect")
+                if case.endswith("-active"):
+                    (work/"run"/case).touch()
+                if case == "orphan":
+                    (work/"run/active").unlink()
+                    (work/"run/lock").rmdir()
+                    (work/"run/status").write_bytes(b"connected\n")
+                if case == "traversal":
+                    (work/"run/active").write_bytes(b"./run/session-11-22/../../prefs\n")
+                    (work/"prefs/mode").write_bytes(b"connect\n")
+                if case == "directory":
+                    (work/"prefs/phone-info").unlink()
+                    (work/"prefs/phone-info").mkdir()
+                addr = {"different": "00:11:22:33:44:BB", "invalid": "00:11:22:33:44:AA\n x", "missing": ""}
+                result = call("forget-phone", addr.get(case, "00:11:22:33:44:AA"), mode=case)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stderr.strip(), error)
+                self.assertFalse((work/"run/session-11-22/stop").exists())
+                self.assertFalse((work/"prefs/stop").exists())
+                self.assertEqual((work/"prefs/phone").read_bytes(), b"00:11:22:33:44:AA\n")
+                self.assertTrue((work/"prefs/autoconnect").exists())
+
+    def test_forget_does_not_follow_links(self):
+        with self.mock_controller() as (work, call):
+            self.active_phone(work)
+            target = work/"prefs/keys.tlv"
+            # Windows may withhold symlink privileges. A non-file there must
+            # also be rejected, and Linux CI always exercises the symlink.
+            stop = work/"run/session-11-22/stop"
+            try:
+                stop.symlink_to(target)
+            except OSError:
+                if os.name != "nt":
+                    raise
+                stop.mkdir()
+            previous = target.stat().st_mtime_ns
+            result = call("forget-phone", "00:11:22:33:44:AA")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(target.stat().st_mtime_ns, previous)
+            self.assertTrue((work/"prefs/phone").exists())
+
+    def test_forget_rechecks_phone_after_service_stop(self):
+        for case, error in (("stuck", "phone_stop_failed"), ("changed", "phone_changed")):
+            with self.subTest(case=case), self.mock_controller() as (work, call):
+                self.active_phone(work)
+                result = call("forget-phone", "00:11:22:33:44:AA", mode=case)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stderr.strip(), error)
+                addr = b"00:11:22:33:44:AA\n" if case=="stuck" else b"00:11:22:33:44:BB\n"
+                self.assertEqual((work/"prefs/phone").read_bytes(), addr)
+                self.assertTrue((work/"prefs/phone-info").exists())
+                self.assertTrue((work/"prefs/autoconnect").exists())
 
     def test_passive_resume_never_switches_sony_radio(self):
         with self.mock_controller() as (work, call):

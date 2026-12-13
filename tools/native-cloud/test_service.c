@@ -17,11 +17,48 @@
 #include <sys/wait.h>
 #include <arpa/inet.h>
 #define BASE "/nonexistent-native-cloud-test"
+static char test_phone_path[]="/tmp/zx300-test-peer-XXXXXX";
+#define NPHONE test_phone_path
 static uint64_t now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 static bool audio_idle(void){return true;}
 static char cloud_prefix[80]="/capability/";
 #include "service.h"
 #include "http.h"
+static void check_forget_phone(void){
+ int fd=mkstemp(test_phone_path);assert(fd>=0);
+ assert(write(fd,"00:11:22:33:44:ab\n",18)==18);close(fd);
+ cJSON *j=cJSON_Parse("{\"command\":\"forget-phone\",\"arg\":\"00:11:22:33:44:AB\"}");
+ assert(!native_action(j));
+ cJSON_AddNumberToObject(j,"confirm",1);assert(!native_action(j));
+ cJSON_ReplaceItemInObject(j,"confirm",cJSON_CreateTrue());
+ assert(native_confirm_phone(j,nstr(j,"arg")));
+ cJSON_ReplaceItemInObject(j,"arg",cJSON_CreateString("00:11:22:33:44:AB\n"));
+ assert(!native_action(j));
+ cJSON_ReplaceItemInObject(j,"arg",cJSON_CreateString("00:11:22:33:44:AC"));
+ assert(!native_action(j)); /* Selection changed while the dialog was open. */
+ cJSON_ReplaceItemInObject(j,"arg",cJSON_CreateString("00:11:22:33:44:AB"));
+ native.active=false;assert(!native_action(j));native.active=true;
+ native.hold=true;assert(!native_action(j));native.hold=false;
+ batch.running=true;assert(!native_action(j));batch.running=false;
+ native.output_resume=true;assert(!native_action(j));native.output_resume=false;
+ native.download_recovering=true;assert(!native_action(j));native.download_recovering=false;
+ native.player=1;assert(!native_action(j));native.paused=true;
+ assert(native_confirm_phone(j,nstr(j,"arg")));
+ native.buffering=true;assert(!native_action(j));native.buffering=false;
+ native.prefetch.pid=1;assert(!native_action(j));native.prefetch.pid=0;
+ native.stream.pid=1;assert(!native_action(j));native.stream.pid=0;
+ native.player=0;native.paused=false;
+ cJSON *s=native_state();assert(cJSON_IsTrue(cJSON_GetObjectItem(s,"canForgetPhone")));cJSON_Delete(s);
+ unlink(test_phone_path);assert(!native_action(j));cJSON_Delete(j);
+ /* Neither a queued control nor app close may cancel an accepted removal. */
+ pid_t child=fork();assert(child>=0);if(!child)_exit(0);
+ native.jobs[0].pid=child;strcpy(native.jobs[0].kind,"forget-phone");
+ j=cJSON_Parse("{\"command\":\"cancel\"}");assert(!native_action(j));cJSON_Delete(j);
+ native.waiting=true;native.paused=true;native_toggle();assert(native.paused);
+ native_close();assert(native.jobs[0].pid==child);
+ assert(waitpid(child,NULL,0)==child);native.jobs[0].pid=0;native.jobs[0].kind[0]=0;
+ native.active=true;
+}
 static void check_bluetooth_gate(void){
  int bfd=open(BALANCED_MODE,O_WRONLY|O_CREAT|O_TRUNC,0600);assert(bfd>=0);close(bfd);
  assert(native_balanced()&&!strcmp(native_output(),"balanced"));assert(strstr(native_volume_path(),"balanced-volume"));
@@ -130,6 +167,7 @@ static void check(int server,int port,const char*request,int status){int c=socke
 int main(void){signal(SIGPIPE,SIG_IGN);int s=socket(AF_INET,SOCK_STREAM|SOCK_NONBLOCK,0);struct sockaddr_in a={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK)};assert(!bind(s,(void*)&a,sizeof(a)));assert(!listen(s,8));socklen_t n=sizeof(a);getsockname(s,(void*)&a,&n);int port=ntohs(a.sin_port);
  check(s,port,"POST /wrong/open HTTP/1.1\r\nContent-Length: 0\r\n\r\n",403);
  check(s,port,"POST /capability/open HTTP/1.1\r\nContent-Length: 0\r\n\r\n",202);assert(native.active);
+ check_forget_phone();
  check(s,port,"GET /capability/status HTTP/1.1\r\n\r\n",200);
  native_qr("login-test");int login_size=native.qr_size;char login_bits[sizeof(native.qr_bits)];strcpy(login_bits,native.qr_bits);
  check(s,port,"GET /capability/project-qr/kai-wu-cortex/zx300-remix HTTP/1.1\r\n\r\n",200);
