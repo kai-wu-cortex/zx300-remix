@@ -188,10 +188,28 @@ Rectangle {
  property bool networkConnected:sessionData.network==="connected"
  property bool clockNeedsSync:sessionData.clockNeedsSync===true
  readonly property string clockHint:"请在 Sony 设置中校准日期和时间，再打开网易云音乐。无需重新配对手机。"
- property bool networkWorking:sessionData.busy===true||pending
+ // POST acceptance precedes the first busy poll. Reserve the phone controls
+ // until the daemon publishes the corresponding completion revision.
+ property string phoneJob:""
+ property string phoneTarget:""
+ property string phoneScanError:""
+ property string scopedReceipt:""
+ readonly property bool pickingPhone:page==="network"
+ readonly property bool phonePanel:pickingPhone||page==="connection"
+ readonly property bool joiningPhone:sessionData.network==="connecting"||sessionData.network==="reconnecting"||
+                                     sessionData.network==="dhcp"||(sessionData.network==="preparing"&&phoneJob!=="scan")
+ readonly property bool phoneControlsBusy:networkWorking||joiningPhone||networkConnected
+ property bool networkWorking:sessionData.busy===true||pending||phoneJob!==""
+ onPickingPhoneChanged:if(!pickingPhone){
+  phoneScanError="";phoneTarget="";phoneJob="";networkReturnPending=false;
+ }
+ onPhonePanelChanged:if(!phonePanel){
+  phoneJob="";
+  if(scopedReceipt&&notice===scopedReceipt)notice="";
+ }
  property string hotspotName:(sessionData.phone||networkConnected)?(sessionData.phoneName||""):""
  property string hotspotTitle:hotspotName||(networkConnected?"热点名称未获取":sessionData.phone?"已保存的手机":"尚未选择手机")
- property string hotspotState:networkConnected?(clockNeedsSync?"热点已连接 · 请校准时间":"已连接"):sessionData.network==="connecting"||sessionData.network==="reconnecting"?"正在连接…":sessionData.network==="dhcp"?"正在获取网络…":sessionData.network==="scanning"?"正在搜索…":"未连接"
+ property string hotspotState:networkConnected?(clockNeedsSync?"热点已连接 · 请校准时间":"已连接"):phoneJob==="connect"||sessionData.network==="preparing"||sessionData.network==="connecting"||sessionData.network==="reconnecting"?"正在连接…":sessionData.network==="dhcp"?"正在获取网络…":sessionData.network==="scanning"?"正在搜索…":sessionData.network==="failed"?"连接失败，请检查手机共享":"未连接"
  // A common scale for the 480 x 800 screen. A single album sample colours
  // the backdrop. The controls need no blur textures or extra animation layers.
  readonly property color baseInk:"#201e2a"
@@ -269,10 +287,26 @@ Rectangle {
    go("audio-output","音频输出");showToast("请先选择可联网的输出方式");return;
   }
   if(kind==="scan"){
-   if(networkConnected){showToast("请先断开当前热点，再搜索手机");return;}
-   go("network","选择手机");rows=[];action("scan");
-  }else if(kind==="connect"){if(sessionData.phone&&!networkConnected)action("connect");}
-  else if(kind==="disconnect"&&networkConnected)action("disconnect");
+   if(networkConnected||joiningPhone){showToast("请先断开当前热点，再搜索手机");return;}
+   if(!pickingPhone)go("network","选择手机");
+   rows=[];listing="";total=0;offset=0;notice="";phoneScanError="";phoneTarget="";
+   networkReturnPending=false;accountAfterConnect=false;action("scan");
+  }else if(kind==="connect"){if(phoneSaved&&!phoneControlsBusy)action("connect");}
+  else if(kind==="disconnect"&&(networkConnected||joiningPhone))action("disconnect");
+ }
+ function selectPhone(peer){
+  if(!pickingPhone||phoneControlsBusy)return;
+  notice="";phoneTarget=peer;action("select-phone",peer);
+ }
+ function finishPhoneSelection(s){
+  var target=phoneTarget;phoneTarget="";
+  if(!pickingPhone||!target)return;
+  if(target!==String(s.phone||"").toUpperCase()){
+   notice="手机已更换，请重新选择";return;
+  }
+  if(!networkConnected&&!joiningPhone)action("connect");
+  else if(networkConnected)back();
+  else networkReturnPending=true;
  }
  property bool clearCacheConfirm:false
  property double cachedBytes:0
@@ -371,7 +405,10 @@ Rectangle {
  property bool coverList:page==="list"||page==="queue"
  property real contentInset:coverList?0:24
  property var flowSong:rows[settledFlowIndex]||({id:"",name:"暂无歌曲",artist:""})
- property string backgroundId:page==="flow"?flowSong.id:song.id
+ // The cached browser paints its own opaque background. Preserve the existing
+ // ambient art behind it instead of loading another size of the first jacket.
+ property string backgroundId:page==="flow"&&!waveActive?flowSong.id:song.id
+ property int artThumbnailSize:160
  property color mediaTint:"#51465e"
  function openFlow(){if(page==="player"||page==="lyrics"||page==="queue"){var q=sessionData.queue||[];if(!q.length){notice="播放队列为空";return;}go("flow","封面浏览");rows=q;listing=player.offlineOnly?"cached":"queue";}else if(listing==="playlists"){notice="请先打开一个歌单";}else if(rows.length){go("flow","封面浏览");}else notice="暂无可浏览的歌曲";}
  function playFlow(i){if(i<0||i>=rows.length)return;action("play","",{queue:rows,index:i,offline:listing==="cached"});go("player","正在播放");}
@@ -514,7 +551,26 @@ Rectangle {
  function action(cmd,arg,extra){
   if(["connect","disconnect","forget-phone","scan","select-phone","scan-headphones","select-headphone","audio-output","cancel"].indexOf(cmd)>=0)cancelRestore();
   if(cmd==="logout"||cmd==="login"||cmd==="verify")accountAfterConnect=false;
-  if(cmd==="audio-output"||cmd==="scan-headphones"||cmd==="select-headphone"){accountAfterConnect=false;networkReturnPending=false;}if(cmd==="connect"){wantAccount();networkReturnPending=(page==="network"||page==="headphones");}if(cmd==="disconnect"||cmd==="forget-phone"){accountAfterConnect=false;networkReturnPending=false;}var body=extra||{};body.command=cmd;body.arg=arg||"";pending=true;request("POST","action",body,function(code){pending=false;if(code!==202){notice=cmd==="forget-phone"?"未能忽略热点，请检查当前手机和播放状态":batchRunning?"请先停止批量缓存再执行此操作":cmd==="delete-cache"?"正在写入缓存，请稍后再删除":cmd==="cache-batch"?"无法开始缓存，请检查网络和当前任务":"操作未完成，请稍后重试";if(cmd==="connect")networkReturnPending=false;if(cmd==="audio-output")requestedOutput="";if(cmd==="quality")requestedQuality="";if(cmd==="scan-headphones"||(cmd==="audio-output"&&audioScanPending)){audioScanPending=false;scanState="error";scanError=notice;}}else poll();});}
+  if(cmd==="audio-output"||cmd==="scan-headphones"||cmd==="select-headphone"){accountAfterConnect=false;networkReturnPending=false;}
+  if(cmd==="connect"){wantAccount();networkReturnPending=(page==="network"||page==="headphones");}
+  if(cmd==="disconnect"||cmd==="forget-phone"){accountAfterConnect=false;networkReturnPending=false;}
+  var phoneRequest=phonePanel&&(cmd==="scan"||cmd==="select-phone"||cmd==="connect"||cmd==="disconnect");
+  if(phoneRequest){phoneJob=cmd;notice="";}
+  var body=extra||{};body.command=cmd;body.arg=arg||"";pending=true;
+  request("POST","action",body,function(code){
+   pending=false;
+   if(code===202){poll();return;}
+   if(phoneRequest){
+    if(phoneJob!==cmd)return;
+    phoneJob="";phoneTarget="";networkReturnPending=false;accountAfterConnect=false;
+    if(cmd==="scan"){phoneScanError=batchRunning?"请先停止批量缓存":"搜索未启动，请稍后重试";return;}
+   }
+   notice=cmd==="forget-phone"?"未能忽略热点，请检查当前手机和播放状态":batchRunning?"请先停止批量缓存再执行此操作":cmd==="delete-cache"?"正在写入缓存，请稍后再删除":cmd==="cache-batch"?"无法开始缓存，请检查网络和当前任务":"操作未完成，请稍后重试";
+   if(cmd==="connect")networkReturnPending=false;
+   if(cmd==="audio-output")requestedOutput="";if(cmd==="quality")requestedQuality="";
+   if(cmd==="scan-headphones"||(cmd==="audio-output"&&audioScanPending)){audioScanPending=false;scanState="error";scanError=notice;}
+  });
+ }
  function syncSharedNetwork(s){
   if(s.active&&s.network==="connected"&&sessionData.network!=="connected"&&page!=="login"&&page!=="headphones"&&!audioScanPending)wantAccount();
   if(s.network==="connected"&&networkReturnPending){networkReturnPending=false;if((page==="network"||page==="headphones"))back();}
@@ -551,7 +607,13 @@ Rectangle {
    else if(!s.autoConnect||!s.phone)notice="请在设置中连接蓝牙网络";
   }
   if(requestedQuality&&s.quality===requestedQuality){requestedQuality="";showToast("已保存"+qualityName(s.quality)+" · 下次播放生效");}
+  // The last command and error survive repeated status polls and app reopen.
+  // Keep discovery failures inline, but allow new playback errors on the same revision.
+  var discovery=s.kind==="scan"||s.kind==="scan-headphones";
+  var phoneReceipt=s.kind==="select-phone"||s.kind==="connect"||s.kind==="disconnect"||s.kind==="forget-phone"||s.kind==="restore-network";
+  if(first||s.revision!==seen)scopedReceipt=(discovery||phoneReceipt)?s.message||"":"";
   var message=s.message&&s.message!=="正在连接音源…"&&s.message!=="正在缓冲"?s.message:"";
+  if(message===scopedReceipt&&(discovery||!phonePanel||first||(s.revision===seen&&notice!==scopedReceipt)))message="";
   if(message)notice=message;else if(notice===backendNotice)notice="";backendNotice=message;
   if(s.lyricRevision!==lyricSeen){lyricSeen=s.lyricRevision;parseLyrics(s.lyrics||"");}
   updateActiveLyric();
@@ -566,8 +628,15 @@ Rectangle {
   }
   if(requestedOutput&&!s.busy&&!pending){if(!s.message&&s.audioOutput===requestedOutput)outputFeedback(requestedOutput);requestedOutput="";}
   if(s.revision===seen)return;seen=s.revision;var k=s.kind,r=s.result||"";if(!s.message)notice="";
+  if(k===phoneJob)phoneJob="";
+  else if(phoneJob&&!s.busy&&!pending){
+   // The service exposes only its most recent completion. A superseding
+   // command must neither trigger a stale selection nor leave retry locked.
+   if(phoneJob==="scan")phoneScanError="未收到手机搜索结果，请重试";
+   phoneJob="";phoneTarget="";networkReturnPending=false;
+  }
   if(s.message&&(k==="select-phone"||k==="connect")){
-   accountAfterConnect=false;networkReturnPending=false;return;
+   phoneTarget="";accountAfterConnect=false;networkReturnPending=false;return;
   }
   if(k==="forget-phone"){
    if(!s.message&&!s.phone&&!s.autoConnect&&!s.panOwned&&s.network!=="connected"){
@@ -583,9 +652,9 @@ Rectangle {
   else if(k==="verify"){loginPolling=page==="login"&&s.qrSize>0;loginState=8821;}
   else if(k==="login-poll") {var c=Number(r.trim().split("\t")[1]);loginState=c;if(c===803){account="";accountRetries=0;loginPolling=false;if(page==="login")back();action("account");}else if(c===800){loginPolling=false;notice="二维码已过期，请重新获取";}else if(c===8821){loginPolling=false;notice="需要安全验证，请点下方继续";}}
   else if(k==="logout"&&!s.message){account="";loginState=0;accountAfterConnect=false;notice="已退出账号";}
-  else if(k==="scan"&&page==="network")rows=parseDevices(r,"");
+  else if(k==="scan"&&pickingPhone){phoneScanError=s.message||"";rows=phoneScanError?[]:parseDevices(r,"");}
   else if(k==="scan-headphones"&&page==="headphones"){rows=parseDevices(r,s.phone||"");scanState=s.message?"error":"done";scanError=s.message||"";}
-  else if(k==="select-phone")action("connect");
+  else if(k==="select-phone")finishPhoneSelection(s);
   else if(k==="select-headphone"&&!s.message&&page==="headphones"){back();if(page!=="audio-output")go("audio-output","音频输出");chooseOutput("pan-bluetooth");}
   if(page==="login")qr.requestPaint();
  }
@@ -756,7 +825,7 @@ Rectangle {
   }
   ListView {id:results;objectName:"CloudResults";x:0;y:page==="search"?78:app.showBatch?90:0;width:parent.width;height:parent.height-y-(app.selectingCache?106:0);clip:true;visible:page==="list"||page==="search"||(page==="network"||page==="headphones")||page==="queue";model:rows;boundsBehavior:Flickable.StopAtBounds;flickDeceleration:1800;maximumFlickVelocity:2000;pixelAligned:true
    spacing:page==="network"||page==="headphones"?8:0
-   header:Item {width:results.width;height:page==="headphones"?166:page==="network"?100:app.coverList?54:0;visible:height>0
+   header:Item {width:results.width;height:page==="headphones"?166:page==="network"?124:app.coverList?54:0;visible:height>0
     Text {visible:page!=="headphones"&&page!=="network";font.family:app.uiFont;x:24;y:13;width:app.cachedList||app.batchList?180:310;elide:Text.ElideRight
      text:app.selectingCache?"已选 "+selectedCacheIds.length+" 首":app.cachedList?"离线 · "+(total||rows.length)+" 首":app.playlistList?"我的与收藏的歌单":(app.batchList?total||rows.length:rows.length)+" 首歌曲";color:secondary;font.pixelSize:18}
     Rectangle {
@@ -776,8 +845,15 @@ Rectangle {
      }
     }
     Column {visible:page==="network";x:18;width:396;spacing:10
-     Text {font.family:app.uiFont;font.pixelSize:24;color:primary;text:app.networkWorking?"正在搜索手机…":rows.length?"附近的手机":"未发现手机"}
-     Text {width:396;font.family:app.uiFont;font.pixelSize:17;color:secondary;wrapMode:Text.Wrap;text:"打开手机蓝牙共享，保持蓝牙设置页亮屏。选择后请在手机上确认配对。"}
+     Text {objectName:"CloudPhoneScanTitle";width:396;font.family:app.uiFont;font.pixelSize:24;color:primary;elide:Text.ElideRight
+      text:app.phoneJob==="scan"?"正在搜索手机…":app.phoneScanError?"手机搜索未完成":
+           app.phoneJob==="select-phone"||app.phoneJob==="connect"?"正在连接手机…":
+           app.joiningPhone||app.networkConnected?app.hotspotState:rows.length?"附近的手机":"未发现手机"}
+     Text {objectName:"CloudPhoneScanHint";width:396;font.family:app.uiFont;font.pixelSize:17;color:secondary;wrapMode:Text.Wrap;textFormat:Text.PlainText;maximumLineCount:3;elide:Text.ElideRight
+      text:app.phoneScanError||(app.networkConnected?"已连接手机热点，返回蓝牙联网查看详情。":
+           app.joiningPhone||app.phoneJob==="select-phone"||app.phoneJob==="connect"?"请保持手机蓝牙网络共享开启。如有配对提示，请在手机上确认。":
+           sessionData.network==="failed"&&rows.length?"上次连接失败，请检查蓝牙网络共享后重新选择手机。":
+           "开启手机蓝牙网络共享，保持蓝牙设置页亮屏。选择后请在手机上确认配对。")}
     }
     Rectangle {visible:app.coverList&&listing!=="playlists"&&!app.selectingCache;x:parent.width-130;y:2;width:108;height:44;radius:22;color:"#18ffffff";Text {font.family:app.uiFont;anchors.centerIn:parent;text:"封面浏览";color:primary;font.pixelSize:18}MouseArea {objectName:"CloudFlowEntry";anchors.fill:parent;onClicked:openFlow()}}
     Column {visible:page==="headphones";x:18;width:396;spacing:12
@@ -790,13 +866,18 @@ Rectangle {
     Item {x:app.coverList?-10:8;y:app.coverList?(index===0?8:-18):17;width:app.coverList?170:56;height:width;rotation:app.coverList?(index%2?-7:5):0
      Rectangle {anchors.fill:parent;radius:page==="network"||page==="headphones"?28:5;color:menuSurface}
      Loader {anchors.centerIn:parent;width:30;height:30;sourceComponent:glyph;property string symbol:(page==="network"||page==="headphones")?"bluetooth":"music";property color ink:(page==="network"||page==="headphones")?accent:secondary}
-     Image {anchors.fill:parent;visible:page!=="network"&&page!=="headphones";source:visible?art(modelData.id):"";fillMode:Image.PreserveAspectCrop;asynchronous:true;sourceSize.width:160;sourceSize.height:160;onStatusChanged:if(status===Image.Error)queueArtRetry(modelData.id)}
+     Image {
+      objectName:"CloudRowArt"+index;anchors.fill:parent;visible:page!=="network"&&page!=="headphones"
+      source:visible?art(modelData.id):"";fillMode:Image.PreserveAspectCrop;asynchronous:true;cache:true
+      sourceSize:Qt.size(app.artThumbnailSize,app.artThumbnailSize)
+      onStatusChanged:if(status===Image.Error)queueArtRetry(modelData.id)
+     }
     }
     Text {font.family:app.uiFont;x:app.coverList?230:80;y:app.coverList?38:17;width:app.coverList?(app.cachedList||app.playlistList?174:230):272;text:modelData.name;textFormat:Text.PlainText;color:primary;font.pixelSize:app.coverList?22:23;font.bold:app.coverList||modelData.id===song.id;elide:Text.ElideRight}
     Text {font.family:app.uiFont;x:app.coverList?230:80;y:app.coverList?76:54;width:app.coverList?(app.cachedList||app.playlistList?174:230):272;text:page==="network"?(modelData.id===sessionData.phone?(app.networkConnected?"当前热点":"已保存的手机"):"轻点连接"):(modelData.artist||"");color:secondary;font.pixelSize:app.detailType;textFormat:Text.PlainText;elide:Text.ElideRight}
     Loader {objectName:"CloudCachedBadge"+index;visible:listing==="cached";active:visible;x:app.coverList?230:80;y:app.coverList?102:80;width:88;height:24;sourceComponent:qualityBadge;property var badgeStyle:app.sourceBadgeStyle(modelData.quality||{})}
     Rectangle {visible:page!=="network"&&page!=="headphones";x:app.coverList?172:80;y:parent.height-1;width:parent.width-x;height:1;color:line}
-    MouseArea {id:rowHit;objectName:"CloudTrackRow"+index;anchors.fill:parent;enabled:(page!=="headphones"&&page!=="network")||(!pending&&!sessionData.busy&&!scanBusy);onClicked:{if(app.cachedList&&app.selectingCache)app.toggleCacheId(modelData.id);else if((page==="network"||page==="headphones"))action(page==="headphones"?"select-headphone":"select-phone",modelData.id);else if(page==="queue"){action("play","",{queue:rows,index:index,offline:player.offlineOnly===true});go("player","正在播放");}else playAt(index);}onPressAndHold:{if(app.cachedList&&!app.batchRunning){app.selectingCache=true;app.toggleCacheId(modelData.id);}else if(listing!=="playlists"&&page!=="network"&&page!=="headphones"){selectedSong=modelData;modal=true;}}}
+    MouseArea {id:rowHit;objectName:"CloudTrackRow"+index;anchors.fill:parent;enabled:page==="network"?!app.phoneControlsBusy:page!=="headphones"||(!pending&&!sessionData.busy&&!scanBusy);onClicked:{if(app.cachedList&&app.selectingCache)app.toggleCacheId(modelData.id);else if(page==="network")app.selectPhone(modelData.id);else if(page==="headphones")action("select-headphone",modelData.id);else if(page==="queue"){action("play","",{queue:rows,index:index,offline:player.offlineOnly===true});go("player","正在播放");}else playAt(index);}onPressAndHold:{if(app.cachedList&&!app.batchRunning){app.selectingCache=true;app.toggleCacheId(modelData.id);}else if(listing!=="playlists"&&page!=="network"&&page!=="headphones"){selectedSong=modelData;modal=true;}}}
     MouseArea {
      id:trackTool;objectName:"CloudTrackTool"+index
      x:parent.width-68;y:28;width:64;height:76
@@ -818,7 +899,7 @@ Rectangle {
    }
    footer:Item {width:results.width;visible:height>0;height:app.coverList?150:(page==="network"||page==="headphones")?80:(total>20?80:0)
     Text {opacity:scanAgainHit.enabled?1:0.4;font.family:app.uiFont;visible:total>20||(page==="network"||page==="headphones");anchors.horizontalCenter:parent.horizontalCenter;y:18;text:(page==="network"||page==="headphones")?(page==="headphones"?"重新扫描附近耳机":"重新扫描附近手机"):(offset+rows.length<total?"加载下一页":"返回第一页");color:accent;font.pixelSize:23}
-    MouseArea {id:scanAgainHit;objectName:"CloudScanAgain";anchors.fill:parent;enabled:!pending&&!sessionData.busy&&!scanBusy&&(total>20||page==="network"||page==="headphones");onClicked:{if(page==="headphones")scanHeadphones();else if(page==="network")action("scan");else{offset=offset+rows.length<total?offset+20:0;fetchRows();}}}
+    MouseArea {id:scanAgainHit;objectName:"CloudScanAgain";anchors.fill:parent;enabled:page==="network"?!app.phoneControlsBusy:!pending&&!sessionData.busy&&!scanBusy&&(total>20||page==="headphones");onClicked:{if(page==="headphones")scanHeadphones();else if(page==="network")app.networkAction("scan");else{offset=offset+rows.length<total?offset+20:0;fetchRows();}}}
    }
   }
   Column {visible:page==="library";width:432;spacing:16
@@ -1032,9 +1113,9 @@ Rectangle {
     Rectangle {width:432;height:networkActions.height;radius:app.groupRadius;color:menuSurface;border.width:1;border.color:menuEdge
      Column {id:networkActions;width:432
       Repeater {model:[
-       {key:"connect",name:"连接已保存的手机",detail:app.phoneSaved?"使用已保存的配对":"请先选择附近的手机",enabled:app.phoneSaved,show:!app.networkConnected},
-       {key:"disconnect",name:"断开连接",detail:"保留手机，下次可以直接连接",enabled:app.networkConnected,show:app.networkConnected},
-       {key:"scan",name:"选择附近手机",detail:app.networkConnected?"断开后可搜索其他手机":"搜索开启蓝牙共享的手机",enabled:true,show:true}
+       {key:"connect",name:"连接已保存的手机",detail:app.phoneSaved?"使用已保存的配对":"请先选择附近的手机",enabled:app.phoneSaved,show:!app.networkConnected&&!app.joiningPhone},
+       {key:"disconnect",name:app.joiningPhone?"停止连接":"断开连接",detail:"保留手机，下次可以直接连接",enabled:true,show:app.networkConnected||app.joiningPhone},
+       {key:"scan",name:"选择附近手机",detail:app.networkConnected||app.joiningPhone?"断开后可搜索其他手机":"搜索开启蓝牙共享的手机",enabled:true,show:true}
       ]
        Item {width:432;height:74;visible:modelData.show;opacity:networkHit.enabled?1:0.54
         Rectangle {anchors.fill:parent;radius:app.groupRadius;color:networkHit.pressed?menuPressed:"transparent"}

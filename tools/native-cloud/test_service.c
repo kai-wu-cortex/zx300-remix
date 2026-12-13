@@ -168,6 +168,12 @@ int main(void){signal(SIGPIPE,SIG_IGN);int s=socket(AF_INET,SOCK_STREAM|SOCK_NON
  check(s,port,"POST /wrong/open HTTP/1.1\r\nContent-Length: 0\r\n\r\n",403);
  check(s,port,"POST /capability/open HTTP/1.1\r\nContent-Length: 0\r\n\r\n",202);assert(native.active);
  check_forget_phone();
+ assert(strstr(native_job_error("scan","bluetooth_scan_failed"),"手机"));
+ assert(!strstr(native_job_error("scan","bluetooth_scan_failed"),"耳机"));
+ assert(strstr(native_job_error("scan-headphones","bluetooth_scan_failed"),"耳机"));
+ assert(strstr(native_job_error("scan","radio_properties_unavailable"),"控制器"));
+ assert(!strstr(native_job_error("connect","bluetooth_scan_failed"),"耳机"));
+ assert(!strcmp(native_job_error("scan","sony_audio_active"),native_error("sony_audio_active")));
  check(s,port,"GET /capability/status HTTP/1.1\r\n\r\n",200);
  native_qr("login-test");int login_size=native.qr_size;char login_bits[sizeof(native.qr_bits)];strcpy(login_bits,native.qr_bits);
  check(s,port,"GET /capability/project-qr/kai-wu-cortex/zx300-remix HTTP/1.1\r\n\r\n",200);

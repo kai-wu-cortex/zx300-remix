@@ -244,7 +244,9 @@ static void native_qr(const char*text){
 static const char*native_error(const char*s){
  if(strstr(s,"unsupported_source_format"))return "该音源格式暂不支持，请选择其他音质";
  if(strstr(s,"quality_request_failed"))return "音质请求失败，请重试";
- if(strstr(s,"bluetooth_scan_failed"))return "蓝牙搜索未完成，请确认耳机处于配对状态后重试";
+ if(strstr(s,"radio_properties_unavailable"))return "蓝牙控制器未就绪，请稍后重试";
+ if(strstr(s,"radio_busy"))return "蓝牙正在使用，请稍后再试";
+ if(strstr(s,"bluetooth_scan_failed"))return "蓝牙搜索未完成，请稍后重试";
  if(strstr(s,"phone_changed"))return "已选手机已变更，请重新确认";
  if(strstr(s,"phone_busy"))return "蓝牙正在使用，请稍后再试";
  if(strstr(s,"phone_stop_failed"))return "未能断开热点，已保留手机记录";
@@ -270,6 +272,15 @@ static const char*native_error(const char*s){
   return "播放器安全随机数初始化失败，请重启。若仍失败，请检查安装数据";
  if(strstr(s,"no_phone"))return "请先选择已开启蓝牙网络共享的手机";
  return "请求未完成，请检查网络后重试";
+}
+/* The radio runs the same inquiry for PAN phones and experimental headsets.
+ * The requested operation, not the active audio jack, identifies the target. */
+static const char*native_job_error(const char*kind,const char*err){
+ if(strstr(err,"bluetooth_scan_failed")){
+  if(!strcmp(kind,"scan"))return "请检查手机蓝牙和网络共享，保持手机可被发现后重试";
+  if(!strcmp(kind,"scan-headphones"))return "请确认耳机处于配对状态后重试";
+ }
+ return native_error(err);
 }
 #include "playback_engine.h"
 static void native_tick(void){
@@ -309,7 +320,7 @@ static void native_tick(void){
    account_result(&cloud_login,j->kind,false,"",err);
    restore_blocked=!strcmp(j->kind,"restore-network")&&strstr(err,"radio_reserved");
 #endif
-   snprintf(native.message,sizeof(native.message),"%s",native_error(err));
+   snprintf(native.message,sizeof(native.message),"%s",native_job_error(j->kind,err));
   }
  }
  if(native.art_retry_at&&now()>=native.art_retry_at)native_art_start();

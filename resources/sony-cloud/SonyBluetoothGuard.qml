@@ -9,6 +9,8 @@ Item {
  property bool busy:false
  property bool polling:false
  property string message:""
+ property int lastRevision:-1
+ property int handoffRevision:-1
  property bool offSent:false
  property bool navigating:false
  function uninstall(){panel.visible=false;panel.parent=guard;}
@@ -21,10 +23,21 @@ Item {
   }
   if(page.bluetoothStatus&&!offSent){offSent=true;page.bluetoothStatusToggled();}
  }
+ function consumeStatus(s){
+  owned=s.panOwned===true;nativeApp.sonyAudioReserved=s.audioOutput==="sony-bluetooth";busy=s.busy===true;
+  lastRevision=s.revision;
+  // The cloud status also holds scan, account and playback receipts. This
+  // panel only owns the response to its own request to hand RF back to Sony.
+  if(!owned){message="";handoffRevision=-1;}
+  else if(handoffRevision>=0&&!busy&&lastRevision!==handoffRevision){
+   message=s.kind==="audio-output"?(s.message||""):"";handoffRevision=-1;
+  }
+  prepareOff(s.sonyPowerOffRequested===true);
+ }
  function refresh(){
   if(!nativeApp||!nativeApp.api||polling)return;
   if(!page)page=find(rootItem,0);
-  polling=true;nativeApp.request("GET","status",null,function(code,text){polling=false;if(code===200){var s=JSON.parse(text);owned=s.panOwned===true;nativeApp.sonyAudioReserved=s.audioOutput==="sony-bluetooth";busy=s.busy===true;if(s.message)message=s.message;prepareOff(s.sonyPowerOffRequested===true);}});
+  polling=true;nativeApp.request("GET","status",null,function(code,text){polling=false;if(code===200)consumeStatus(JSON.parse(text));});
  }
  Timer {interval:750;running:true;repeat:true;triggeredOnStart:true;onTriggered:guard.refresh()}
  Rectangle {
@@ -35,7 +48,7 @@ Item {
    Text {width:424;text:"连接耳机前，请先停止手机蓝牙联网。释放控制器后，这里的 Sony 配对与开关会恢复可用。";font.family:guard.nativeApp?guard.nativeApp.uiFont:"sans-serif";font.pixelSize:23;color:"#bbbbbb";wrapMode:Text.Wrap}
    Rectangle {width:424;height:84;radius:10;color:hit.pressed?"#444444":"#292929";opacity:hit.enabled?1:0.5
     Text {anchors.centerIn:parent;text:guard.busy?"正在交还控制器…":"断开热点，使用蓝牙音频";font.family:guard.nativeApp?guard.nativeApp.uiFont:"sans-serif";font.pixelSize:23;color:"white"}
-    MouseArea {id:hit;anchors.fill:parent;enabled:!guard.busy;onClicked:{guard.busy=true;guard.message="";guard.nativeApp.request("POST","action",{command:"audio-output",arg:"bluetooth"},function(code){if(code!==202){guard.busy=false;guard.message="切换未完成，请稍后重试";}guard.refresh();});}}
+    MouseArea {id:hit;anchors.fill:parent;enabled:!guard.busy;onClicked:{guard.busy=true;guard.message="";guard.handoffRevision=guard.lastRevision;guard.nativeApp.request("POST","action",{command:"audio-output",arg:"bluetooth"},function(code){if(code!==202){guard.busy=false;guard.handoffRevision=-1;guard.message="切换未完成，请稍后重试";}guard.refresh();});}}
    }
    Text {width:424;text:guard.message;color:"#cccccc";font.pixelSize:21;font.family:guard.nativeApp?guard.nativeApp.uiFont:"sans-serif";wrapMode:Text.Wrap}
   }

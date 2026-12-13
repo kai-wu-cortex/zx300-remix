@@ -20,6 +20,16 @@ Item {
   function test_quick_switch_busy_and_back(){app.outputMenu=true;app.sessionData={busy:true,player:{volume:24},queue:[]};wait(10);verify(!findChild(app,"CloudQuickOutput_balanced").enabled);app.back();verify(!app.outputMenu);compare(command,"");}
   function test_balanced_label_and_experimental_option(){compare(app.outputName("balanced"),"4.4 mm 平衡耳机");verify(findChild(app,"CloudQuickOutput_pan-bluetooth")===null);app.sessionData={panAudioAvailable:true,audioOutput:"balanced",player:{volume:24},queue:[]};wait(10);verify(findChild(app,"CloudQuickOutput_pan-bluetooth")!==null);}
   function test_rf_off_is_requested_once(){sony.visible=true;sony.bluetoothStatus=true;sony.offCalls=0;guard.prepareOff(false);guard.prepareOff(true);guard.prepareOff(true);compare(sony.offCalls,1);guard.prepareOff(false);sony.visible=false;}
+  function test_only_own_handoff_errors_appear_in_sony_panel(){
+   guard.consumeStatus({revision:1,panOwned:true,kind:"scan-headphones",message:"耳机搜索失败"});
+   compare(guard.message,"");guard.handoffRevision=1;
+   guard.consumeStatus({revision:1,panOwned:true,busy:true,kind:"scan",message:"手机搜索失败"});
+   compare(guard.message,"");
+   guard.consumeStatus({revision:2,panOwned:true,kind:"audio-output",message:"切换失败"});
+   compare(guard.message,"切换失败");
+   guard.consumeStatus({revision:3,panOwned:false,kind:"scan",message:"手机搜索失败"});
+   compare(guard.message,"");
+  }
   function test_output_selection(){mouseClick(findChild(app,"CloudAudioMode_bluetooth"),120,30);compare(command,"audio-output");compare(arg,"bluetooth");mouseClick(findChild(app,"CloudAudioMode_wired"),120,30);compare(arg,"wired");}
   function test_switch_is_disabled_during_handoff(){app.sessionData={active:true,busy:true,player:{volume:24},queue:[]};wait(20);verify(!findChild(app,"CloudAudioMode_bluetooth").enabled);}
   function test_experimental_backend_is_opt_in(){verify(findChild(app,"CloudAudioMode_pan-bluetooth")===null);app.sessionData={active:true,busy:false,panAudioAvailable:true,player:{volume:24},queue:[]};wait(20);verify(findChild(app,"CloudAudioMode_pan-bluetooth")!==null);}

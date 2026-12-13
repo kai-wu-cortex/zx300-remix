@@ -17,6 +17,9 @@ Item {
  property bool checking:false
  property bool screenOff:false
  property int pressure:0
+ // A Qt image cache key includes the requested dimensions. Match the list,
+ // wall, strip and mini-player so one in-flight request serves all four.
+ property int previewSize:pressure?80:host?host.artThumbnailSize:160
  property var stats:({})
  property var tracks:host?host.rows:[]
  property var chosen:tracks[selected]||({})
@@ -169,9 +172,16 @@ Item {
       transform:Rotation {origin.x:100;origin.y:100;axis.x:0;axis.y:1;axis.z:0;angle:jacket.angle}
       Text {visible:artwork.status!==Image.Ready;anchors.centerIn:parent;font.family:wave.face;font.pixelSize:60;color:"#9293a2";text:"♫"}
       Image {
-       id:artwork;anchors.fill:parent;fillMode:Image.PreserveAspectCrop
-       source:wave.host.art(jacket.song.id);asynchronous:true;cache:false
-       sourceSize.width:wave.pressure?96:264;sourceSize.height:wave.pressure?96:264
+       id:artwork;objectName:"WaveArt"+jacket.row;anchors.fill:parent;fillMode:Image.PreserveAspectCrop
+       source:wave.host.art(jacket.song.id);asynchronous:true;cache:!wave.pressure
+       sourceSize:Qt.size(wave.previewSize,wave.previewSize)
+      }
+      // Keep the preview on screen during decoding. Only the resting center
+      // sleeve needs the full landscape resolution, never all seven jackets.
+      Image {
+       objectName:"WaveDetail"+jacket.row;anchors.fill:parent;fillMode:Image.PreserveAspectCrop
+       source:!wave.pressure&&!strip.moving&&jacket.depth<.001&&artwork.status===Image.Ready?artwork.source:""
+       sourceSize:Qt.size(264,264);asynchronous:true;cache:false
       }
       Rectangle {
        anchors.fill:parent;visible:!wave.wide;opacity:jacket.turn;rotation:jacket.side*90
@@ -315,9 +325,9 @@ Item {
         color:["#514269","#2d5460","#60413f","#3c5266","#425748"][tile.row%5]
         Text {anchors.centerIn:parent;font.family:wave.face;font.pixelSize:36;color:"#e0dcee";text:"♫"}
         Image {
-         id:cover;anchors.fill:parent;fillMode:Image.PreserveAspectCrop;source:wave.host.art(tile.song.id)
-         sourceSize.width:wave.pressure?80:Math.min(224,shelf.pitch);sourceSize.height:wave.pressure?80:Math.min(224,shelf.pitch)
-         asynchronous:true;cache:false
+         id:cover;objectName:"WaveTileArt"+tile.row;anchors.fill:parent;fillMode:Image.PreserveAspectCrop
+         source:wave.host.art(tile.song.id);sourceSize:Qt.size(wave.previewSize,wave.previewSize)
+         asynchronous:true;cache:!wave.pressure
         }
         Rectangle {
          anchors.fill:parent;visible:tile.focusTile||cover.status!==Image.Ready
@@ -374,8 +384,9 @@ Item {
   visible:!wave.wide&&wave.section===0;x:20;y:637;width:440;height:149
   Rectangle {x:-9;y:-12;width:458;height:88;radius:22;color:"#10ffffff";border.color:"#12ffffff"}
   Image {
-   width:56;height:56;y:4;source:visible?wave.host.art(wave.displaySong.id):""
-   asynchronous:true;sourceSize.width:56;sourceSize.height:56;fillMode:Image.PreserveAspectCrop
+   objectName:"WaveMiniArt";width:56;height:56;y:4
+   source:visible&&wave.pressure<2?wave.host.art(wave.displaySong.id):""
+   asynchronous:true;cache:!wave.pressure;sourceSize:Qt.size(wave.previewSize,wave.previewSize);fillMode:Image.PreserveAspectCrop
    Text {visible:parent.status!==Image.Ready;anchors.centerIn:parent;text:"♫";color:wave.dim;font.pixelSize:25}
   }
   Text {x:70;width:342-x;elide:Text.ElideRight;font.family:wave.face;font.bold:true;font.pixelSize:26;color:wave.bright;text:wave.displaySong.name||"暂无歌曲";textFormat:Text.PlainText}

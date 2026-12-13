@@ -82,7 +82,8 @@ static int cloud_listener(void)
     struct sockaddr_in a={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
     socklen_t len=sizeof(a);
     if(s<0)return -1;
-    if(bind(s,(struct sockaddr*)&a,sizeof(a))||listen(s,2)||getsockname(s,(struct sockaddr*)&a,&len)){close(s);return -1;}
+    /* Accommodate Qt's parallel cover loads and a control/status request. */
+    if(bind(s,(struct sockaddr*)&a,sizeof(a))||listen(s,8)||getsockname(s,(struct sockaddr*)&a,&len)){close(s);return -1;}
     int f=open("/tmp/zx300-cloud-endpoint",O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_CLOEXEC,0600);
     if(f<0){close(s);return -1;}
     dprintf(f,"%u %s\n",ntohs(a.sin_port),token);close(f);
@@ -192,9 +193,11 @@ int main(void)
             memset(&h, 0, sizeof(h)); read_key_state(fd, &h);
             h.step = 0; h.pending = false; /* ignore startup-held keys */
         }
-        /* During analysis wake on a new request, not the next 50 ms key tick. */
+        /* Local cover requests arrive in bursts. Wake on the next pending
+         * request instead of charging 50 ms per image. Still accept only one
+         * per pass, so playback, input and the analyzer keep their turn. */
         struct pollfd wake[2]={{fd,POLLIN,0},{listener,POLLIN,0}};
-        if (poll(wake, az_until>now()?2:1, 50) < 0 && errno != EINTR) {perror("keyboard poll");break;}
+        if (poll(wake, (native.active || az_until>now())?2:1, 50) < 0 && errno != EINTR) {perror("keyboard poll");break;}
         struct pollfd p=wake[0];
         if (p.revents & (POLLERR | POLLHUP | POLLNVAL)) { close(fd); fd = -1; continue; }
         struct input_event e;

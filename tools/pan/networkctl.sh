@@ -47,6 +47,13 @@ check_forget_target() {
     test "$current" = "$expected" || phone_error phone_changed
 }
 radio_prepare() {
+    # Fail before handing off Sony RF when the driver cannot obtain a chip
+    # ID. Older clients otherwise sit in the inquiry watchdog for 22 s.
+    if test -n "${ANDROID_PROPERTY_WORKSPACE:-}" && command -v getprop >/dev/null 2>&1 &&
+       test -z "$(getprop persist.mtk.wcn.combo.chipid 2>/dev/null)"; then
+        echo radio_properties_unavailable >&2
+        return 5
+    fi
     owner_rc=0
     owners=$($B fuser /dev/stpbt 2>/dev/null) || owner_rc=$?
     # Passive recovery must never request an RF handoff from Sony, including
@@ -75,13 +82,35 @@ radio_prepare() {
 # A distinct verb fails closed if a new launcher encounters an older controller
 # that ignores extra arguments to resume and would instead request RF handoff.
 if test "${1:-}" = restore; then set -- resume passive; fi
+close_control_fd() {
+    case "$control_fd" in
+        9) exec 9>&-;;
+        7) exec 7>&-;;
+    esac
+}
+run_service() {
+    # Called only in a child. Keep the lock in the parent through startup,
+    # but not in the radio manager, its watchdog or any of their children.
+    close_control_fd
+    exec "$@"
+}
 case "${1:-}" in
  select|forget-phone|scan|connect|resume)
-    # Serialize peer changes with service startup, including from other apps.
-    # Drop fd 8 in detached workers so the lock never lasts for a PAN session.
+    # Sony 2.02 inherits ANDROID_PROPERTY_WORKSPACE=8,32768. Replacing that
+    # descriptor makes libbtdrv unable to read the combo chip ID. Do not
+    # overwrite any inherited descriptor, even on other boot environments.
     test ! -L "$ROOT/phone-control.lock" && { test ! -e "$ROOT/phone-control.lock" || test -f "$ROOT/phone-control.lock"; } || phone_error phone_forget_failed
-    exec 8>>"$ROOT/phone-control.lock"
-    $B flock -n 8 || phone_error phone_busy;;
+    property_workspace=${ANDROID_PROPERTY_WORKSPACE:-}
+    if test "${property_workspace%%,*}" != 9 && test ! -L "/proc/$$/fd/9"; then
+        control_fd=9
+        exec 9>>"$ROOT/phone-control.lock"
+    elif test "${property_workspace%%,*}" != 7 && test ! -L "/proc/$$/fd/7"; then
+        control_fd=7
+        exec 7>>"$ROOT/phone-control.lock"
+    else
+        phone_error phone_busy
+    fi
+    $B flock -n "$control_fd" || phone_error phone_busy;;
 esac
 case "${1:-}" in
  scan|connect|resume)
@@ -199,7 +228,7 @@ case "${1:-}" in
         result=$?
         trap - EXIT HUP INT TERM
         clear_request
-        exec 8>&-
+        close_control_fd
         if test "$scan_resume" = 1; then
             "$B" sh "$BASE/networkctl.sh" resume >/dev/null 2>&1 || true
         fi
@@ -208,7 +237,7 @@ case "${1:-}" in
     trap scan_restore EXIT
     trap 'exit 143' HUP INT TERM
     radio_prepare || exit 5
-    "$B" sh "$BASE/service.sh" scan 8>&-;;
+    (run_service "$B" sh "$BASE/service.sh" scan);;
  connect|resume)
     if test "$1" = resume; then
         test -f "$STATE/autoconnect" || exit 0
@@ -252,7 +281,7 @@ case "${1:-}" in
         if test -f "$STATE/sony-audio"; then echo sony_audio_active >&2; exit 5; fi
         if test -d "$ROOT/lock"; then exit 0; fi
     fi
-    "$B" setsid "$B" sh "$BASE/service.sh" connect >"$ROOT/service.log" 2>&1 </dev/null 8>&- &
+    run_service "$B" setsid "$B" sh "$BASE/service.sh" connect >"$ROOT/service.log" 2>&1 </dev/null &
     # Wait for the detached service's startup acknowledgement before the caller
     # exits (old adbd tears down a foreground terminal very quickly).
     n=0

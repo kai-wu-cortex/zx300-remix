@@ -66,7 +66,7 @@ case "$1" in
   flock)
     test "$MODE" != busy || exit 1
     if command -v flock >/dev/null; then exec "$@"; fi
-    test "$2" = -n && test "$3" = 8;; # Git Bash has no flock
+    test "$2" = -n && test -n "$3";; # Git Bash has no flock
   sleep)
     if test -f run/session-11-22/stop; then
       if test "$MODE" = stuck; then exit 0; fi
@@ -130,6 +130,53 @@ echo mock > run/active
         (work/"prefs/autoconnect").touch()
         (work/"prefs/phone").write_bytes(b"00:11:22:33:44:AA\n")
         (work/"prefs/keys.tlv").write_bytes(b"fixture")
+
+    def test_controller_keeps_android_properties_for_radio_and_drops_only_lock(self):
+        # Old Android exposes getprop via an inherited FD, including fd 8 on
+        # Sony 2.02. Assert that the service can actually read it after exec.
+        for propfd in (8, 9):
+            with self.subTest(propfd=propfd), self.mock_controller() as (work, _):
+                self.saved_network(work)
+                (work/"property").write_bytes(b"chip-ready\n")
+                (work/"bin/service.sh").write_bytes(b"""#!/bin/sh
+case "$ANDROID_PROPERTY_WORKSPACE" in
+  8,*) read -r ready <&8 || exit 12;;
+  9,*) read -r ready <&9 || exit 12;;
+  *) exit 13;;
+esac
+test "$ready" = chip-ready || exit 14
+if command -v flock >/dev/null; then
+    # A long-lived service must not prevent the next control request.
+    for fd in 7 9; do
+        if test -e "/proc/$$/fd/$fd" && test "/proc/$$/fd/$fd" -ef run/phone-control.lock; then exit 15; fi
+    done
+fi
+echo "$1" >>run/accepted
+test "$1" != connect || echo mock >run/active
+""")
+                for verb in ("scan", "connect", "restore"):
+                    active = work/"run/active"
+                    active.unlink(missing_ok=True)
+                    script = f'exec {propfd}<property; export ANDROID_PROPERTY_WORKSPACE={propfd},32768; exec sh control {verb}'
+                    result = subprocess.run([SHELL, "-c", script], cwd=work, timeout=15,
+                                            env=dict(os.environ, MODE="ok"), capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, (verb, result.stderr))
+                self.assertEqual((work/"run/accepted").read_text().splitlines(), ["scan","connect","connect"])
+
+    def test_missing_chip_property_fails_before_driver_or_rf_switch(self):
+        with self.mock_controller() as (work, _):
+            self.saved_network(work)
+            reader = work/"bin/getprop"
+            reader.write_bytes(b"#!/bin/sh\nexit 1\n")
+            reader.chmod(0o700)
+            for verb in ("scan", "connect"):
+                script = 'export PATH=./bin:$PATH ANDROID_PROPERTY_WORKSPACE=8,32768; exec sh control '+verb
+                result = subprocess.run([SHELL, "-c", script], cwd=work, timeout=10,
+                                        env=dict(os.environ, MODE="occupied"), capture_output=True, text=True)
+                self.assertEqual(result.returncode, 5)
+                self.assertIn("radio_properties_unavailable", result.stderr)
+                self.assertFalse((work/"run/radio-switched").exists())
+                self.assertFalse((work/"run/active").exists())
 
     def active_phone(self, work, mode="connect"):
         self.saved_network(work)
