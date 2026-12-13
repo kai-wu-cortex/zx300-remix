@@ -3,6 +3,7 @@
 The caller owns the device binding, idle/USB checks, backups and RXR1 verification.
 Never copy a private file or serialize the launcher's full status response.
 """
+import time
 
 CONTROL = "/system/vendor/rockbox-zx300/network/networkctl.sh"
 MODES = ("wired", "balanced", "sony-bluetooth", "pan-bluetooth")
@@ -19,6 +20,7 @@ test ! -e /tmp/zx300-sony-dispatch.lock
 test -d /tmp/zx300-pan-r22/lock
 test "$($B cat /tmp/zx300-pan-r22/status)" = connected
 $B sh {CONTROL} suspend >/dev/null 2>&1'''
+RESTORE = f"""if $B sh {CONTROL} restore >/dev/null 2>&1; then echo accepted; else echo deferred; fi"""
 
 
 def _busy(status):
@@ -41,8 +43,10 @@ def snapshot(shell, status):
     if (_busy(status) or status["network"] not in ("", "disconnected", "connected")
             or online != status["panOwned"]):
         raise RuntimeError("Session not idle or network in transition")
-    if online and saved["mode"] == "sony-bluetooth":
-        raise RuntimeError("Inconsistent PAN and Sony controller ownership")
+    if online and not (saved["auto"] and saved["phone"] and saved["bonds"]
+                       and saved["mode"] != "sony-bluetooth"
+                       and (saved["mode"] != "pan-bluetooth" or saved["headphone"])):
+        raise RuntimeError("Cannot restore this connection automatically")
     return dict(preferences=saved, online=online)
 
 
@@ -67,12 +71,33 @@ def links(status):
                 and status.get("panAudioStatus") in ("ready", "streaming"))
 
 
-def check_verified(shell, read_status, before, proof):
-    """Read-only check after RXR1. The installer never starts a PAN session."""
+def restore_verified(shell, read_status, before, proof, *, samples=20, sleep=time.sleep):
+    """Best effort after confirmed RXR1. Do not retry installation or modify prefs."""
     if (proof.get("status") != "verified" or proof.get("receipt") != "RXR1 verified"
             or proof.get("confirmed") is not True or proof.get("system") != "ro"
             or shell("cat /proc/sys/kernel/random/boot_id") != proof["boot"]):
         raise RuntimeError("No verified handoff for current boot")
     status = read_status()
-    return dict(preferencesRetained=preferences(shell, status) == before["preferences"],
-                **links(status))
+    same = preferences(shell, status) == before["preferences"]
+    def report(action):
+        return dict(action=action, preferencesRetained=same, **links(status))
+    if not same:
+        return report("preferences-changed")
+    if not before["online"]:
+        return report("no-previous-pan")
+    if status["panOwned"] or status["active"] or _busy(status) or status["network"] not in ("", "disconnected"):
+        return report("already-managed")
+    if shell(RESTORE) != "accepted":
+        return report("deferred")
+    for _ in range(samples):
+        sleep(1)
+        status = read_status()
+        if status["audioOutput"] != before["preferences"]["mode"] or not status.get("autoConnect"):
+            same = False
+            return report("preferences-changed")
+        actual = links(status)
+        if actual["hotspot"] and (status["audioOutput"] != "pan-bluetooth" or actual["headset"]):
+            return report("connected")
+        if not status["panOwned"] or status["active"] or _busy(status):
+            break
+    return report("unconfirmed")
