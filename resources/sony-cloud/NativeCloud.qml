@@ -420,7 +420,7 @@ Rectangle {
   if(s.network==="connected"&&networkReturnPending){networkReturnPending=false;if((page==="network"||page==="headphones"))back();}
  }
  function go(p,title){coverMode=false;history=history.concat([{page:page,title:pageTitle,rows:rows,listing:listing,offset:offset,total:total,playlistId:playlistId}]);page=p;pageTitle=title;keyboard=false;notice="";motion=1;if(mediaPage)transition.stop();else transition.restart();}
- function back(){if(cachePrompt){cachePrompt=null;return;}if(selectingCache){exitCacheSelection();return;}if(analysisOpen){analyzerLoader.item.closeView();return;}if(outputMenu){outputMenu=false;return;}if(playerMenu){playerMenu=false;return;}if(clearCacheConfirm){clearCacheConfirm=false;return;}if(coverMode){coverMode=false;return;}keyboard=false;modal=false;loginPolling=false;if(history.length){var h=history.slice(),last=h.pop();history=h;page=last.page;pageTitle=last.title;rows=last.rows;listing=last.listing;offset=last.offset;total=last.total;playlistId=last.playlistId;}else{page="home";pageTitle="网易云音乐";}motion=-1;transition.restart();}
+ function back(){if(waveWide){waveView.item.wide=false;return;}if(cachePrompt){cachePrompt=null;return;}if(selectingCache){exitCacheSelection();return;}if(analysisOpen){analyzerLoader.item.closeView();return;}if(outputMenu){outputMenu=false;return;}if(playerMenu){playerMenu=false;return;}if(clearCacheConfirm){clearCacheConfirm=false;return;}if(coverMode){coverMode=false;return;}keyboard=false;modal=false;loginPolling=false;if(history.length){var h=history.slice(),last=h.pop();history=h;page=last.page;pageTitle=last.title;rows=last.rows;listing=last.listing;offset=last.offset;total=last.total;playlistId=last.playlistId;}else{page="home";pageTitle="网易云音乐";}motion=-1;transition.restart();}
  function chooseTab(t){playerMenu=false;clearCacheConfirm=false;coverMode=false;tab=t;history=[];keyboard=false;loginPolling=false;notice="";rows=[];page=["home","search","library","settings"][t];pageTitle=["网易云音乐","搜索","我的音乐","设置"][t];motion=1;transition.restart();if(t===2&&sessionData.network==="connected")action("account");}
  function time(ms){var s=Math.max(0,Math.floor((ms||0)/1000));return Math.floor(s/60)+":"+(s%60<10?"0":"")+(s%60);}
  function artVersion(id){return String(id)===String(song.id)?sessionData.artRevision||0:thumbnailVersions[id]||0;}
@@ -536,7 +536,7 @@ Rectangle {
  }
  MouseArea {anchors.fill:parent;onClicked:{}}
  // Navigation lives above content; no live blur or full-screen offscreen textures.
- Item {id:nav;x:12;y:10;width:456;height:64;z:5
+ Item {id:nav;visible:!app.waveWide;x:12;y:10;width:456;height:64;z:5
   Loader {objectName:"CloudNavBack";x:0;y:8;width:48;height:48;sourceComponent:glyph;property string symbol:history.length?(fullscreen?"down":"back"):"close";MouseArea {anchors.fill:parent;onClicked:history.length?back():closeApp()}}
   Text {objectName:"CloudNavTitle";font.family:app.uiFont;x:58;y:0;width:258;height:64;verticalAlignment:Text.AlignVCenter;visible:!mediaPage;text:page==="home"?"网易云音乐":pageTitle;color:primary;font.pixelSize:26;font.bold:true;elide:Text.ElideRight}
   Item {x:324;y:4;width:60;height:60
@@ -987,8 +987,9 @@ Rectangle {
   Text {id:emptyLyrics;font.family:app.uiFont;visible:page==="lyrics"&&lyrics.length===0;x:34;y:520;width:412;text:"暂无同步歌词";color:secondary;font.pixelSize:26}
  }
  property bool waveActive:page==="flow"&&listing==="cached"
+ property bool waveWide:waveActive&&!!waveView.item&&waveView.item.wide
  Loader {
-  id:waveView;active:app.visible&&app.waveActive;anchors.fill:parent
+  id:waveView;z:app.waveWide?39.5:0;active:app.visible&&app.waveActive;anchors.fill:parent
   sourceComponent:Component { WaveLibrary { host:app } }
  }
  Item {visible:page==="flow"&&!app.waveActive;anchors.fill:parent
@@ -1267,7 +1268,7 @@ Rectangle {
   }
  }
  Rectangle {id:volumePopup;objectName:"ZX300VolumePopup";x:12;y:12;width:456;height:104;z:38;radius:4;color:"#17191d";border.width:1;border.color:"#55585d"
-  visible:app.volumeVisible;opacity:app.volumeVisible?1:0
+  visible:app.volumeVisible&&!app.waveWide;opacity:app.volumeVisible?1:0
   Behavior on opacity {NumberAnimation {duration:100}}
   Loader {x:18;y:17;width:28;height:28;sourceComponent:glyph;property string symbol:"volume"}
   Text {font.family:app.uiFont;x:58;y:19;text:"音量";color:primary;font.pixelSize:22}
@@ -1283,7 +1284,7 @@ Rectangle {
   Text {font.family:app.uiFont;anchors.centerIn:parent;text:"请关闭 HOLD 后操作";color:primary;font.pixelSize:26}
  }
  // Edge swipe is resolved once on release and never competes with list drags.
- MouseArea {x:0;y:112;width:16;height:parent.height-112;z:30;property real startX:0;onPressed:startX=mouse.x;onReleased:{if(mouse.x-startX>65)history.length?back():closeApp();}}
+ MouseArea {enabled:!app.waveWide;x:0;y:112;width:16;height:parent.height-112;z:30;property real startX:0;onPressed:startX=mouse.x;onReleased:{if(mouse.x-startX>65)history.length?back():closeApp();}}
  Timer {interval:500;running:app.visible;repeat:true;onTriggered:poll()}
  Timer {interval:2200;running:app.visible&&loginPolling;repeat:true;onTriggered:if(!sessionData.busy&&!pending)action("login-poll")}
  Item {anchors.fill:parent;z:40;visible:outputMenu

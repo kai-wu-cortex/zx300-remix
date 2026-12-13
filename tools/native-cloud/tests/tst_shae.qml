@@ -10,9 +10,14 @@ Item {
   property var body:({})
   property var requests:[]
   function init(){app.api="";requests=[];app.volumeSeen=-1;app.volumeVisible=false;app.imageRetries=({});app.imageRetryQueue=[];app.deferredSession=null;app.thumbnailVersions=({});app.thumbnailTried=({});app.thumbnailPending=false;app.thumbnailSeen=-1;app.visible=true;app.playerMenu=false;app.coverMode=false;app.flowVertical=false;app.history=[];app.page="list";app.listing="cached";var q=[];for(var i=0;i<10;i++)q.push({id:String(i+1),name:"歌曲 "+i,artist:"歌手",duration:180000});app.rows=q;app.sessionData={active:true,network:"disconnected",player:{volume:31,song:q[0],offlineOnly:true},queue:q};command="";body={};wait(300);}
-  function test_flow_entry_and_orientation(){app.openFlow();compare(app.page,"flow");var change=findChild(app,"CloudFlowOrientation");mouseClick(change,80,25);verify(app.flowVertical);mouseClick(change,80,25);verify(!app.flowVertical);compare(command,"");}
+  function test_flow_entry_and_orientation(){app.openFlow();compare(app.page,"flow");mouseClick(findChild(app,"CloudFlowOrientation"),80,25);verify(app.waveWide);app.back();verify(!app.waveWide);compare(app.page,"flow");compare(command,"");}
   function test_horizontal_drag_no_play(){app.openFlow();wait(300);var flow=findChild(app,"CloudCoverFlow");var before=flow.currentIndex;mousePress(flow,290,268);for(var i=1;i<=8;i++)mouseMove(flow,290-i*28,268,25);mouseRelease(flow,66,268);tryVerify(function(){return flow.currentIndex!==before;},1500);compare(command,"");}
-  function test_vertical_drag_no_play(){app.openFlow();app.flowVertical=true;wait(300);var flow=findChild(app,"CloudCoverFlow");var before=flow.currentIndex;mousePress(flow,240,340);for(var i=1;i<=8;i++)mouseMove(flow,240,340-i*28,25);mouseRelease(flow,240,116);tryVerify(function(){return flow.currentIndex!==before;},1500);compare(command,"");}
+  function test_landscape_drag_no_play(){
+   app.openFlow();wait(300);mouseClick(findChild(app,"CloudFlowOrientation"));wait(50);
+   var flow=findChild(app,"CloudCoverFlow"),before=flow.currentIndex;
+   mousePress(app,210,528);for(var i=1;i<=8;i++)mouseMove(app,210,528-i*28,25);
+   mouseRelease(app,210,304);tryVerify(function(){return flow.currentIndex!==before;},1500);compare(command,"");
+  }
   function test_flow_play_keeps_offline(){app.openFlow();app.playFlow(2);compare(command,"play");verify(body.offline);compare(body.index,2);compare(app.page,"player");}
   function test_more_queue(){app.page="player";wait(80);mouseClick(findChild(app,"CloudPlayerMore"),25,25);verify(app.playerMenu);app.back();verify(!app.playerMenu);compare(app.page,"player");}
   function test_playlist_flow_guard(){app.listing="playlists";app.openFlow();compare(app.page,"list");compare(command,"");}
