@@ -32,6 +32,12 @@ class PlaybackRuntime(unittest.TestCase):
     def test_engine(self):
         self.run_native("playback_engine", cjson=True)
 
+    def test_wired_pcm(self):
+        self.run_native("wired_pcm")
+
+    def test_analyzer_transport(self):
+        self.run_native("analyzer_service", cjson=True)
+
     def test_output(self):
         self.run_native("output_policy")
 

@@ -28,9 +28,9 @@ static int flac_commands(void*opaque){
  while(read(0,&ch,1)==1){
   if(ch=='\n'){c->line[c->used]=0;c->used=0;long n;
    if(!strcmp(c->line,"stop")){stopping=1;break;}
-   if(sscanf(c->line,"pause %ld",&n)==1){c->paused=n!=0;if(pcm)snd_pcm_drop(pcm);if(bluetooth)bt_close();}
+   if(sscanf(c->line,"pause %ld",&n)==1){c->paused=n!=0;wired_drop();if(bluetooth)bt_close();}
    else if(sscanf(c->line,"volume %ld",&n)==1&&n>=0&&n<=120)player_volume((int)n);
-   else if(sscanf(c->line,"seek %ld",&n)==1&&n>=0&&n<=86400000){c->seek_ms=n;c->seek_pending=true;if(pcm)snd_pcm_drop(pcm);if(bluetooth)bt_close();}
+   else if(sscanf(c->line,"seek %ld",&n)==1&&n>=0&&n<=86400000){c->seek_ms=n;c->seek_pending=true;wired_drop();if(bluetooth)bt_close();}
   }else if(c->used<sizeof(c->line)-1)c->line[c->used++]=ch;else{stopping=1;break;}
  }
  return !stopping&&(!c->seek_pending||c->opening);
@@ -97,8 +97,8 @@ static int play_flac(int fd,const char*path){
    for(unsigned i=0;i<count/2;){unsigned n=count/2-i;if(n>512)n=512;int done=pan_bluetooth?pan_bt_write(wire+i*2,n,2,48000,volume):bt_write(wire+i*2,n,2,48000,volume);if(done<0){puts("{\"transportError\":true}");failed=1;break;}i+=done;}if(failed)break;
   }else{
    if(!pcm){if(route()<0||open_pcm_format(rate,2,SND_PCM_FORMAT_S32_LE)<0){puts("{\"formatError\":true}");failed=1;break;}}
-   if(snd_pcm_state(pcm)==SND_PCM_STATE_SETUP)snd_pcm_prepare(pcm);unsigned written=0;
-   while(written<frames&&!stopping){snd_pcm_sframes_t n=snd_pcm_writei(pcm,stereo+written*2,frames-written);if(n>0)written+=n;else if(n==-EAGAIN)snd_pcm_wait(pcm,20);else if(n==-EPIPE||n==-ESTRPIPE){az_drops++;if(snd_pcm_recover(pcm,n,1)<0){failed=1;stopping=1;}}else{failed=1;stopping=1;}}
+   if(snd_pcm_state(pcm)==SND_PCM_STATE_SETUP)wired_acquire();
+   if(wired_write(stereo,frames)<0){failed=1;break;}
   }
   samples+=frames;
  }

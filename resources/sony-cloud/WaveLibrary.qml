@@ -15,6 +15,7 @@ Item {
  property bool flipped:false
  property bool statsPending:false
  property bool checking:false
+ property bool screenOff:false
  property int pressure:0
  property var stats:({})
  property var tracks:host?host.rows:[]
@@ -59,7 +60,7 @@ Item {
   checking=true;host.request("GET","analysis-health",null,function(code,text){
    if(!wave)return;
    wave.checking=false;
-   if(code===200&&text.length<160){try{var d=JSON.parse(text);if(d.pressure>=0&&d.pressure<=2)wave.pressure=d.pressure;}catch(e){}}
+   if(code===200&&text.length<160){try{var d=JSON.parse(text);if(d.pressure>=0&&d.pressure<=2){wave.pressure=d.pressure;wave.screenOff=d.dark===true;}}catch(e){}}
   });
  }
  function timeText(sec){
@@ -256,7 +257,7 @@ Item {
    property int gestures:0
    property bool moving:gestures>0
    Timer {
-    running:shelf.visible&&shelf.count>1&&!wave.pressure&&!wave.host.sessionData.hold
+    running:shelf.visible&&shelf.count>1&&!wave.screenOff&&!wave.pressure&&!wave.host.sessionData.hold
     interval:33;repeat:true
     property real previous:0
     onTriggered:{

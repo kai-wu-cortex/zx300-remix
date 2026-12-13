@@ -67,6 +67,7 @@ static bool decoder_launch(void){
     close(in[0]);close(out[1]);
     playback_reset(&native.session);
     native.player=pid;native.player_in=in[1];native.player_out=out[0];
+    native.pcm_buffer_ms=native.pcm_xruns=native.pcm_suspends=native.pcm_latency=0;
     native.ended=native.decoder_error=native.transport_lost=false;
     native.start_seek=0;native.message[0]=0;
     return true;
@@ -94,6 +95,10 @@ static void decoder_event(const char *line){
     cJSON *tail=cJSON_GetObjectItem(j,"tailReady");
     if(cJSON_IsBool(tail))native.tail_ready=cJSON_IsTrue(tail);
     if(cJSON_IsTrue(cJSON_GetObjectItem(j,"transportError")))native.transport_lost=true;
+    if(cJSON_IsNumber(cJSON_GetObjectItem(j,"pcmBufferMs"))){
+        native.pcm_buffer_ms=nint(j,"pcmBufferMs");native.pcm_xruns=nint(j,"pcmXruns");
+        native.pcm_suspends=nint(j,"pcmSuspends");native.pcm_latency=nint(j,"pcmLatency")==1;
+    }
     if(nint(j,"sourceRate")>0){
         native.source_rate=nint(j,"sourceRate");native.source_bits=nint(j,"sourceBits");
         native.source_channels=nint(j,"sourceChannels");native.output_bits=nint(j,"outputBits");

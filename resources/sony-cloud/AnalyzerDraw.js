@@ -45,21 +45,18 @@ function mask(c,mono){
 }
 // Two copies of the same ring let a clipped viewport scroll without
 // Canvas pixel readback (unreliable on older Qt software renderers).
-function history(c,frames,advance,offset){
+function history(c,frames,advance,offset,latest){
  var limit=Math.max(1,advance);
  for(var row=0;row<limit;row++){
   var y=(offset+row)%80;
   c.clearRect(0,y,218,1);c.clearRect(0,y+80,218,1);
-  var data=frames[frames.length-row-1];
-  if(!data)continue;
-  var arr=data.water||data.mono||data.left;
-  if(!arr)continue;
-  var w=218/arr.length;
-  for(var j=0;j<arr.length;j++){
-   var v=data.mono?arr[j]:energy(arr[j]);
-   if(v<.03)continue;
-   var level=Math.min(255,Math.round(v*v*350));
-   c.fillStyle=v>.87?red:"rgb("+level+","+level+","+level+")";
+  var data=latest>=row?frames[(latest-row)%80]:null;
+  if(!data||!data.count)continue;
+  var w=218/data.count;
+  for(var j=0;j<data.count;j++){
+   var level=data.bins[j];
+   if(!level)continue;
+   c.fillStyle=level===255?red:"rgb("+level+","+level+","+level+")";
    c.fillRect(Math.floor(j*w),y,Math.ceil(w),1);
    c.fillRect(Math.floor(j*w),y+80,Math.ceil(w),1);
   }

@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -98,7 +99,31 @@ static int restore_control(unsigned row){
  if(snd_ctl_elem_write(ctl,saved[row].value)<0||snd_ctl_elem_read(ctl,saved[row].value)<0)return -1;
  return mixer_value(saved[row].value,type)==expected?0:-1;
 }
+/* Scope latency requests to the wired PCM lifetime. The kernel releases the
+ * descriptor even if the decoder dies. No hotplug or governor writes. */
+static int wired_qos=-1;
+static void wired_release(void){
+ if(wired_qos>=0){close(wired_qos);wired_qos=-1;}
+}
+static void wired_acquire(void){
+ if(wired_qos>=0)return;
+ int fd=open("/dev/cpu_dma_latency",O_WRONLY|O_CLOEXEC|O_NOFOLLOW);
+ if(fd<0)return;
+ struct stat st;int32_t usec=1000;
+ if(fstat(fd,&st)||!S_ISCHR(st.st_mode)||write(fd,&usec,sizeof(usec))!=sizeof(usec)){close(fd);return;}
+ wired_qos=fd;
+}
+static void wired_drop(void){
+ if(pcm){snd_pcm_drop(pcm);wired_release();}
+}
+static void wired_report(void);
+#include "wired_pcm.h"
+static void wired_report(void){
+ printf("{\"pcmBufferMs\":%u,\"pcmXruns\":%u,\"pcmSuspends\":%u,\"pcmLatency\":%d}\n",
+        wired.buffer_ms,wired.xruns,wired.suspends,wired_qos>=0);
+}
 static int restore(void){
+ wired_release();
  int result=mixer_error?-1:0;
  bt_close();
  if(pcm){snd_pcm_drop(pcm);snd_pcm_close(pcm);pcm=NULL;}
@@ -116,7 +141,20 @@ static int restore(void){
 static int open_pcm_format(int rate,int channels,snd_pcm_format_t format){
  int opened=snd_pcm_open(&pcm,"hw:0,0",SND_PCM_STREAM_PLAYBACK,SND_PCM_NONBLOCK);if(opened<0){fprintf(stderr,"PCM open: %s\n",snd_strerror(opened));return -1;}
  /* Raw hardware, no external ALSA plugin or default-device dependency. */
- int r=snd_pcm_set_params(pcm,format,SND_PCM_ACCESS_RW_INTERLEAVED,channels,rate,0,120000);
+ /* Give the PCM writer an extra scheduling margin when Sony parks a CPU.
+  * Preserve native sample format/rate and fall back on limited hardware. */
+ int r=snd_pcm_set_params(pcm,format,SND_PCM_ACCESS_RW_INTERLEAVED,channels,rate,0,240000);
+ if(r<0)r=snd_pcm_set_params(pcm,format,SND_PCM_ACCESS_RW_INTERLEAVED,channels,rate,0,120000);
+ if(r>=0){
+  snd_pcm_uframes_t size=0,period=0;
+  wired.rate=rate;wired.channels=channels;wired.bytes=format==SND_PCM_FORMAT_S16_LE?2:4;
+  wired.fade=(unsigned)rate*6/1000;wired.progress=wired.fade;
+  if(snd_pcm_get_params(pcm,&size,&period)==0)wired.buffer_ms=(uint64_t)size*1000/rate;
+  /* CFS only, never FIFO. This process exits with its one track. */
+  errno=0;int priority=getpriority(PRIO_PROCESS,0);
+  if(!errno&&priority>-8)(void)setpriority(PRIO_PROCESS,0,-8);
+  wired_acquire();wired_report();
+ }
  if(r<0){fprintf(stderr,"PCM params: %s (%d Hz, %d channels)\n",snd_strerror(r),rate,channels);snd_pcm_close(pcm);pcm=NULL;}return r;
 }
 static int available(const char *path,unsigned long *bytes,unsigned long *total){
@@ -158,11 +196,11 @@ int main(int argc,char **argv){
    if(c=='\n'){
     command[commands]=0;commands=0;long n;
     if(!strcmp(command,"stop")){stopping=1;break;}
-    if(sscanf(command,"pause %ld",&n)==1){paused=n!=0;if(pcm)snd_pcm_drop(pcm);if(bluetooth)bt_close();}
+    if(sscanf(command,"pause %ld",&n)==1){paused=n!=0;wired_drop();if(bluetooth)bt_close();}
     else if(sscanf(command,"volume %ld",&n)==1 && n>=0&&n<=120)player_volume((int)n);
     else if(sscanf(command,"seek %ld",&n)==1&&n>=0&&n<=86400000){
      az_epoch++;
-     seek_ms=n;seek_pending=true;buffered=0;kbps=0;refill=false;mp3dec_init(&decoder);if(pcm)snd_pcm_drop(pcm);if(bluetooth)bt_close();
+     seek_ms=n;seek_pending=true;buffered=0;kbps=0;refill=false;mp3dec_init(&decoder);wired_drop();if(bluetooth)bt_close();
     }
    }else if(commands<sizeof(command)-1)command[commands++]=c;else{stopping=1;break;}
   }
@@ -216,15 +254,10 @@ int main(int argc,char **argv){
    int n=pan_bluetooth?pan_bt_write(output,frames,channels,rate,volume):bt_write(output,frames,channels,rate,volume);if(n<0){if(!stopping)puts("{\"transportError\":true}");failed=!stopping;break;}samples+=n;continue;
   }
   if(!pcm){if(route()<0||open_pcm_format(rate,channels,SND_PCM_FORMAT_S16_LE)<0){failed=1;break;}}
-  if(snd_pcm_state(pcm)==SND_PCM_STATE_SETUP)snd_pcm_prepare(pcm);
-  int written=0;
-  while(written<frames&&!stopping){
-   snd_pcm_sframes_t n=snd_pcm_writei(pcm,output+written*channels,frames-written);
-   if(n>0){written+=n;samples+=n;}
-   else if(n==-EAGAIN){snd_pcm_wait(pcm,20);}
-   else if(n==-EPIPE||n==-ESTRPIPE){az_drops++;if(snd_pcm_recover(pcm,n,1)<0){failed=1;stopping=1;}}
-   else {failed=1;stopping=1;}
-  }
+  if(snd_pcm_state(pcm)==SND_PCM_STATE_SETUP)wired_acquire();
+  int written=wired_write(output,(unsigned)frames);
+  if(written<0){failed=1;break;}
+  samples+=(unsigned)written;
  }
  if(pcm&&!stopping&&!failed){uint64_t deadline=clock_ms()+500;while(!stopping&&clock_ms()<deadline){int r=snd_pcm_drain(pcm);if(r!=-EAGAIN)break;usleep(10000);}}
  close(fd);if(restore()<0)failed=1;printf("{\"ended\":true,\"error\":%s}\n",failed?"true":"false");return failed?1:0;

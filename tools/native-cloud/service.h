@@ -34,6 +34,9 @@ static cJSON*native_state(void){
  cJSON_AddStringToObject(j,"phoneName",phone_name);
  cJSON_AddStringToObject(j,"quality",native_quality());cJSON*q=native_source_info(native.stream_path,nstr(native_song(),"id"));if(q)cJSON_AddItemToObject(j,"sourceQuality",q);
  cJSON_AddNumberToObject(j,"sourceRate",native.source_rate);cJSON_AddNumberToObject(j,"sourceBits",native.source_bits);cJSON_AddNumberToObject(j,"sourceChannels",native.source_channels);cJSON_AddNumberToObject(j,"outputBits",native.output_bits);
+ cJSON_AddNumberToObject(j,"pcmBufferMs",native.pcm_buffer_ms);
+ cJSON_AddNumberToObject(j,"pcmXruns",native.pcm_xruns);cJSON_AddNumberToObject(j,"pcmSuspends",native.pcm_suspends);
+ cJSON_AddBoolToObject(j,"pcmLatency",native.player>0&&!native.paused&&native.pcm_latency);
  cJSON_AddBoolToObject(j,"active",native.active);cJSON_AddBoolToObject(j,"hold",native.hold);cJSON_AddBoolToObject(j,"busy",native.jobs[0].pid!=0||native.output_resume);cJSON_AddBoolToObject(j,"outputSwitching",native.output_resume);cJSON_AddBoolToObject(j,"audioReconnecting",native.output_resume&&native.reconnect_deadline!=0);
  cJSON_AddBoolToObject(j,"downloadRecovering",native.download_recovering);cJSON_AddNumberToObject(j,"downloadAttempt",native.download_attempt);
  cJSON_AddBoolToObject(j,"thumbnailBusy",native.jobs[4].pid!=0);cJSON_AddStringToObject(j,"thumbnailId",native.thumb_id);cJSON_AddNumberToObject(j,"thumbnailRevision",native.thumb_revision);

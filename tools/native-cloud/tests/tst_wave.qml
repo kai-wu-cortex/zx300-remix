@@ -102,6 +102,8 @@ Item {
    var w=item("WaveLibrary");mouseClick(item("WaveLayout"));wait(110);
    var left=item("WaveColumn0"),middle=item("WaveColumn1"),a=left.offset,b=middle.offset;
    wait(200);verify(left.offset>a&&middle.offset<b);verify(!app.sceneMoving);
+   w.screenOff=true;a=left.offset;b=middle.offset;wait(105);compare(left.offset,a);compare(middle.offset,b);
+   w.screenOff=false;
    mousePress(left,60,315);var held=left.offset;b=middle.offset;wait(110);
    compare(left.offset,held);verify(middle.offset<b);
    mouseMove(left,60,230,30);mouseMove(left,60,150,30);verify(app.sceneMoving);

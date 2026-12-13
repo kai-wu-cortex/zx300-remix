@@ -2,14 +2,27 @@
  * Consumer runs on the launcher thread. No PCM is stored in the filesystem.
  * Age, generation and sequence checks prevent a queued prior track appearing.
  */
+#include <stdbool.h>
 #include "analyzer_dsp.h"
 static struct az_meter az;
 static struct az_packet az_last;
 static uint64_t az_until,az_seen,az_render;
 static unsigned az_seen_generation,az_series;
+/* Packet loss invalidates DSP integration but is not a track change. Keep
+ * the identity across short UI lease expirations without retaining PCM. */
+static unsigned az_source_generation,az_source_rate,az_source_epoch;
+static bool az_dark;
+static bool az_screen_off(void){
+    FILE *fp=fopen("/sys/class/leds/lcd-backlight/brightness","r");
+    if(!fp)return false;
+    int light=-1;
+    int n=fscanf(fp,"%d",&light);
+    fclose(fp);
+    return n==1&&light==0;
+}
 static void az_drain(void){
     uint64_t t=now();
-    if(az_generation!=az_seen_generation||t>=az_until||!native.active){
+    if(az_generation!=az_seen_generation||t>=az_until||!native.active||az_dark){
         if(az.rate){memset(&az,0,sizeof(az));memset(&az_last,0,sizeof(az_last));}
         az_seen_generation=az_generation;az_seen=az_render=az_until=0;
         return;
@@ -24,8 +37,12 @@ static void az_drain(void){
            (size_t)len!=offsetof(struct az_packet,data)+packet.frames*2*sizeof(int32_t))continue;
         uint64_t received=now();
         if(packet.sent_ms>received||received-packet.sent_ms>350)continue;
+        if(az_source_generation!=az_generation||az_source_rate!=packet.rate||az_source_epoch!=packet.epoch){
+            az_source_generation=az_generation;az_source_rate=packet.rate;az_source_epoch=packet.epoch;
+            az_series++;
+        }
         if(packet.rate!=az.rate||az_last.epoch!=packet.epoch||packet.seq!=az_last.seq+1){
-            az_init(&az,packet.rate);az_render=0;az_series++;
+            az_init(&az,packet.rate);az_render=0;
         }
         for(unsigned k=0;k<packet.frames;k++)
             az_push(&az,packet.data[2*k]/2147483648.f,packet.data[2*k+1]/2147483648.f,packet.channels);
@@ -71,8 +88,9 @@ static char *az_health(void){
     static int mode;
     FILE *fp=fopen("/proc/meminfo","r");
     if(fp){mode=az_pressure(mode,az_available(fp));fclose(fp);}
+    az_dark=az_screen_off();
     char reply[80];
-    snprintf(reply,sizeof(reply),"{\"pressure\":%d,\"cpu\":%d}",mode,az_cpu());
+    snprintf(reply,sizeof(reply),"{\"pressure\":%d,\"cpu\":%d%s}",mode,az_cpu(),az_dark?",\"dark\":true":"");
     return strdup(reply);
 }
 /* No per-bin cJSON nodes. Only bounded internally generated integers. */
@@ -88,8 +106,9 @@ static void az_array(cJSON *j,const char *key,const int *values,unsigned count){
 }
 enum az_view {AZ_ALL,AZ_SPECTRUM,AZ_STEREO,AZ_SIGNAL};
 static char *az_view_report(enum az_view page){
-    if(!native.active||az_fd<0||native.player<=0||native.paused||native.buffering||native.waiting||
+    if(!native.active||az_fd<0||native.player<=0||native.waiting||
        (native.session.pending&(1u<<PB_SEEK)))return strdup("{\"live\":false}");
+    if(native.paused||native.buffering||az_dark)return strdup("{\"live\":false,\"gap\":true}");
     az_drain();uint64_t t=now();
     if(!az_until){
         /* Discard datagrams left at lease expiry before requesting a fresh window. */
@@ -98,7 +117,7 @@ static char *az_view_report(enum az_view page){
     }
     az_until=t+550;
     (void)send(az_fd,&az_until,sizeof(az_until),MSG_DONTWAIT|MSG_NOSIGNAL);
-    if(!az_seen||t-az_seen>350||az.filled<AZ_N)return strdup("{\"live\":false}");
+    if(!az_seen||az_seen>t||t-az_seen>350||az.filled<AZ_N)return strdup("{\"live\":false,\"gap\":true}");
     if(!az_render||t-az_render>=40){az_snapshot(&az);az_render=t;}
     cJSON *j=cJSON_CreateObject();if(!j)return NULL;
     cJSON_AddBoolToObject(j,"live",1);

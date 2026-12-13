@@ -128,7 +128,8 @@ int main(void){
     tick+=2100;missing=0;native_playback_tick();
     assert(reconnects==1&&native.player==43&&descriptors==2);
     assert(!strcmp(command,"seek 42000\npause 0\n"));
-    incoming="{\"elapsed\":44000}\n{\"end";native_playback_tick();
+    incoming="{\"pcmBufferMs\":240,\"pcmXruns\":2,\"pcmSuspends\":1,\"pcmLatency\":1}\n{\"elapsed\":44000}\n{\"end";native_playback_tick();
+    assert(native.pcm_buffer_ms==240&&native.pcm_xruns==2&&native.pcm_suspends==1&&native.pcm_latency);
     assert(native.elapsed==44000);
     native_suspend_output();assert(!descriptors&&native.output_resume&&native_playback_wake);
     pan=true;native_playback_tick();assert(descriptors==2&&native.player==43);

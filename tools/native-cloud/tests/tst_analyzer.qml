@@ -80,7 +80,8 @@ Item {
    compare(v.history.length,80);compare(v.traces.length,4);compare(v.trend.length,87);
    v.accept(dataPoint(101));wait(40);
    var next=dataPoint(1);next.series=2;v.accept(next);compare(v.history.length,1);
-   v.reply(503,"");verify(!v.live);compare(v.history.length,0);compare(v.value(0),"--");
+   v.reply(503,"");verify(!v.live);compare(v.history.length,1);compare(v.value(0),"--");
+   v.seen=Date.now()-10001;v.reply(503,"");compare(v.history.length,0);
    app.visible=false;verify(!app.analysisOpen);
   }
   function test_waterfall_keeps_rows(){
@@ -97,14 +98,41 @@ Item {
   function test_sample_clock(){
    app.openAnalyzer(null);var v=panel(),d=dataPoint(1);d.stamp=4000;v.accept(d);wait(50);
    d=dataPoint(2);d.stamp=4375;v.accept(d);wait(50);
-   compare(v.history.length,4);compare(v.advance,3);verify(!v.history[1].left);
+   compare(v.history.length,4);compare(v.advance,3);verify(!v.history[1]||!v.history[1].count);
    d=dataPoint(3);d.stamp=4410;v.accept(d);compare(v.history.length,4);
+  }
+  function test_waterfall_wrap_and_gap(){
+   app.openAnalyzer(null);var v=panel(),d,i;
+   function row(i){
+    var a=dataPoint(i);a.stamp=2000+125*i;a.water=[-15,-15];return a;
+   }
+   v.accept(row(0));var slot=v.history[0],bins=slot.bins,gen=v.generation;
+   for(i=1;i<=240;i++)v.accept(row(i));
+   wait(120);
+   compare(v.history.length,80);compare(v.historyRow,240);verify(v.history[0]===slot&&slot.bins===bins);
+   var image=grabImage(v);verify(image.red(120,376)>100&&image.red(120,532)>100);
+   v.accept({live:false,gap:true});verify(!v.live);compare(v.history.length,80);
+   v.accept(row(243));wait(90);compare(v.generation,gen);compare(v.advance,3);
+   image=grabImage(v);verify(image.red(120,376)>100&&image.red(120,386)>100);
+   compare(v.history[1].count,0);compare(v.history[2].count,0);
+   verify(image.red(120,378)<30&&image.red(120,380)<30,"missing rows "+image.red(120,378)+"/"+image.red(120,380));
+   for(i=244;i<400;i++)v.accept(row(i));
+   wait(100);compare(v.history.length,80);
+   image=grabImage(v);verify(image.red(120,376)>100&&image.red(120,532)>100);
+   v.accept({live:false});compare(v.history.length,0);
+  }
+  function test_screen_sleep(){
+   app.openAnalyzer(null);var v=panel();v.accept(dataPoint(1));
+   v.healthReply(200,'{"pressure":0,"dark":true}');wait(50);verify(v.suspended);
+   verify(!findChild(v,"AnalyzerMetric0"));v.accept(dataPoint(2));compare(v.sample.seq,1);
+   v.healthReply(200,'{"pressure":0}');v.accept(dataPoint(3));wait(60);
+   verify(!v.suspended);compare(v.sample.seq,3);
   }
   function test_pressure_recovery(){
    app.openAnalyzer(null);var v=panel();v.accept(dataPoint(1));
-   v.healthReply(200,'{"pressure":1}');compare(v.history.length,0);
+   v.healthReply(200,'{"pressure":1}');compare(v.history.length,1);
    for(var i=0;i<40;i++)v.accept(dataPoint(i));
-   compare(v.traces.length,1);compare(v.history.length,0);
+   compare(v.traces.length,1);compare(v.history.length,1);
    v.healthReply(200,'{"pressure":2}');verify(v.suspended);verify(!v.live);
    wait(50);verify(!findChild(v,"AnalyzerMetric0"));
    v.accept(dataPoint(4));verify(!v.live);

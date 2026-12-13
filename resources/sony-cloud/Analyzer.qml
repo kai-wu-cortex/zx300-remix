@@ -26,6 +26,7 @@ Rectangle {
  property int generation:0
  property bool busy:false
  property bool probing:false
+ property bool screenOff:false
  property bool gpuFailed:false
  property int pressure:0
  property bool admitted:!host||!host.api
@@ -35,7 +36,7 @@ Rectangle {
  property real drag:0
  property int lastTab:-1
  property real lastStamp:0
- readonly property bool suspended:pressure===2||!admitted
+ readonly property bool suspended:pressure===2||!admitted||screenOff
  readonly property bool compact:pressure>0
  readonly property int cadence:compact?125:tab===2?125:sony?33:66
  function probe(){
@@ -47,12 +48,13 @@ Rectangle {
   var d={};
   if(code===200&&text.length<160){try{d=JSON.parse(text)||{};}catch(e){}}
   if(d.pressure===0||d.pressure===1||d.pressure===2){
-   pressure=d.pressure;admitted=true;
+   screenOff=d.dark===true;pressure=d.pressure;admitted=true;
    if(d.cpu>=0&&d.cpu<=100)systemCpu=d.cpu;
   }else if(pressure<2){pressure=1;admitted=true;}
  }
  onPressureChanged:{
-  if(pressure>0){slide.stop();transitionPhase=1;drag=0;enlarged=false;clear();sample=({});revision++;}
+  if(pressure>0){slide.stop();transitionPhase=1;drag=0;enlarged=false;traces=[];}
+  if(pressure===2){clear();sample=({});revision++;}
  }
  Timer {interval:1000;repeat:true;running:instrument.visible&&!!instrument.host&&!!instrument.host.api;triggeredOnStart:true;onTriggered:instrument.probe()}
  property real seen:0
@@ -105,16 +107,42 @@ Rectangle {
  function clear(){
   history=[];historyStart=-1;historyRow=-1;advance=0;traces=[];trend=[];peaks=[];generation++;seen=0;lastStamp=0;lastTab=-1;
  }
+ // One byte per displayed bin, one slot per visible row. A gap invalidates
+ // only the expired slots; never keep references to old response arrays.
+ function writeRow(row,values,mono){
+  advance=Math.min(80,row-historyRow);
+  for(var k=row-advance+1;k<=row;k++){
+   var old=history[k%80];
+   if(old)old.count=0;
+  }
+  var slot=row%80,line=history[slot];
+  if(!line){
+   line={count:0,bins:typeof Uint8Array==="function"?new Uint8Array(218):new Array(218)};
+   history[slot]=line;
+  }
+  line.count=values.length;
+  for(var j=0;j<line.count;j++){
+   var e=mono?values[j]:Plot.energy(values[j]);
+   line.bins[j]=e>.87?255:Math.min(254,Math.round(e*e*350));
+  }
+  historyRow=row;
+ }
+ function gap(){
+  if(!live&&!history.length)return;
+  if(Date.now()-seen>=10000){clear();sample=({});revision++;return;}
+  if(live){sample={live:false,series:sample.series};traces=[];peaks=[];revision++;}
+ }
  function accept(d){
   if(hold||suspended||!visible||!d)return;
   if((d.left&&d.left.length>64)||(d.right&&d.right.length>64)||(d.water&&d.water.length>218)||
      (d.trace&&d.trace.length>320)||(d.mono&&d.mono.length!==12))return;
+  if(!d.live&&d.gap){gap();return;}
   if(d.series!==sample.series)clear();
   if(!d.live){
    if(live&&lastTab!==-1)clear();
    sample=d;revision++;return;
   }
-  if(tab===lastTab&&d.seq!==undefined&&sample.seq===d.seq){if(Date.now()-seen>650){clear();sample=({});revision++;}return;}
+  if(tab===lastTab&&d.seq!==undefined&&sample.seq===d.seq){if(Date.now()-seen>650)gap();return;}
   seen=Date.now();lastTab=tab;
   var stamp=typeof d.stamp==="number"?d.stamp:seen;
   var decay=Math.min(1,Math.max(0,stamp-lastStamp)*.00036);
@@ -129,11 +157,7 @@ Rectangle {
     if(historyStart<0)historyStart=d.stamp;
     row=Math.max(historyRow,Math.round((d.stamp-historyStart)/125));
    }
-   advance=Math.min(80,row-historyRow);
-   for(i=0;i<advance;i++)history.push({});
-   if(history.length>80)history.splice(0,history.length-80);
-   history[history.length-1]={water:d.water||null,left:d.water?null:(d.left||null),mono:d.mono||null};
-   historyRow=row;
+   writeRow(row,d.water||src,!!d.mono);
   }
   if(d.trace){traces.push(d.trace);if(traces.length>(compact?1:4))traces.shift();}
   if(typeof d.buffer==="number"){trend.push(d.buffer);if(trend.length>87)trend.shift();}
@@ -150,7 +174,7 @@ Rectangle {
   busy=false;
   if(hold||!visible||suspended||(page!==undefined&&page!==tab))return;
   if(code===200&&text.length<=8192){try{accept(JSON.parse(text));return;}catch(e){}}
-  accept({live:false});
+  gap();
  }
  function closeView(){if(enlarged)enlarged=false;else dismissed();}
  function switchTab(n){
@@ -366,17 +390,23 @@ Rectangle {
     sourceComponent:Component {Item {
     Canvas {
      renderStrategy:Canvas.Threaded
-     width:218;height:160;y:-2*offset;transformOrigin:Item.TopLeft;scale:2
+     width:218;height:160;smooth:false;y:-2*offset;transformOrigin:Item.TopLeft;scale:2
      property int rev:instrument.revision
      property int epoch:-1
      property int offset:0
      property int lastRow:-1
-     onRevChanged:if(epoch!==instrument.generation||lastRow!==instrument.historyRow)requestPaint()
+     property bool inFlight:false
+     function schedule(){
+      if(!inFlight&&(epoch!==instrument.generation||lastRow!==instrument.historyRow))requestPaint();
+     }
+     onRevChanged:schedule()
+     onPainted:{inFlight=false;schedule();}
      onPaint:{
+      inFlight=true;
       var step=epoch===instrument.generation?Math.min(80,instrument.historyRow-lastRow):80;
       lastRow=instrument.historyRow;
       offset=(offset+80-step)%80;
-      Plot.history(getContext("2d"),instrument.history,step,offset);
+      Plot.history(getContext("2d"),instrument.history,step,offset,lastRow);
       epoch=instrument.generation;
      }
     }
