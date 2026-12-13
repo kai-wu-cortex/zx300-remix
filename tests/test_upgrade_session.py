@@ -21,30 +21,36 @@ class UpgradeSession(unittest.TestCase):
     def shell(self, cmd):
         self.calls.append(cmd)
         return {session.INVENTORY: self.inventory, session.SUSPEND: "",
-                session.RESTORE: "accepted", "cat /proc/sys/kernel/random/boot_id": "current"}[cmd]
+                "cat /proc/sys/kernel/random/boot_id": "current"}[cmd]
 
-    def resume(self, *states):
-        self.status.update(network="", panOwned=False, panAudioStatus="")
-        readings = iter([self.status, *[dict(self.status, **s) for s in states]])
-        return session.restore_verified(self.shell, lambda: next(readings), self.before,
-                                        self.proof, samples=len(states), sleep=lambda _: None)
+    def check(self):
+        return session.check_verified(self.shell, lambda: self.status, self.before, self.proof)
 
-    def test_combined_handoff_is_private_and_needs_both_links(self):
+    def test_post_upgrade_only_reads_inventory_even_when_previously_connected(self):
         session.suspend(self.shell, self.status, self.before)
-        connected = dict(network="connected", panOwned=True)
-        report = self.resume(connected, dict(connected, panAudioStatus="ready"))
-        self.assertEqual(report, dict(action="connected", preferencesRetained=True,
-                                      hotspot=True, headset=True))
-        self.assertNotIn("private", str((report, self.before)))
         self.assertEqual(self.calls.count(session.SUSPEND), 1)
-        self.assertEqual(self.calls.count(session.RESTORE), 1)
-        self.assertNotIn(" disconnect", str(self.calls))
+        self.status.update(network="", panOwned=False, panAudioStatus="")
+        self.calls.clear()
+        report = self.check()
+        self.assertEqual(report, dict(preferencesRetained=True, hotspot=False, headset=False))
+        self.assertNotIn("private", str((report, self.before)))
+        self.assertEqual(self.calls, ["cat /proc/sys/kernel/random/boot_id", session.INVENTORY])
 
-    def test_started_is_not_confirmed(self):
-        result = self.resume(dict(network="connected", panOwned=True, panAudioStatus="reconnecting"))
+    def test_report_observes_existing_connections_without_starting_them(self):
+        self.status.update(panAudioStatus="reconnecting")
+        result = self.check()
         self.assertTrue(result["hotspot"])
         self.assertFalse(result["headset"])
-        self.assertEqual(result["action"], "unconfirmed")
+        self.status.update(panAudioStatus="ready")
+        self.assertTrue(self.check()["headset"])
+
+    def test_online_without_autoconnect_does_not_require_reconnect(self):
+        self.status.update(autoConnect=False, audioOutput="wired")
+        self.before = session.snapshot(self.shell, self.status)
+        session.suspend(self.shell, self.status, self.before)
+        self.status.update(network="disconnected", panOwned=False)
+        session.verify_paused(self.shell, self.status, self.before)
+        self.assertTrue(self.check()["preferencesRetained"])
 
     def test_paused_snapshot_requires_unchanged_login_and_bonds(self):
         with self.assertRaises(RuntimeError):
@@ -61,9 +67,8 @@ class UpgradeSession(unittest.TestCase):
             self.status.update(audioOutput=mode, autoConnect=auto, network="", panOwned=False)
             self.before = session.snapshot(self.shell, self.status)
             session.suspend(self.shell, self.status, self.before)
-            self.assertEqual(self.resume()["action"], "no-previous-pan")
+            self.assertTrue(self.check()["preferencesRetained"])
         self.assertNotIn(session.SUSPEND, self.calls)
-        self.assertNotIn(session.RESTORE, self.calls)
 
     def test_wait_for_verified_current_boot_and_unchanged_preferences(self):
         for key, value in [("boot", "previous"), ("receipt", "pending"),
@@ -71,14 +76,13 @@ class UpgradeSession(unittest.TestCase):
             original = self.proof[key]
             self.proof[key] = value
             with self.assertRaises(RuntimeError):
-                self.resume()
+                self.check()
             self.proof[key] = original
         self.inventory = "0 1 1 1"
-        self.assertFalse(self.resume()["preferencesRetained"])
+        self.assertFalse(self.check()["preferencesRetained"])
         self.inventory = "1 1 1 1"
         self.status["autoConnect"] = False
-        self.assertFalse(self.resume()["preferencesRetained"])
-        self.assertNotIn(session.RESTORE, self.calls)
+        self.assertFalse(self.check()["preferencesRetained"])
 
     def test_no_interruption_if_user_returns(self):
         for extra in [dict(active=True), dict(busy=True), dict(player={"running": True}),
@@ -86,8 +90,7 @@ class UpgradeSession(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 session.suspend(self.shell, dict(self.status, **extra), self.before)
         self.status["active"] = True
-        self.assertEqual(self.resume()["action"], "already-managed")
-        self.assertNotIn(session.RESTORE, self.calls)
+        self.assertTrue(self.check()["preferencesRetained"])
         self.assertNotIn(session.SUSPEND, self.calls)
 
 
