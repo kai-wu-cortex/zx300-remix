@@ -52,6 +52,7 @@ jobs:
       - name: Set up pinned compiler for Sony-window fixtures
         shell: powershell
         run: |
+          $ProgressPreference = 'SilentlyContinue'
           $archive = Join-Path $env:RUNNER_TEMP 'zig-0.14.1.zip'
           $toolRoot = Join-Path $env:RUNNER_TEMP 'zx300-zig'
           Invoke-WebRequest -Uri 'https://ziglang.org/download/0.14.1/zig-x86_64-windows-0.14.1.zip' -OutFile $archive
