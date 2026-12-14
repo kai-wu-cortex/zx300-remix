@@ -22,6 +22,7 @@ from remix_release import transition, version
 # supplied by a player, a saved record or an editable version string.
 TRUSTED_SOURCES = {
     '0.5.8': '9fbdadbaa943d4cffbacd326c2e69be87feed377cf2ac74cbea57f107e173ecf',
+    '1.0.0': 'e197a996750b9a18aae27ef3c2564ec12bd6f6832780b4d1355b0ffe626b4115',
 }
 PROFILE_FIELDS = {
     'id', 'device_sha256', 'usb_serial_sha256', 'model_id',
@@ -93,12 +94,15 @@ def _changes(before, after):
     return rows
 
 
-def build_upgrade(previous, bundle, directory, ident, history_sha256, target):
-    """Return native metadata, or None for the already verified same version.
+def build_upgrade(previous, bundle, directory, ident, history_sha256, target, *, repair=False):
+    """Return native metadata, or None for a same-version check by default.
 
+    Explicit same-version repair renews the completion files and transaction.
+    Verified identical application files are reused by the native engine.
     Directory must be a fresh destination. Never update an existing operation
     or auto-resume a transfer. The temporary full archive stays on the PC.
     """
+    need(type(repair) is bool)
     record = deepcopy(verify_previous(previous))
     p = record['profile']
     need(target == contract.TARGET, '目标版本与当前安装程序不符')
@@ -110,13 +114,16 @@ def build_upgrade(previous, bundle, directory, ident, history_sha256, target):
     _inventory(files, contract.INVENTORY)
     if record['version'] == target:
         need(record['files'] == files)
-        return None
-    need(version(record['version']) < version(target))
+        if not repair:
+            return None
+    else:
+        need(not repair, '同版本重装仅适用于已核验的当前版本')
+        need(version(record['version']) < version(target))
     need(token(ident, 16) != p['id'], '升级事务编号已使用')
     prior = record['prior']
     profile = dict(p, id=ident, superseded_upg_sha256=prior['upg'],
                    release={'from': record['version'], 'to': target, 'prior': prior})
-    need(transition(profile) == 'upgrade')
+    need(transition(profile) == ('repair' if repair else 'upgrade'))
     rows = _changes(record['files'], files)
     destination = Path(directory).absolute()
     need(not destination.exists() and not destination.is_symlink(), '保留已有升级目录')

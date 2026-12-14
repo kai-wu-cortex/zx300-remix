@@ -29,6 +29,7 @@ SOURCES = (
     'LICENSES/GPL-2.0.txt',
     'LICENSES/WINDOWS-RUNTIME.md',
     'installer/portable_host.py',
+    'installer/portable_factory.py',
     'installer/portable_contract.py',
     'installer/portable_player.py',
     'installer/portable_commit.py',

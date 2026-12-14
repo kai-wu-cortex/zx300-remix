@@ -13,9 +13,9 @@ from restore_evidence import BOOT, SYSTEM, OFFICIAL
 from native_recovery import HISTORY_NATIVE
 from remix_release import evidence, transition
 
-TARGET = '1.0.0'
-BUNDLE = '57d9e923c80d4e254ffcc8f17d94aaba91df2e7c4fd216e905c4d6dbc7f8fbf9'
-INVENTORY = 'e197a996750b9a18aae27ef3c2564ec12bd6f6832780b4d1355b0ffe626b4115'
+TARGET = '1.1.0'
+BUNDLE = 'bac2be93a47043d31304233e5b881e506467d42abacddc39a52a0b830be3afd2'
+INVENTORY = '9c5a59879184247941e28449ba58e043c7cbef0fa999ea407cede3557991bf6d'
 CHECKS = 'system/vendor/rockbox-zx300/firmware-checksums.sha256'
 MODEL = '0x23000004'
 MIB = 1024 ** 2
@@ -114,6 +114,71 @@ def history_command(restore_root, new_tx):
 def hash_guard(path, digest):
     need(re.fullmatch(r'/[A-Za-z0-9_./@-]+',path) and '..' not in path)
     return 'test "$($B sha256sum '+path+' | $B cut -d " " -f1)" = '+token(digest)
+
+
+SONY_ORIGINALS = {
+    APP: STOCK[APP],
+    '/system/vendor/sony/plugins/platforms/libqeglfs.so':STOCK['/system/vendor/sony/plugins/platforms/libqeglfs.so'],
+    '/system/vendor/sony/lib/libTunerPlayerService.so':'e7e0937b20cf984027f9b4794222b492364007bc9f344f3b52e15ada936ea8b9',
+    '/system/vendor/sony/lib/libAudioAnalyzerService.so':'6a7dfb2fa5aaa8d1556877b6b7e8c12f7486e0923531bdb3511814d050589839',
+}
+
+
+def factory_guards(source):
+    """Validate pristine stock while /data and /system are mounted read-only.
+
+    The USB scan cannot attest private history, interface bytes or battery.
+    Abort before the existing bootstrap is allowed to modify the system.
+    """
+    need(set(source)=={'id','nonce','device_sha256','usb_serial_sha256','policy','model_id'})
+    need(source['model_id']==MODEL and source['policy'] in ('full','explicit-skip'))
+    token(source['device_sha256'])
+    token(source['usb_serial_sha256'])
+    tx='/contents/ZX300-FIRST-'+token(source['id'],16)
+    challenge=token(source['nonce'])
+    checks=[
+        LOCK,
+        'test "$(/bin/nvpflag -x fup)" = 0x70555766',
+        'test "$(/bin/nvpstr ufn)" = NW_WM_FW',
+        'test -z "$($B pidof HgrmMediaPlayerApp || true)"',
+        'capacity=$($B cat /sys/class/power_supply/battery/capacity)',
+        'test "$capacity" -ge 50','test "$capacity" -le 100',
+        'test "$($B cat /sys/class/block/mmcblk0p19/size)" = 1638400',
+        'test "$($B cat /sys/class/block/mmcblk0p8/size)" = 32768',
+        'test "$($B cat /sys/class/block/mmcblk0p9/size)" = 32768',
+        'test "$($B readlink /emmc@android)" = /dev/block/mmcblk0p19',
+        'test "$($B readlink /emmc@bootimg)" = /dev/block/mmcblk0p8',
+        'test "$($B readlink /emmc@recovery)" = /dev/block/mmcblk0p9',
+        'test -f "$TX/challenge"', 'test ! -L "$TX/challenge"',
+        hash_guard(tx+'/challenge',sha(challenge.encode())),
+        'test -f /contents/.zx300-remix-setup-token','test ! -L /contents/.zx300-remix-setup-token',
+        hash_guard('/contents/.zx300-remix-setup-token',sha(challenge.encode())),
+        hash_guard('/emmc@bootimg',BOOT), hash_guard('/emmc@android',SYSTEM),
+        hash_guard('/system/xbin/busybox',BUSYBOX),
+        'for path in /data/zx300-* /data/rockbox-zx300 /data/wiliwili-zx300 /contents/RX* '
+        '/contents/ZX300-* /contents/.zx300-* /contents/RemixDev-* /contents/CFW '
+        '/contents/ZX300_REMIX_DISABLE /contents/.wiliwili-zx300 /contents/.astrapod-zx300 '
+        '/contents/NW_WM_FW.UPG.remix-part /system/vendor/sony/bin/ZX300NativeUI '
+        '/system/vendor/sony/lib/libprotobuf.so.32; do',
+        ' case "$path" in "$TX"|/contents/.zx300-native-update.lock|/contents/.zx300-remix-setup-token) continue;; esac',
+        ' test ! -e "$path"; test ! -L "$path"', 'done',
+        'for path in "$TX"/* "$TX"/.[!.]* "$TX"/..?*; do',
+        ' if test "$path" = "$TX/challenge" || test "$path" = "$TX/bootstrap.UPG"; then continue; fi',
+        ' test ! -e "$path"; test ! -L "$path"', 'done',
+        'test "$($B df -k /system | $B awk \'END{print $4}\')" -ge 196608',
+        'test "$($B df -k /data | $B awk \'END{print $4}\')" -ge 1024',
+        'test "$($B df -k /opt2 | $B awk \'END{print $4}\')" -ge 65536',
+    ]
+    for name,digest in sorted({**STOCK,**SONY_ORIGINALS}.items()):
+        checks.extend(['test -f '+name,'test ! -L '+name,hash_guard(name,digest)])
+    # Preserve the actual originals independently of the optional system image.
+    checks.extend(['$B mkdir "$TX/sony-before"',
+                   '(set -C; $B cat /proc/sys/kernel/random/boot_id > "$TX/first-boot-id")'])
+    for name,digest in SONY_ORIGINALS.items():
+        saved=tx+'/sony-before/'+name.split('/')[-1]
+        checks.extend(['$B cp '+name+' '+saved,hash_guard(saved,digest)])
+    checks.append('$B sync')
+    return checks
 
 
 def restore_guards(record, identity, full):

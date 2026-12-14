@@ -107,6 +107,46 @@ class PortableUpgrade(unittest.TestCase):
                 self.build(bundle=self.old, target='0.5.8', history_sha256='9'*64)
         self.assertFalse(self.out.exists())
 
+    def test_explicit_same_version_repair_roundtrips_and_retains_predecessor(self):
+        current = dict(source(self.target), version='0.5.9')
+        old = deepcopy(current)
+        self.assertIsNone(self.build(previous=current))
+        self.assertFalse(self.out.exists())
+        result = self.build(previous=current, repair=True)
+        self.assertEqual(current, old)
+        self.assertEqual(upgrade.native_recovery.verify_built_package(self.out), result)
+        raw = (self.out/'manifest.json').read_bytes()
+        self.assertEqual(result['manifest_sha256'], sha(raw))
+        self.assertEqual(result['superseded_upg_sha256'], old['prior']['upg'])
+        spec = json.loads(raw)
+        profile = spec['profile']
+        self.assertEqual(upgrade.transition(profile), 'repair')
+        self.assertEqual(profile['id'], IDENT)
+        self.assertEqual(profile['history_sha256'], HISTORY)
+        self.assertEqual(profile['release'], {'from': '0.5.9', 'to': '0.5.9', 'prior': old['prior']})
+        self.assertEqual({row['path'] for row in spec['files']}, set(self.target))
+        self.assertTrue(all(row['before'] == row['after'] for row in spec['files']))
+        active = upgrade.native_recovery.install_files(spec['files'])
+        self.assertEqual({row['path'] for row in active}, {VERIFIER, contract.CHECKS})
+        script = (self.out/'update.sh').read_text(encoding='utf-8')
+        self.assertIn('REQUEST=/contents/ZX300-Remix.request.' + IDENT, script)
+        self.assertIn('old=/contents/RX' + old['prior']['id'], script)
+        self.assertIn('archive=/data/zx300-remix-verified-' + old['prior']['id'], script)
+        with self.assertRaises(ValueError):
+            self.build(previous=current, repair=True)
+        self.assertEqual((self.out/'manifest.json').read_bytes(), raw)
+
+    def test_repair_fails_closed_for_unmatched_version_history_or_identity(self):
+        current = dict(source(self.target), version='0.5.9')
+        for change in ({'previous': self.source}, {'previous': dict(current, verified=False)},
+                       {'previous': dict(current, files=self.source['files'])},
+                       {'ident': current['prior']['id']}, {'history_sha256': '9'*64},
+                       {'target': '0.5.8'}, {'bundle': self.old},
+                       {'repair': 1}, {'repair': 'yes'}, {'repair': None}):
+            with self.subTest(change=next(iter(change))), self.assertRaises(ValueError):
+                self.build(**dict({'previous': current, 'repair': True}, **change))
+            self.assertFalse(self.out.exists())
+
     def test_untrusted_source_or_missing_proof(self):
         for scope, key, value in (
             ('', 'verified', 1), ('', 'version', '0.5.7'), ('', 'version', '0.6.0'),

@@ -8,7 +8,7 @@ from native_recovery import HISTORY_NATIVE
 from portable_contract import (APP, BOOT, CHECKS, LOCK, MODEL, RECOVERY, STOCK, SYSTEM, TARGET,
                                canonical, hash_guard, history_command, normal, need, sha, token)
 from portable_package import write_new
-from portable_player import audit_rx, basic, boot_only, unique
+from portable_player import audit_rx, basic, boot_only, unique, NoAdb, DiscoveryError
 from portable_deploy import deploy
 from portable_upgrade import verify_previous
 from remix_release import prior_guard
@@ -32,26 +32,39 @@ def private_backup(d,work):
     return mapping
 
 
-def wait_player(adb,device_hash,prior_boot,ready_path,timeout=720):
+def wait_player(adb,device_hash,prior_boot,ready_path,timeout=720,*,first=False,progress=None):
     import subprocess
+    if first:
+        import re
+        need(prior_boot is None and re.fullmatch(r'/contents/ZX300-FIRST-[a-f0-9]{16}/stage2-committed',ready_path))
+    ready=('test ! -e /data/zx300-remix-first\n' if first else 'test -f /data/zx300-remix-first/complete\n')
     end=time.monotonic()+timeout
     while time.monotonic()<end:
         try:
             d=unique(adb)
-            need(d.serial_digest==device_hash)
+            if d.serial_digest!=device_hash:
+                raise DiscoveryError('当前 ADB 设备与目标播放器不一致。')
+            if first and progress:
+                progress.title='已找到原播放器，正在等待首装引导回执…\n回到主界面后请关闭 USB 存储共享。'
             boot=d.shell('cat /proc/sys/kernel/random/boot_id',timeout=10)
             if boot!=prior_boot and d.shell(
-                    'test -f /data/zx300-remix-first/complete\n'
-                    'test -f '+ready_path+'\n'
+                    ready+'test -f '+ready_path+'\n'
                     'test "$(/bin/nvpflag -x fup)" = 0xFFFFFFFF\n'
                     'test "$(/bin/nvpflag -x fur)" = 0x4C504D43\n'
                     '$B grep -Eq "^/emmc@contents /contents vfat rw," /proc/mounts\n'
                     'test -z "$($B cat /sys/class/android_usb/android0/f_mass_storage/lun*/file)"\n'
                     'test -n "$($B pidof HgrmMediaPlayerApp)"\necho ready',10)=='ready':
                 return d
+        except DiscoveryError as exc:
+            if first and progress:
+                reason='正在等待 ADB 回连，若已进入主界面请检查驱动。' if isinstance(exc,NoAdb) else str(exc).split('。')[0]
+                progress.title=reason+'\n更新中请勿操作，回到主界面后请关闭共享。'
         except (OSError,ValueError,subprocess.SubprocessError):
             pass
         time.sleep(3)
+    if first:
+        raise ValueError('尚未核实首装引导。更新中请保持连接。已回主界面时请关闭共享并检查 ADB 驱动。'
+                         '保留原事务，不要再次执行 Sony 更新。仅在两阶段引导完成后才能继续应用部署。')
     raise ValueError('等待播放器回连超时。返回主界面后请关闭 USB 存储共享，保留事务，切勿再次启动更新。')
 
 
@@ -96,18 +109,26 @@ def complete_bootstrap(d,work,record,state,request,app_bundle,manifest,persist,
     backup='/contents/ZX300-Remix-Bootstrap-Backup/'+challenge
     p=record['profile']
     facts=basic(d)
-    need(facts['boot']!=state['boot'] and d.serial_digest==p['device_sha256'])
+    first=state['source']=='factory'
+    need(d.serial_digest==p['device_sha256'])
+    if first:
+        from portable_factory import inspect_bootstrap, save_originals
+        need(not resume and 'journal' not in record)
+        need(sha(canonical(record['receipt']))==p['installed_receipt_sha256'])
+        inspect_bootstrap(d,initial,state)
+    need(facts['boot']!=state['boot'])
     need(d.digest(initial+'/challenge')==sha(challenge.encode()))
     need(d.digest(initial+'/bootstrap.UPG')==state['upg'])
     need(d.digest(backup+'/boot-before.img')==BOOT)
-    history=history_command(record['journal']['remote'],initial)
-    if resume:
-        boot_only(d,ident,d.digest('/emmc@bootimg'))
-        # This new RX is fully accounted for separately. All previous RX
-        # entries still go through the original history and receipt checks.
-        history=history.replace('if test "$d" = '+initial,
-                                'if test "$d" = '+tx+' || test "$d" = '+initial)
-    need(sha(d.raw(history))==record['history_sha256'])
+    if not first:
+        history=history_command(record['journal']['remote'],initial)
+        if resume:
+            boot_only(d,ident,d.digest('/emmc@bootimg'))
+            # This new RX is fully accounted for separately. All previous RX
+            # entries still go through the original history and receipt checks.
+            history=history.replace('if test "$d" = '+initial,
+                                    'if test "$d" = '+tx+' || test "$d" = '+initial)
+        need(sha(d.raw(history))==record['history_sha256'])
     check_boot=r'''
 test -f "$FIRST/stage2-started"
 test -f "$FIRST/stage2-committed"
@@ -132,6 +153,15 @@ test "$($B head -c "$size" /emmc@bootimg | $B sha256sum | $B cut -d " " -f1)" = 
     need(boot!=BOOT)
     for path,h in normal(boot).items():
         need(d.digest(path)==h)
+    if first:
+        if state['policy']=='full':
+            need(d.digest(initial+'/system-before.img')==SYSTEM)
+        need(facts['free']>=state['application']+16*1024**2)
+        d.shell(LOCK+'\ntest ! -e '+arch+'\ntest ! -L '+arch+
+                '\ntest ! -e '+tx+'\ntest ! -L '+tx+'\ntest ! -e /data/zx300-remix-native')
+        if check_only:
+            return
+        save_originals(d,work,initial)
     if not resume:
         need(not check_only)
         d.pull(backup+'/boot-before.img',work/'stock-boot.img')
@@ -171,12 +201,18 @@ test "$($B head -c "$size" /emmc@bootimg | $B sha256sum | $B cut -d " " -f1)" = 
             '\n$B cmp '+name+' '+tx+'/request.txt\n$B sync')
     state.update(application_boot=facts['boot'],application_boot_sha=boot)
     persist('application-staging')
-    result=deploy(d,app_bundle,work,ident,STOCK[APP])
+    if first:
+        result=deploy(d,app_bundle,work,ident,STOCK[APP],first=record['receipt'])
+        need(d.digest('/data/zx300-remix-first/receipt.json')==p['installed_receipt_sha256'])
+        need(file_sha(work/'first-originals'/'receipt.json')==p['installed_receipt_sha256'])
+    else:
+        result=deploy(d,app_bundle,work,ident,STOCK[APP])
     need(result['state']=='committed' and result['files']==len(manifest['files']))
     persist('application-committed')
     # The old RXP1 follows the same verified handoff as a native upgrade.
     # Never overwrite it. Keep its old identity and backup bytes intact.
-    archive='/data/zx300-remix-verified-'+token(record['journal']['prior'],16)
+    if not first:
+        archive='/data/zx300-remix-verified-'+token(record['journal']['prior'],16)
     live='/data/zx300-remix-native'
     next_state='/data/zx300-remix-handoff-'+ident
     rows=[boot+'  '+tx+'/boot-before.img']
@@ -195,23 +231,32 @@ test "$($B head -c "$size" /emmc@bootimg | $B sha256sum | $B cut -d " " -f1)" = 
     sums='\n'.join(rows)+'\n'
     need(d.digest('/'+CHECKS)==checks and d.digest(tx+'/request.txt')==sha(request))
     d.shell('cd /\n$B sha256sum -c /'+CHECKS+' >/dev/null')
-    d.shell('TX='+tx+'\n'+prior_guard(p))
+    if first:
+        ownership=('test ! -e '+live+'\ntest ! -L '+live+'\n'
+                   'test -f /data/zx300-remix-first/complete\n'
+                   +hash_guard('/data/zx300-remix-first/receipt.json',p['installed_receipt_sha256']))
+        save_previous=''
+    else:
+        d.shell('TX='+tx+'\n'+prior_guard(p))
+        ownership=('test ! -e '+archive+'\ntest ! -L '+archive+'\n'
+                   +hash_guard(live+'/pending',sha(('RXP1\n{id}\n{nonce}\n{manifest}\n{checks}\n'.format(**p['release']['prior'])).encode())))
+        save_previous='$B mv '+live+' '+archive+'\n$B sync\n'
     now=basic(d)
     need(now['boot']==facts['boot'] and d.digest('/emmc@bootimg')==boot)
     persist('handoff-started')
     d.shell(LOCK+'\n'+
-        'test ! -e '+archive+'\ntest ! -L '+archive+'\ntest ! -e '+next_state+'\ntest ! -L '+next_state+
-        '\n'+hash_guard(live+'/pending',sha(('RXP1\n{id}\n{nonce}\n{manifest}\n{checks}\n'.format(**p['release']['prior'])).encode()))+
+        'test ! -e '+next_state+'\ntest ! -L '+next_state+'\n'+ownership+
         '\ntest "$($B cat '+tx+'/state)" = committed\numask 077\n$B mkdir '+next_state+
         '\n$B printf %s \''+boot+'\n\' > '+next_state+'/boot.sha256\n$B printf %s \''+sums+'\' > '+next_state+'/backups.sha256\n'
         '$B printf %s \''+pending+'\' > '+next_state+'/pending\n$B sync\n'+
         hash_guard(next_state+'/pending',sha(pending.encode()))+'\n'+
         hash_guard(next_state+'/backups.sha256',sha(sums.encode()))+'\n'+
         hash_guard(next_state+'/boot.sha256',sha((boot+'\n').encode()))+
-        '\n$B sha256sum -c '+next_state+'/backups.sha256 >/dev/null\n$B mv '+live+' '+archive+
-        '\n$B sync\n$B mv '+next_state+' '+live+'\n$B sync')
+        '\n$B sha256sum -c '+next_state+'/backups.sha256 >/dev/null\n'+save_previous+
+        'test ! -e '+live+'\ntest ! -L '+live+'\n$B mv '+next_state+' '+live+'\n$B sync')
     need(d.digest(live+'/pending')==sha(pending.encode()))
-    need(d.digest(archive+'/backups.sha256')==p['release']['prior']['backups'])
+    if not first:
+        need(d.digest(archive+'/backups.sha256')==p['release']['prior']['backups'])
     need(basic(d)['boot']==facts['boot'])
     persist('activation-intent')
     d.reboot()

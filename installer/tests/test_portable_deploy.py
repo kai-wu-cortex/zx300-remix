@@ -1,5 +1,6 @@
 """No USB. Exercise the generated transaction under a private test directory."""
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -23,6 +24,11 @@ OLD = b'original'
 CONFIG = b'name: Sony\ncommand: HgrmMediaPlayerApp\n'
 TARGET = CONFIG.replace(b'HgrmMediaPlayerApp', b'ZX300NativeUI')
 SH = shutil.which('sh') or 'C:/Program Files/Git/usr/bin/dash.exe'
+TAG = '20261214-120000-abcdef01'
+FIRST = dict(schema=2, transaction=TAG, model_id='0x23000004', device_sha256=SHA(b'player1'),
+             bundle_sha256=app.COMPACT_SHA, backup='/contents/ZX300-Remix-Backups/'+TAG,
+             originals={'wampy':SHA(OLD),'appcfg':SHA(CONFIG)})
+RAW = json.dumps(FIRST,sort_keys=True,separators=(',',':')).encode()
 
 
 def spec(data):
@@ -99,6 +105,34 @@ class Transport(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'backup digest mismatch'):
                 app._host_originals(Device(),fresh,SHA(b'changed'))
 
+    def test_new_receipt_canonical_bytes_and_host_originals(self):
+        with tempfile.TemporaryDirectory() as td, patch.object(layout,'WAMPY_SHA256',SHA(OLD)):
+            work = Path(td)
+            originals = work/'originals'
+            originals.mkdir()
+            (originals/'0').write_bytes(OLD)
+            (originals/'1').write_bytes(CONFIG)
+            raw = app._first_bytes(FIRST,SHA(CONFIG))
+            self.assertEqual(raw,RAW)
+            app._save_first(work,raw,SHA(CONFIG))
+            root = work/'first-originals'
+            self.assertEqual((root/'receipt.json').read_bytes(),RAW)
+            self.assertEqual((root/'wampy').read_bytes(),OLD)
+            self.assertEqual((root/'appcfg').read_bytes(),CONFIG)
+            self.assertEqual((root/'originals.sha256').read_bytes(),
+                             (SHA(OLD)+'  wampy\n'+SHA(CONFIG)+'  appcfg\n').encode())
+            with self.assertRaises(FileExistsError):
+                app._save_first(work,raw,SHA(CONFIG))
+
+    def test_reject_forged_or_unbound_first_receipt(self):
+        with patch.object(layout,'WAMPY_SHA256',SHA(OLD)):
+            for values in ({'transaction':IDENT}, {'model_id':'0x23000006'}, {'schema':True},
+                           {'backup':'/contents/foreign'}, {'bundle_sha256':'0'*64},
+                           {'device_sha256':'bad'}, {'prior':'old'},
+                           {'originals':{'wampy':SHA(OLD),'appcfg':'1'*64}}):
+                with self.subTest(values=values), self.assertRaises(ValueError):
+                    app._first_bytes(dict(FIRST,**values),SHA(CONFIG))
+
 
 # The shell script runs only with fixture-relative paths. The stub emulates
 # service status, flock, mounted volumes and a single injected write error.
@@ -117,13 +151,21 @@ box() {
    printf 's ./system ext4 %s,relatime 0 0\nc ./contents vfat rw,relatime 0 0\n' "$mode" > ./proc/mounts
    ;;
   mv)
+   if test "$FAIL" = final && test "$2" = "$TX/state" && test "$(cat "$1")" = committed; then exit 65; fi
    if test "$2" = "$FAIL" && test ! -f failed; then touch failed; return 61; fi
    mv "$@";;
   mkdir)
    if test "$1" = -m; then test "$2" = 755; shift 2; fi
    mkdir "$@";;
   chmod)
-   case "$1" in 755|644) test -f "$2";; *) exit 64;; esac;;
+   case "$1" in 755|644|600) test -f "$2";; 700) test -d "$2";; *) exit 64;; esac;;
+  dd)
+   test "$1" = if=/dev/urandom
+   test "$2" = of=./data/rockbox-zx300/network/random-seed
+   test "$3" = bs=64
+   test "$4" = count=1
+   if test "$FAIL" = seed; then exit 63; fi
+   dd "$@";;
   cp|cmp|cat|sha256sum|grep|cut|find|awk|stat|printf|sed|readlink|tar)
    command "$command_name" "$@";;
   rm) test "$1" = "$TX/block-0.tar"; command rm "$1";;
@@ -136,6 +178,9 @@ box() {
 @unittest.skipUnless(Path(SH).is_file(), 'Requires a POSIX shell with coreutils')
 class DeviceTransaction(unittest.TestCase):
     def setUp(self):
+        self.fixture()
+
+    def fixture(self,first=None):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -154,10 +199,14 @@ class DeviceTransaction(unittest.TestCase):
                         'data/rockbox-zx300/network/random-seed':b'existing-seed',
                         'data/rockbox-zx300/enabled':b'enabled',
                         'contents/.astrapod-zx300/cloud/a':b'existing'}
+        if first:
+            self.private={}
+            (self.root/'data').mkdir()
+            (self.tx/'first-receipt.json').write_bytes(RAW)
         for n,data in {**self.private,layout.WAMPY:OLD,layout.APPCFG:CONFIG,
                        'proc/asound/card0/pcm0p/sub0/status':b'closed\n',
                        'contents/.zx300-native-update.lock':b'',
-                       'proc/cmdline':b'icx_pm_helper.icx_modelid=0x23000004 rest\n',
+                       'proc/cmdline':b'icx_pm_helper.icx_modelid=0x23000004 androidboot.serialno=player1 rest\n',
                        'init.wampy.rc':b'service wampy /bin/logwrapper ./'+layout.WAMPY.encode()+b'\n',
                        'proc/mounts':b's ./system ext4 ro,relatime 0 0\nc ./contents vfat rw,relatime 0 0\n'}.items():
             p = self.root/n
@@ -169,10 +218,12 @@ class DeviceTransaction(unittest.TestCase):
             (self.tx/n).write_bytes(data)
         (self.root/'system/vendor/sony/lib').mkdir(parents=True)
         # Restored installations may still have an empty tree.
-        (self.root/layout.CONTENT_ROOTS[0]/'empty').mkdir(parents=True)
+        if not first:
+            (self.root/layout.CONTENT_ROOTS[0]/'empty').mkdir(parents=True)
         with patch.multiple(layout, HASHES={}, RADIO_MD5={},WAMPY_SHA256=SHA(OLD)), \
                 patch.object(services,'WAMPY_SHA256',SHA(OLD)):
-            script=app._script(IDENT,manifest,SHA(self.plan),SHA(CONFIG),SHA(TARGET),SHA(REQUEST),1).decode()
+            script=app._script(IDENT,manifest,SHA(self.plan),SHA(CONFIG),SHA(TARGET),SHA(REQUEST),1,
+                               **({'first':first} if first else {})).decode()
         script = script.replace('B='+app.B,'B=box').replace('(cd /;', '(cd .;')
         script = script.replace('(cd "$NEW";', '(TX=$PWD/$TX; cd "$NEW";')
         script = script.replace('"$NEW$W"', '"$NEW/${W#./}"')
@@ -245,6 +296,69 @@ class DeviceTransaction(unittest.TestCase):
             cmdline.write_bytes(' '.join('icx_pm_helper.icx_modelid='+n for n in ids).encode())
             self.run_stage('prepare',success=False)
             self.assertFalse((self.tx/'new').exists())
+
+    def test_clean_first_commit_initializes_new_receipt_and_originals(self):
+        self.fixture(FIRST)
+        self.stage()
+        self.assertFalse((self.root/'data/zx300-remix-first').exists())
+        self.run_stage('commit',SHA(self.staged),SHA(self.installed))
+        state = self.root/'data/zx300-remix-first'
+        saved = self.root/FIRST['backup'].lstrip('/')
+        self.assertEqual((state/'receipt.json').read_bytes(),RAW)
+        self.assertEqual((state/'backup').read_text().strip().lstrip('.'),FIRST['backup'])
+        self.assertEqual((state/'prepared').read_bytes(),b'')
+        self.assertEqual((state/'complete').read_bytes(),b'')
+        self.assertEqual((saved/'wampy').read_bytes(),OLD)
+        self.assertEqual((saved/'appcfg').read_bytes(),CONFIG)
+        self.assertEqual((saved/'originals.sha256').read_bytes(),
+                         (SHA(OLD)+'  wampy\n'+SHA(CONFIG)+'  appcfg\n').encode())
+        private = self.root/'data/rockbox-zx300'
+        seed = (private/'network/random-seed').read_bytes()
+        self.assertEqual(len(seed),64)
+        self.assertEqual((private/'enabled').read_bytes(),b'')
+        self.assertEqual((self.tx/'state').read_bytes(),b'committed\n')
+        self.run_stage('commit',SHA(self.staged),SHA(self.installed),success=False)
+        self.assertEqual((private/'network/random-seed').read_bytes(),seed)
+        self.assert_preserved()
+
+    def test_clean_first_refuses_history_and_swapped_receipt_before_write(self):
+        for name in ('data/zx300-remix-first/receipt.json','data/rockbox-zx300/enabled',
+                     'contents/ZX300-Remix-Backups/old','data/zx300-remix-native/pending',
+                     'contents/RX'+IDENT+'/first-receipt.json'):
+            with self.subTest(name=name):
+                self.fixture(FIRST)
+                target = self.root/name
+                target.parent.mkdir(parents=True,exist_ok=True)
+                target.write_bytes(b'foreign')
+                self.run_stage('prepare',success=False)
+                self.assertFalse((self.tx/'state').exists())
+                self.assertEqual(target.read_bytes(),b'foreign')
+
+    def test_clean_first_rechecks_history_on_commit(self):
+        self.fixture(FIRST)
+        self.stage()
+        previous = self.root/'data/zx300-remix-first'
+        previous.mkdir()
+        self.run_stage('commit',SHA(self.staged),SHA(self.installed),success=False)
+        self.assertEqual(list(previous.iterdir()),[])
+        self.assertFalse((self.tx/'backup').exists())
+
+    def test_clean_first_failures_never_leave_enabled_or_complete(self):
+        for fault in ('./'+layout.WAMPY,'seed','final'):
+            with self.subTest(fault=fault):
+                self.fixture(FIRST)
+                self.stage()
+                self.failure=fault
+                self.run_stage('commit',SHA(self.staged),SHA(self.installed),success=False)
+                self.assertFalse((self.root/'data/rockbox-zx300/enabled').exists())
+                self.assertFalse((self.root/'data/zx300-remix-first/complete').exists())
+                if fault=='final':
+                    self.assertTrue((self.root/'data/rockbox-zx300/enabled.interrupted').is_file())
+                    self.assertTrue((self.root/'data/zx300-remix-first/complete.interrupted').is_file())
+                self.assertEqual((self.tx/'state').read_bytes(),b'installing\n')
+                self.assertEqual((self.root/layout.APPCFG).read_bytes(),CONFIG)
+                self.assertEqual((self.root/layout.WAMPY).read_bytes(),OLD)
+                self.assert_preserved()
 
 
 if __name__ == '__main__':

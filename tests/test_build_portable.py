@@ -32,7 +32,7 @@ if sys.argv[1:]!=['--check-package'] or not sys.flags.isolated or not sys.dont_w
     raise SystemExit(9)
 import portable_commit,portable_upgrade,portable_windows,portable_package,sony_cng
 import json
-print(json.dumps(dict(package=True,target='1.0.0',files=1,sony_components=2,device_access=False)))
+print(json.dumps(dict(package=True,target='1.1.0',files=1,sony_components=2,device_access=False)))
 """,encoding='utf-8')
             else:
                 shutil.copyfile(ROOT/name,dest)

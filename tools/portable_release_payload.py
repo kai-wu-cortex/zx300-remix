@@ -1,4 +1,4 @@
-"""Prepare the 1.0.0 application archives offline from the pinned compact build.
+"""Prepare the 1.1.0 application archives offline from the pinned compact build.
 
 No device state, installer, boot image, network service or account is needed.
 Only the fixed local input is accepted. Keep all code and data addresses stable.
@@ -16,7 +16,7 @@ import zlib
 
 import public_payload as pp
 
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 INPUT = '08ff3e3b2b71e3f7b315a602e9c94b1b05d9e13f9d6dc8ea9e0f4133aba9dd0f'
 PREVIOUS = '9fbdadbaa943d4cffbacd326c2e69be87feed377cf2ac74cbea57f107e173ecf'
 # Exact diagnostic paths and total path counts from the pinned ELF files.

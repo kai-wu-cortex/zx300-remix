@@ -24,19 +24,25 @@ from package_sony_windows import LANGUAGES, MEMBERS, PINNED, RUNTIME, inventory,
 from sony_exe_shell import parse, reference, repack
 from windows_compat import compiler, import_header, requirements, resources
 
-DISPLAY_VERSION = '1.0'
+DISPLAY_VERSION = '1.1'
 PRODUCT = 'Remix '+DISPLAY_VERSION
 ENTRY = 'RemixStart.exe'
 UPG = 'Data/Device/NW_WM_FW.UPG'
 REQUIRED = {'runtime/python/python.exe', 'installer/portable_host.py',
             'bundle/full.zip', 'bundle/nw-zx300.tar.gz'}
 NOTICE = (
-    f'{PRODUCT} 社区重装与升级程序，未经 Sony 签名或发布。\r\n'
-    '仅支持 NW-ZX300A 2.02 和匹配的本机记录。仅供个人非商业用途。\r\n'
-    '后台助手将检查播放器、备份和安装结果。请保持 USB 连接，等待核验完成。\r\n'
-    'Community reinstall and upgrade tool. Unsigned and not released by Sony.\r\n'
-    'NW-ZX300A 2.02 with matching local records only. Personal non-commercial use only.\r\n'
-    'Keep USB connected until the local assistant verifies installation.\r\n\r\n'
+    f'{PRODUCT} 社区测试版，未经 Sony 签名或发布。\r\n'
+    '仅适用于 Sony 2.02 的 NW-ZX300A，仅供个人非商业用途。\r\n'
+    '原厂首装仍待实机验证，无需旧档案或 SD 卡。原厂新机请选择内置存储并开启 USB 大容量存储。\r\n'
+    '已装 Remix 请先关闭共享。助手会识别升级或同版本重装，请保留这台播放器的完整记录。\r\n'
+    '请先备份个人文件。按助手提示切换共享，保持 USB 连接，直到助手完成备份和安装结果核验。\r\n\r\n'
+    'Community test build. Unsigned and not released by Sony.\r\n'
+    'NW-ZX300A with Sony firmware 2.02 only. Personal non-commercial use only.\r\n'
+    'First installation on stock firmware is pending hardware testing. Enable USB mass storage '
+    'for internal storage before starting the assistant. No prior records or SD card required.\r\n'
+    'For a reinstall or upgrade, start with USB storage off and retain all records for this player. Back up personal files first.\r\n'
+    'Change storage mode only when prompted. Keep USB connected until the assistant '
+    'verifies the backups and installation.\r\n\r\n'
 )
 
 
@@ -86,7 +92,7 @@ def _settings(original, size):
     settings.optionxform = str
     settings.read_string(original.decode('utf-16'))
     settings['Package'].update(ProductName='ZX300 '+PRODUCT,
-        WindowTitle='ZX300 '+PRODUCT+' 社区重装与升级', TotalFileSize=str(size))
+        WindowTitle='ZX300 '+PRODUCT+' 社区测试版 · 首装、重装与升级', TotalFileSize=str(size))
     for section in ('Execution_x86', 'Execution_x64'):
         if settings[section]['FileName'] != 'SoftwareUpdateTool.exe':
             raise ValueError('Unexpected Sony startup program')

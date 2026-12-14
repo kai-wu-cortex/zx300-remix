@@ -116,7 +116,7 @@ $B sync
 
 
 def build(original, run_stock, enable_adb, *, identity, device_sha256, recovery, stock, history, system_backup=False,
-          restored=None):
+          restored=None, factory=None):
     if not re.fullmatch('[0-9a-f]{16}', identity) or not re.fullmatch('[0-9a-f]{64}', device_sha256):
         raise ValueError('Invalid target identity')
     if sha(original) != SOURCE_SHA: raise ValueError('Pinned upstream bootstrap mismatch')
@@ -132,6 +132,13 @@ def build(original, run_stock, enable_adb, *, identity, device_sha256, recovery,
     if not {'/system/vendor/sony/bin/HgrmMediaPlayerApp', '/system/vendor/sony/plugins/platforms/libqeglfs.so', '/system/vendor/sony/bin/HgrmMediaPlayerApp.appcfg'} <= stock.keys():
         raise ValueError('Missing clean-stock bindings')
     run = run_stock.decode().replace('\r\n', '\n')
+    if factory is not None:
+        from portable_contract import factory_guards, STOCK, RECOVERY
+        if (restored is not None or history or stock != STOCK or recovery != RECOVERY
+                or identity != factory['id'] or device_sha256 != factory['device_sha256']
+                or system_backup != (factory['policy']=='full')):
+            raise ValueError('Unverified factory source')
+        clean_checks = factory_guards(factory)
     if restored is not None:
         from portable_contract import restore_guards, STOCK, RECOVERY
         if stock != STOCK or recovery != RECOVERY or history or device_sha256 != restored['profile']['device_sha256']:
@@ -187,7 +194,8 @@ def build(original, run_stock, enable_adb, *, identity, device_sha256, recovery,
                '$B mount -t ext4 -o ro /emmc@android /system',
                'trap \'$B umount /data 2>/dev/null; $B umount /system\' EXIT',
                '$B mount -t ext4 -o ro /emmc@usrdata /data',
-               *(restore_guards(restored, identity, system_backup) if restored is not None else
+               *(clean_checks if factory is not None else
+                 restore_guards(restored, identity, system_backup) if restored is not None else
                  ['test ! -e /data/zx300-remix-first', 'test ! -e /data/rockbox-zx300']),
                'test ! -e /system/vendor/rockbox-zx300', 'test ! -e /system/vendor/unknown321']
     for p,h in sorted(stock.items()): guards.append(f'test "$($B sha256sum {p} | $B cut -d \' \' -f1)" = {h}')

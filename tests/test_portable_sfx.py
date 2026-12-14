@@ -26,6 +26,38 @@ class Portable(unittest.TestCase):
             path.write_bytes(b'inert test data')
         self.output = self.root/'output'
 
+    def test_first_install_notice_preserves_vendor_terms(self):
+        # Exercise the two text transformations without building or launching an EXE.
+        settings = ('[Package]\nWindowTitle=Sony\n'
+                    '[Execution_x86]\nFileName=SoftwareUpdateTool.exe\n'
+                    '[Execution_x64]\nFileName=SoftwareUpdateTool.exe\n')
+        cfg = configparser.ConfigParser(interpolation=None)
+        cfg.read_string(sfx._settings(settings.encode('utf-16'), 123).decode('utf-16'))
+        self.assertIn('首装', cfg['Package']['WindowTitle'])
+        folder = self.root/'Data/Device'
+        folder.mkdir(parents=True)
+        products = ''.join('<Device><DevicePropertyProductInfo>'+name+
+                           '</DevicePropertyProductInfo></Device>'
+                           for name in ('NW-ZX300','NW-ZX300A') for _ in range(4))
+        (folder/'SWUpdate.xml').write_text(
+            '<Update><Package><Product>NW-ZX300Series</Product></Package>'
+            '<Common><Version>2.02</Version></Common><Devices>'+products+'</Devices></Update>',
+            encoding='ascii')
+        for lang in sfx.LANGUAGES:
+            (folder/('disclaimer_'+lang+'.txt')).write_bytes(('Sony '+lang).encode('utf-16'))
+        sfx._configure_sony(self.root)
+        for lang, terms in (
+            ('zh-Hans', ('NW-ZX300A', '2.02', '未经 Sony 签名', '首装', '待实机验证',
+                         '内置存储', '无需旧档案', '重装', '升级', '备份', '保持 USB 连接')),
+            ('en', ('NW-ZX300A', '2.02', 'Unsigned', 'First install', 'hardware testing',
+                    'internal storage', 'No prior records', 'reinstall', 'upgrade',
+                    'Back up', 'Keep USB connected')),
+        ):
+            notice = (folder/('disclaimer_'+lang+'.txt')).read_bytes().decode('utf-16')
+            self.assertTrue(notice.endswith('\r\n\r\nSony '+lang))
+            for term in terms:
+                self.assertIn(term,notice)
+
     def test_bad_asset_tree(self):
         for name in ('Data/Device/NW_WM_FW.UPG','runtime/adb/journal.json',
                      'bundle/backup/dump.bin','tools/profile.json','logs/report.log',
@@ -92,8 +124,8 @@ class Portable(unittest.TestCase):
         for name,digest in sfx.PINNED.items():
             self.assertEqual(sfx.sha(stage/name),digest)
         xml=ET.parse(stage/'Data/Device/SWUpdate.xml')
-        self.assertEqual(xml.findtext('Package/Product'),'Remix 1.0')
-        self.assertEqual(Path(report['exe']).name,'ZX300-Remix-1.0-Sony-Windows.exe')
+        self.assertEqual(xml.findtext('Package/Product'),'Remix 1.1')
+        self.assertEqual(Path(report['exe']).name,'ZX300-Remix-1.1-Sony-Windows.exe')
         self.assertEqual(xml.findtext('Common/Version'),'2.02')
         self.assertEqual(len(xml.findall('Devices/Device')),8)
         self.assertIn('保持 USB 连接',(stage/'Data/Device/disclaimer_zh-Hans.txt').read_text(encoding='utf-16'))

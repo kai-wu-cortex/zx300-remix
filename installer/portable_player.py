@@ -13,19 +13,73 @@ B = '/system/xbin/busybox'
 
 
 def run(args, timeout=30, cwd=None):
-    p = subprocess.run(list(map(str,args)), cwd=cwd, timeout=timeout, capture_output=True,
+    p = subprocess.run(list(map(str,args)), cwd=cwd, timeout=timeout, stdin=subprocess.DEVNULL, capture_output=True,
                        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     need(p.returncode == 0, 'USB 通信中断，请保留当前安装记录')
     return p.stdout
 
 
-def unique(adb):
-    rows = run([adb,'devices']).decode('ascii').splitlines()
-    rows = [row.split() for row in rows[1:] if row.strip()]
-    need(len(rows)==1 and len(rows[0])==2 and rows[0][1]=='device' and
-         re.fullmatch('[a-zA-Z0-9_-]{4,64}',rows[0][0]),
-         '请只连接一台播放器，先关闭 USB 存储共享，保持本机 USB 调试连接。')
-    return Player(adb,rows[0][0])
+class DiscoveryError(ValueError):
+    """Discovery stopped before this attempt could stage an update."""
+
+
+class NoAdb(DiscoveryError):
+    """No ADB endpoint after the initial wait. Stock can present as storage only."""
+
+
+def _observation(adb, timeout):
+    # Only retry an empty, well-formed table or a single local offline entry.
+    try:
+        raw = run([adb, 'devices'], timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise DiscoveryError('读取 ADB 设备列表超时，请检查本机 ADB 服务和 USB 驱动。') from None
+    except OSError:
+        raise DiscoveryError('无法启动内置 ADB，请检查安装包完整性和 Windows 运行环境。') from None
+    except ValueError:
+        raise DiscoveryError('无法读取本机 ADB 设备列表，请检查 ADB 服务是否正常。') from None
+    rows = [line.strip() for line in raw.splitlines() if line.strip()]
+    if not rows or rows[0] != b'List of devices attached':
+        raise DiscoveryError('ADB 设备列表格式异常，无法确认连接的设备数量。')
+    if len(rows) == 1:
+        return None, False
+    if len(rows) > 2:
+        raise DiscoveryError('检测到多个 ADB 连接（含离线设备）。请仅保留目标播放器，检查手机、模拟器和无线调试连接。')
+    fields = rows[1].split()
+    if len(fields) != 2 or not rows[1].isascii():
+        raise DiscoveryError('ADB 设备信息格式异常，无法确认播放器身份。')
+    serial, state = fields
+    if re.fullmatch(rb'emulator-[0-9]+', serial):
+        raise DiscoveryError('只检测到安卓模拟器，请退出模拟器并通过 USB 连接播放器。')
+    if not re.fullmatch(rb'[a-zA-Z0-9_-]{4,64}', serial):
+        raise DiscoveryError('无法确认本机 USB 设备身份，请使用直连数据线，勿使用网络调试。')
+    if state == b'unauthorized':
+        raise DiscoveryError('ADB 未授权，请核对连接的设备和调试授权，勿授权无关手机。')
+    if state not in (b'device', b'offline'):
+        raise DiscoveryError('设备未处于可用的 ADB 状态。请等待播放器正常启动，更新中请勿操作。')
+    return Player(adb, serial.decode('ascii')), state == b'device'
+
+
+def unique(adb, *, progress=None, expected=None):
+    """Probe once during post-update polling. Only the two pre-write checks wait."""
+    deadline = time.monotonic() + 15 if progress is not None else None
+    while True:
+        timeout = 10 if deadline is None else min(10, max(.1, deadline-time.monotonic()))
+        d, ready = _observation(adb, timeout)
+        if d is not None:
+            if expected is not None and d.serial_digest != expected:
+                raise DiscoveryError('设备身份发生变化，请核对最初连接的播放器。')
+            expected = d.serial_digest
+            if ready:
+                return d
+        if deadline is None or time.monotonic() >= deadline:
+            if d is not None:
+                raise DiscoveryError('播放器的 ADB 连接离线。请确认已正常启动、关闭 USB 存储共享，并检查数据线和驱动。')
+            raise NoAdb('未检测到 ADB 设备或可识别的 WALKMAN 内置盘。\n'
+                        '原厂机首次安装请开启 USB 大容量存储，选择内部存储。'
+                        '\n已安装设备升级请关闭共享，检查数据线和 Windows ADB 驱动。')
+        status = 'ADB 离线' if d is not None else '未检测到 ADB 设备'
+        progress.title = status + '，正在等待连接…\n原厂首装请开启内置 USB 存储；升级请关闭共享。'
+        time.sleep(min(1, max(0, deadline-time.monotonic())))
 
 
 def path_check(path):
