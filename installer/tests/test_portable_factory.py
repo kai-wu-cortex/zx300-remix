@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from types import SimpleNamespace
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -122,6 +122,79 @@ class Factory(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'驱动.*不要.*更新'):
                 commit.wait_player('adb','a'*64,None,marker,timeout=3,first=True,progress=progress)
             self.assertIn('ADB',progress.title)
+
+    def _wait_timeout(self, observations, *, first=True):
+        import portable_commit as commit
+        progress=host.Progress()
+        marker=('/contents/ZX300-FIRST-'+'e'*16+'/stage2-committed' if first else
+                '/contents/RX'+'e'*16+'/host-confirmed.txt')
+        count=len(observations)
+        with patch.object(commit,'unique',side_effect=observations), \
+             patch.object(commit.time,'sleep'), \
+             patch.object(commit.time,'monotonic',side_effect=range(count+2)):
+            with self.assertRaisesRegex(ValueError,'超时') as caught:
+                commit.wait_player('adb','a'*64,None if first else 'prior',marker,
+                                   timeout=count+1,first=first,progress=progress)
+        report=str(caught.exception)
+        for private in ('PRIVATE','a'*64,'e'*16,marker):
+            self.assertNotIn(private,report+progress.title)
+        return report,progress.title
+
+    def test_reconnect_timeout_preserves_earlier_match_without_private_details(self):
+        d=Mock(serial_digest='a'*64)
+        d.shell.side_effect=['PRIVATE-boot',ValueError('PRIVATE-marker')]
+        report,title=self._wait_timeout([player.NoAdb('PRIVATE'),d,player.NoAdb('PRIVATE')])
+        for text in (report,title):
+            self.assertIn('本轮曾匹配目标播放器',text)
+            self.assertIn('未检测到 ADB',text)
+        self.assertIn('更新条',report)
+        self.assertEqual(d.shell.call_count,2)
+
+    def test_reconnect_timeout_distinguishes_observations(self):
+        for failure,reason in [(player.NoAdb('PRIVATE'),'未检测到 ADB'),
+                               (player.DiscoveryError('PRIVATE'),'无法确认 ADB')]:
+            report,title=self._wait_timeout([failure])
+            for text in (report,title):
+                self.assertIn('本轮未匹配目标播放器',text)
+                self.assertIn(reason,text)
+        for replies,reason in [([OSError('PRIVATE')],'读取'),
+                               (['PRIVATE-boot',ValueError('PRIVATE')],'就绪检查'),
+                               (['PRIVATE-boot','PRIVATE'],'就绪检查')]:
+            d=Mock(serial_digest='a'*64)
+            d.shell.side_effect=replies
+            report,title=self._wait_timeout([d])
+            for text in (report,title):
+                self.assertIn(reason,text)
+                self.assertNotIn('驱动',text)
+        d=Mock(serial_digest='a'*64)
+        d.shell.return_value='prior'
+        report,_=self._wait_timeout([d],first=False)
+        self.assertIn('启动会话未变化',report)
+        self.assertEqual(d.shell.call_count,1)
+
+    def test_other_player_stops_reconnect_before_shell(self):
+        import portable_commit as commit
+        other=Mock(serial_digest='PRIVATE')
+        marker='/contents/ZX300-FIRST-'+'e'*16+'/stage2-committed'
+        with patch.object(commit,'unique',return_value=other) as connect, \
+             patch.object(commit.time,'sleep',side_effect=AssertionError('must stop')):
+            with self.assertRaisesRegex(player.DiscoveryError,'不一致') as caught:
+                commit.wait_player('adb','a'*64,None,marker,first=True)
+        connect.assert_called_once()
+        other.shell.assert_not_called()
+        self.assertNotIn('PRIVATE',str(caught.exception))
+
+    def test_reconnect_after_transient_failure_keeps_same_readiness_gate(self):
+        import portable_commit as commit
+        d=Mock(serial_digest='a'*64)
+        d.shell.side_effect=['boot',ValueError('PRIVATE'),'boot','ready']
+        marker='/contents/ZX300-FIRST-'+'e'*16+'/stage2-committed'
+        with patch.object(commit,'unique',side_effect=[player.NoAdb(),d,player.NoAdb(),d]), \
+             patch.object(commit.time,'sleep'), patch.object(commit.time,'monotonic',side_effect=range(6)):
+            result=commit.wait_player('adb','a'*64,None,marker,timeout=5,first=True,progress=host.Progress())
+        self.assertIs(result,d)
+        self.assertEqual(d.shell.call_count,4)
+        self.assertEqual(d.shell.call_args_list[1],d.shell.call_args_list[3])
 
     def test_only_exact_host_handoff_can_be_considered_for_first_continuation(self):
         with TemporaryDirectory() as temp:

@@ -124,6 +124,24 @@ SONY_ORIGINALS = {
 }
 
 
+def factory_workdir(identity):
+    return '/dev/shm/zx300-first-'+token(identity,16)
+
+
+def factory_scratch_guards(identity):
+    """Use the 64 MiB tmpfs from stock recovery init.rc, never rootfs or option2."""
+    scratch=factory_workdir(identity)
+    return [
+        'test -d /dev/shm', 'test ! -L /dev/shm', 'test -w /dev/shm', 'test -x /dev/shm',
+        # Extracted tools are executed in place. A directory on /dev, an
+        # overlapping mount, or a noexec tmpfs cannot serve as scratch.
+        """$B awk '$2=="/dev/shm" { n++; if ($3=="tmpfs" && $4 ~ /(^|,)rw(,|$)/ && $4 !~ /(^|,)(ro|noexec)(,|$)/) ok=1 } END { exit !(n==1 && ok) }' /proc/mounts""",
+        'test ! -e '+scratch, 'test ! -L '+scratch,
+        'scratch_df=$($B df -k /dev/shm)',
+        """test "$($B printf '%s\\n' "$scratch_df" | $B awk '$NF=="/dev/shm" && $4 ~ /^[0-9]+$/ {print $4}')" -ge 65536""",
+    ]
+
+
 def factory_guards(source):
     """Validate pristine stock while /data and /system are mounted read-only.
 
@@ -167,7 +185,7 @@ def factory_guards(source):
         ' test ! -e "$path"; test ! -L "$path"', 'done',
         'test "$($B df -k /system | $B awk \'END{print $4}\')" -ge 196608',
         'test "$($B df -k /data | $B awk \'END{print $4}\')" -ge 1024',
-        'test "$($B df -k /opt2 | $B awk \'END{print $4}\')" -ge 65536',
+        *factory_scratch_guards(source['id']),
     ]
     for name,digest in sorted({**STOCK,**SONY_ORIGINALS}.items()):
         checks.extend(['test -f '+name,'test ! -L '+name,hash_guard(name,digest)])

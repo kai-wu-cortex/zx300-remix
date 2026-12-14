@@ -132,13 +132,21 @@ def build(original, run_stock, enable_adb, *, identity, device_sha256, recovery,
     if not {'/system/vendor/sony/bin/HgrmMediaPlayerApp', '/system/vendor/sony/plugins/platforms/libqeglfs.so', '/system/vendor/sony/bin/HgrmMediaPlayerApp.appcfg'} <= stock.keys():
         raise ValueError('Missing clean-stock bindings')
     run = run_stock.decode().replace('\r\n', '\n')
+    workdir = '/opt2/zx300-first-'+identity
     if factory is not None:
-        from portable_contract import factory_guards, STOCK, RECOVERY
+        from portable_contract import factory_guards, factory_workdir, STOCK, RECOVERY
         if (restored is not None or history or stock != STOCK or recovery != RECOVERY
                 or identity != factory['id'] or device_sha256 != factory['device_sha256']
                 or system_backup != (factory['policy']=='full')):
             raise ValueError('Unverified factory source')
         clean_checks = factory_guards(factory)
+        # This changes the generated factory UPG. Ship under a new version:
+        # existing transactions must be verified with their original package.
+        workdir = factory_workdir(identity)
+        script = replace_once(script, 'mount -o remount,rw,noatime /opt2',
+                              ': # Use the verified recovery tmpfs without remounting option2.')
+        script = replace_once(script, '${MKDIR} -p "${WORKDIR}"',
+                              '(umask 077; ${MKDIR} "${WORKDIR}") || exit 41')
     if restored is not None:
         from portable_contract import restore_guards, STOCK, RECOVERY
         if stock != STOCK or recovery != RECOVERY or history or device_sha256 != restored['profile']['device_sha256']:
@@ -154,10 +162,10 @@ def build(original, run_stock, enable_adb, *, identity, device_sha256, recovery,
     # verified below against the mounted update image, instead.
     script = replace_once(script, 'USB_MOUNTED_FILE="/contents/DevIcon.fil"',
                           'USB_MOUNTED_FILE="'+tx+'/bootstrap.UPG"')
-    script = replace_once(script, 'WORKDIR=/opt2/workdir', 'WORKDIR=/opt2/zx300-first-'+identity)
+    script = replace_once(script, 'WORKDIR=/opt2/workdir', 'WORKDIR='+workdir)
     # run-stock expects the fixed upstream scratch location. Pass its actual
     # location explicitly, while preserving the source's boot backup behavior.
-    run = run.replace('/opt2/workdir/boot', '/opt2/zx300-first-'+identity+'/boot')
+    run = run.replace('/opt2/workdir/boot', workdir+'/boot')
     userdata = io.BytesIO()
     with tarfile.open(fileobj=userdata, mode='w') as tar:
         for name, content in [('run.sh', run.encode()), ('enable-adb.sh', enable_adb.replace(b'\r\n', b'\n'))]:

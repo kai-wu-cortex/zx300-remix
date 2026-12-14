@@ -38,34 +38,50 @@ def wait_player(adb,device_hash,prior_boot,ready_path,timeout=1200,*,first=False
         import re
         need(prior_boot is None and re.fullmatch(r'/contents/ZX300-FIRST-[a-f0-9]{16}/stage2-committed',ready_path))
     ready=('test ! -e /data/zx300-remix-first\n' if first else 'test -f /data/zx300-remix-first/complete\n')
+    # Keep only fixed labels in memory. Never expose ADB output or change the
+    # on-disk event sequence used to validate a continued first installation.
+    matched=False
+    last='未完成检查'
+    def observation():
+        return ('本轮曾匹配目标播放器' if matched else '本轮未匹配目标播放器')+'，'+last
     end=time.monotonic()+timeout
     while time.monotonic()<end:
         try:
             d=unique(adb)
-            if d.serial_digest!=device_hash:
-                raise DiscoveryError('当前 ADB 设备与目标播放器不一致。')
-            if first and progress:
-                progress.title='已找到原播放器，正在等待首装引导回执…\n回到主界面后请关闭 USB 存储共享。'
-            boot=d.shell('cat /proc/sys/kernel/random/boot_id',timeout=10)
-            if boot!=prior_boot and d.shell(
-                    ready+'test -f '+ready_path+'\n'
-                    'test "$(/bin/nvpflag -x fup)" = 0xFFFFFFFF\n'
-                    'test "$(/bin/nvpflag -x fur)" = 0x4C504D43\n'
-                    '$B grep -Eq "^/emmc@contents /contents vfat rw," /proc/mounts\n'
-                    'test -z "$($B cat /sys/class/android_usb/android0/f_mass_storage/lun*/file)"\n'
-                    'test -n "$($B pidof HgrmMediaPlayerApp)"\necho ready',10)=='ready':
-                return d
-        except DiscoveryError as exc:
-            if first and progress:
-                reason='正在等待 ADB 回连，若已进入主界面请检查驱动。' if isinstance(exc,NoAdb) else str(exc).split('。')[0]
-                progress.title=reason+'\n更新中请勿操作，回到主界面后请关闭共享。'
+        except NoAdb:
+            last='未检测到 ADB 设备'
         except (OSError,ValueError,subprocess.SubprocessError):
-            pass
+            last='无法确认 ADB 连接'
+        else:
+            if d.serial_digest!=device_hash:
+                raise DiscoveryError('当前 ADB 设备与目标播放器不一致，已停止核验。请保留原事务，不要再次执行 Sony 更新。')
+            matched=True
+            if first and progress:
+                progress.title='已找到原播放器，正在核验首装引导…\n更新中请勿操作，回到主界面后请关闭共享。'
+            last='读取启动信息失败'
+            try:
+                boot=d.shell('cat /proc/sys/kernel/random/boot_id',timeout=10)
+                last='启动会话未变化' if boot==prior_boot else '就绪检查未通过'
+                if boot!=prior_boot and d.shell(
+                        ready+'test -f '+ready_path+'\n'
+                        'test "$(/bin/nvpflag -x fup)" = 0xFFFFFFFF\n'
+                        'test "$(/bin/nvpflag -x fur)" = 0x4C504D43\n'
+                        '$B grep -Eq "^/emmc@contents /contents vfat rw," /proc/mounts\n'
+                        'test -z "$($B cat /sys/class/android_usb/android0/f_mass_storage/lun*/file)"\n'
+                        'test -n "$($B pidof HgrmMediaPlayerApp)"\necho ready',10)=='ready':
+                    return d
+            except ValueError:
+                pass  # The failed check is identified by its fixed label above.
+            except (OSError,subprocess.SubprocessError):
+                last='读取设备状态失败'
+        if first and progress:
+            progress.title=observation()+'\n更新中请勿操作，回到主界面后请关闭共享。'
         time.sleep(3)
-    if first:
-        raise ValueError('尚未核实首装引导。更新中请保持连接。已回主界面时请关闭共享并检查 ADB 驱动。'
-                         '保留原事务，不要再次执行 Sony 更新。仅在两阶段引导完成后才能继续应用部署。')
-    raise ValueError('等待播放器回连超时。返回主界面后请关闭 USB 存储共享，保留事务，切勿再次启动更新。')
+    heading='等待超时，尚未核实首装引导。' if first else '等待播放器回连超时。'
+    driver='并检查 ADB 驱动' if not matched and last=='未检测到 ADB 设备' else ''
+    raise ValueError(heading+'\n最后一次检查时，'+observation()+'。\n'
+                     '若仍显示更新条，请保持连接，不要重启或切换共享。\n'
+                     '仅在回到主界面后关闭共享'+driver+'。请保留原事务，不要再次执行 Sony 更新。')
 
 
 def installed_source(d,previous):

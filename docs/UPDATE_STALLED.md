@@ -6,12 +6,17 @@
 
 ## 只检查原电脑
 
-请在当时安装的 Windows 用户下用 PowerShell 5.1 或更高版本运行以下代码。无需管理员权限。它只读电脑上的安装记录，不枚举 USB、不访问播放器、不联网。最多显示三条记录，按最近修改时间排序。
+请使用当时确认 UAC 的 Windows 账户，以管理员身份打开 PowerShell 5.1 或更高版本，再运行以下代码。安装器的事务目录只允许管理员和 SYSTEM 读取，因此普通窗口可能读不到。若当时输入了另一位管理员的凭据，需要使用那个账户。无需修改目录权限。
+
+代码只读电脑上的安装记录，不枚举 USB、不访问播放器、不联网。最多显示三条记录，按最近修改时间排序。
 
 ```powershell
 & {
   $ErrorActionPreference = 'Stop'
   try {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { 'Administrator PowerShell required'; return }
     $base = Join-Path $env:LOCALAPPDATA 'ZX300-Remix\portable'
     if ($base -notmatch '^[A-Za-z]:\\' -or [IO.DriveInfo]::new($base.Substring(0,3)).DriveType -ne 'Fixed') { 'No local folder'; return }
     function Test-RemixPlainItem($item) {
@@ -24,7 +29,8 @@
       if ($dev.Name -cnotmatch '^[0-9a-f]{64}$' -or !(Test-RemixPlainItem $dev)) { continue }
       foreach ($tx in (Get-ChildItem -Force -LiteralPath $dev.FullName -Directory)) {
         if ($tx.Name -cnotmatch '^[0-9a-f]{16}$' -or !(Test-RemixPlainItem $tx)) { continue }
-        $file = Get-Item -LiteralPath (Join-Path $tx.FullName 'journal.json') -Force -ErrorAction SilentlyContinue
+        try { $file = Get-Item -LiteralPath (Join-Path $tx.FullName 'journal.json') -Force }
+        catch [System.Management.Automation.ItemNotFoundException] { continue }
         if ($file -and !$file.PSIsContainer -and (Test-RemixPlainItem $file) -and $file.Length -le 16384) { $file }
       }
     }
@@ -37,7 +43,9 @@
           $j.policy -isnot [string] -or $j.policy -cnotin 'full','explicit-skip') { 'Unknown journal format'; continue }
       '{0:MM-dd HH:mm:ss}  {1}  {2}  {3}  {4}' -f $file.LastWriteTime,$j.source,$j.target,$j.phase,$j.policy
     }
-  } catch { 'Local journal unavailable' }
+  } catch [System.UnauthorizedAccessException] {
+    'Access denied; use the account that approved installation UAC'
+  } catch { 'Local journal unavailable; keep existing records' }
 }
 ```
 
@@ -48,3 +56,19 @@
 - `application-*`、`handoff-started` 和 `activation-intent` 对应应用部署与激活。`acknowledged` 表示已确认回执，仍需核验应用文件。
 - `verified` 表示那条电脑记录完成了验收。若播放器仍在更新，可能看到的是旧记录，仍应保持连接。
 - 没有记录或显示无法读取时，保留现场。不能据此认定从未写入。
+
+## 图中的 commit-66
+
+`ValueError / commit-66` 对应 1.1.0 和 1.1.1 的首装引导等待超时。计时从 Sony 窗口退出后开始，分别为 12 分钟和 20 分钟。这一轮助手尚未调用应用部署，设备端引导可能已经执行了一部分。
+
+“等待 ADB 回连”也可能出现在曾短暂识别到目标播放器、随后再次断开的情况下。该文字无法证明驱动缺失。播放器仍停在 WALKMAN 更新条时，先保持连接并核对原事务，不能靠安装驱动、延长电脑等待或再开 EXE 判断恢复成功。
+
+## 首装目录检查缺陷
+
+已从 1.1.1 的实际打包脚本中复现一处失败。原厂恢复环境没有预先建立或挂载 `/opt2`，首装程序却提前检查这个路径的剩余空间。路径不存在时检查退出。索尼恢复脚本接到首次脚本非零退出码后，记录失败并退出，这个分支没有执行重启，可能保留更新画面。
+
+此前隔离夹具预建了 `/opt2`，因此没有覆盖这个条件。该缺陷能解释更新条固定后电脑等待回连超时，但尚未获得反馈设备的恢复日志，不能断言它就是那台机器的实际失败点。
+
+源码已将原厂首装临时目录改到恢复环境已有的 `/dev/shm` 独立子目录，检查可写、可执行的 tmpfs 挂载、至少 64 MiB 可用空间以及目录未被占用。机型、分区、接口哈希和事务准入保持。该修改会改变首装 UPG，必须随新版本独立验证和发布。**v1.1 发布页现有的 1.1.1 EXE 尚不包含此修正，请暂停原厂首装。**
+
+已经启动的事务仍须保留原 EXE 和原件。即使播放器恢复主界面，也应先用原包核验两阶段引导、备份与事务，再决定接续方式。不能用新生成的包替换旧事务，也不能删除记录重新首装。
