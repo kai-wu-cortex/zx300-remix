@@ -1,5 +1,7 @@
 # 首次安装 Remix 1.1.1
 
+**预发布提示**　已有早期 1.1 包更新停滞的报告，建议日常设备暂缓刷写。若播放器仍显示 WALKMAN 更新条，请保持连接，参见[更新停滞时的只读检查](UPDATE_STALLED.md)。
+
 **仅限 Sony 2.02 的 NW-ZX300A。标准 NW-ZX300（包括 64 GB 版）不支持。** 从未改装的原厂机无需另刷 Walkman One 或 Wampy，也无需提前开启 ADB、提供 `stock-verification.json` 或准备 SD 卡。Windows 必须能在引导重启后识别 ADB 接口。1.1.1 尚未经真机刷写验证，建议具备恢复条件的用户先行测试。
 
 1. 按 [Windows 指南](UNIFIED_WINDOWS.md) 下载并核对 v1.1 发布页的 `ZX300-Remix-1.1.1-Sony-Windows.exe` 和 `SHA256SUMS.txt`。先备份个人文件，电量至少 50%，停止播放。
