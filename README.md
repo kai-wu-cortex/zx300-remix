@@ -2,24 +2,22 @@
 
 Sony Walkman ZX300 系列的社区适配工程：保留 Sony 原生界面，加入网易云音乐、手机蓝牙网络共享、wiliwili，以及可切换的 AstraPod / Rockbox 播放体验。
 
-## Remix 1.1.1 · Windows 预发布
+## Remix 1.2 · Windows 本地候选版
 
-**暂停用现有 1.1.1 EXE 进行原厂首装。** 已复现首装检查依赖恢复环境中不存在的 `/opt2` 目录而退出，源码修正尚未装入已发布附件。另有更新条长期停滞的反馈，实际失败位置仍待设备日志确认。若已在更新中，请保持连接，勿重启或重刷。参见[更新停滞时的管理员只读检查](docs/UPDATE_STALLED.md)。
+**1.2 尚未公开发布，未在真机刷写验证。** 仅适用于 Sony 2.02 的 NW-ZX300A。标准 NW-ZX300（包括 64 GB 版）、Walkman One、旧版 0.5.7 和来源不明的安装暂不支持。
 
-**仅适用于 Sony 2.02 的 NW-ZX300A。1.1.1 尚未经真机刷写验证。** 请先确认机身型号，备份个人文件。标准 NW-ZX300（包括 64 GB 版）、Walkman One、旧版 0.5.7 和来源不明的安装暂不支持。
+**请勿下载 v1.1 附件进行原厂首装。** 旧包在恢复环境缺少 `/opt2` 时会提前退出，可能停在更新画面。若已在更新中，请保持连接，勿重启或重刷，按[管理员只读检查](docs/UPDATE_STALLED.md)核对原电脑记录。保留原 EXE 和所有事务，不能用 1.2 接续未完成的旧安装。
+
+本地测试使用 `ZX300-Remix-1.2-Sony-Windows.exe`（内部版本 `1.2.0`）和同批 `SHA256SUMS.txt`。首装改用恢复环境已有的 `/dev/shm` 临时目录，助手会提示是否曾识别到目标播放器以及最后一次回连检查结果。详见[候选版说明](docs/releases/v1.2.md)和[校验与安装步骤](docs/UNIFIED_WINDOWS.md)。
 
 | 当前状态 | 双击 EXE 前的准备 |
 | --- | --- |
 | 从未改装的原厂机 | **开启**内置 USB 存储共享，等 WALKMAN 盘出现。无需 SD 卡、历史恢复档案或预装 ADB |
-| 本机已核验的便携版 0.5.8、1.0.0 或早期测试版 1.1.0 | **关闭**共享，保持 ADB 连接，使用原 Windows 用户升级 |
-| 本机已核验的 1.1.1 | **关闭**共享，可选同版重装。保留原件和旧事务 |
+| 本机已核验的便携版 0.5.8、1.0.0、1.1.0 或 1.1.1 | **关闭**共享，保持 ADB 连接，使用原 Windows 用户升级 |
+| 本机已核验的 1.2.0 | **关闭**共享，可选同版重装。保留原件和旧事务 |
 | 曾通过本项目恢复原厂 | **关闭**共享，备好原电脑上的完整恢复目录，按提示核对记录 |
 
-[下载 1.1.1 EXE](https://github.com/kai-wu-cortex/zx300-remix/releases/download/v1.1/ZX300-Remix-1.1.1-Sony-Windows.exe) · [SHA-256 校验表](https://github.com/kai-wu-cortex/zx300-remix/releases/download/v1.1/SHA256SUMS.txt) · [安装步骤](docs/UNIFIED_WINDOWS.md) · [发行说明](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v1.1)
-
-v1.1 发布页提供 **1.1.1 修订包**。此次改进了网易云已缓存列表的资源释放与安装预检，未更改音频和蓝牙功能。首装遇到 WinError 21 或设备盘映射暂未就绪时会自动重试。普通文件 `userdata.tar.gz` 原样保留，缺少 `DevIcon.fil` 也可预检。
-
-程序在连接时识别设备，不预置个人序列号。Sony 原版更新窗口负责传输和发起更新，Remix 助手负责检查、备份与验收。社区重打包的 EXE 未获 Sony 签名。干净原厂首装仍在测试。
+程序在连接时识别设备，不预置个人序列号。Sony 原版更新窗口负责传输和发起更新，Remix 助手负责检查、备份与验收。社区重打包的 EXE 未获 Sony 签名。
 
 ## 已整理的功能
 
@@ -45,7 +43,7 @@ v0.4.0 已包含 [Sony 蓝牙耳机输出与锁屏播放](docs/BLUETOOTH_AUDIO.m
 
 若 Sony 报 `0x80045214`，只退出报错的 Sony 窗口，保留 Remix 助手等待回执。**WALKMAN 仍显示更新进度条时，切勿操作播放器、拔线或重启。**
 
-建议保留完整系统分区备份，音乐和个人文件另行备份。遇到异常请保留电脑和设备上的全部记录，勿反复启动更新。1.1.1 没有一键回滚功能。请勿使用历史安装包或 BOUND-PREVIEW。
+建议保留完整系统分区备份，音乐和个人文件另行备份。遇到异常请保留电脑和设备上的全部记录，勿反复启动更新。1.2 没有一键回滚功能。请勿使用历史安装包或 BOUND-PREVIEW。
 
 [备份与维护](docs/PUBLIC_WINDOWS_DISTRIBUTION.md) · [Windows 兼容范围](docs/WINDOWS_HOST_COMPAT.md) · [Agent 安装指导](Agent_Install_Gudie.md)
 

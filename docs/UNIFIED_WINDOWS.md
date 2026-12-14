@@ -1,19 +1,19 @@
-# Remix 1.1.1 · Windows 首装、升级与重装
+# Remix 1.2 · Windows 首装、升级与重装
 
-**预发布风险**　早期 1.1 包有更新停滞报告，1.1.1 尚未验证能消除该风险。建议日常设备暂缓刷写。若播放器仍在更新，请保持连接，按[只读检查说明](UPDATE_STALLED.md)核对上次安装。
+**1.2 是本地候选版，尚未公开发布或在真机刷写验证。请勿下载 v1.1 附件进行原厂首装。** 若播放器仍在更新，请保持连接，按[管理员只读检查说明](UPDATE_STALLED.md)核对原电脑记录。保留原 EXE 和全部事务，不能用 1.2 接续未完成的旧安装。
 
-**只适用于 Sony 2.02 的 NW-ZX300A。** 先核对机身型号和播放器系统信息。标准 NW-ZX300（包括 64 GB 版）、Walkman One、已装 0.5.7 和来源不明的固件不在本版支持范围内。**1.1.1 尚未经真机刷写验证**，请先阅读[原厂首装及异常处理](FACTORY_WINDOWS.md)。
+**只适用于 Sony 2.02 的 NW-ZX300A。** 先核对机身型号和播放器系统信息。标准 NW-ZX300（包括 64 GB 版）、Walkman One、已装 0.5.7 和来源不明的固件不在本版支持范围内。请先阅读[原厂首装及异常处理](FACTORY_WINDOWS.md)。
 
-## 1. 下载并检查安装包
+## 1. 检查本地安装包
 
-在 [GitHub Release v1.1](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v1.1) 的附件中下载 `ZX300-Remix-1.1.1-Sony-Windows.exe` 和同批 `SHA256SUMS.txt`。在存放这两个文件的文件夹打开 PowerShell，运行以下命令。
+找到本地 `ZX300-Remix-1.2-Sony-Windows.exe` 和同批 `SHA256SUMS.txt`。在存放这两个文件的文件夹打开 PowerShell，运行以下命令。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath '.\ZX300-Remix-1.1.1-Sony-Windows.exe' | Select-Object -ExpandProperty Hash
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\ZX300-Remix-1.2-Sony-Windows.exe' | Select-Object -ExpandProperty Hash
 Get-Content -LiteralPath '.\SHA256SUMS.txt'
 ```
 
-核对同名 EXE 的 64 个十六进制字符，忽略大小写。任何一位不符都请停止。社区安装器带有 Sony 原版更新组件、Python 和 ADB，外层 EXE 未获 Sony 签名。安装助手中的版本号为 `1.1.1`，Sony 基础固件仍为 `2.02`。本次改进安装预检和网易云已缓存列表的资源释放，未改动音频或蓝牙功能。
+核对同名 EXE 的 64 个十六进制字符，忽略大小写。文件缺失或任何一位不符都请停止。社区安装器带有 Sony 原版更新组件、Python 和 ADB，外层 EXE 未获 Sony 签名。安装助手中的版本号为 `1.2.0`，Sony 基础固件仍为 `2.02`。首装临时目录和回连提示的变化见[候选版说明](releases/v1.2.md)。
 
 ## 2. 按播放器现状准备 USB
 
@@ -22,8 +22,8 @@ Get-Content -LiteralPath '.\SHA256SUMS.txt'
 | 当前状态 | 双击 EXE 之前 |
 | --- | --- |
 | 从未装过 Remix 的干净原厂机 | 选择**内部存储**并**开启** USB 大容量存储，等待 Windows 出现 WALKMAN 盘。无需 SD 卡、旧版或恢复档案 |
-| 已核验的便携版 0.5.8、1.0.0 或早期测试版 1.1.0 | **关闭**共享，保持接线和 ADB 可用。用原电脑上次安装的 Windows 用户运行，助手自动查找升级记录 |
-| 已核验的 1.1.1 | **关闭**共享。若确定需要同版本重装，再确认操作。重装会复用核验一致的文件并建立新事务 |
+| 已核验的便携版 0.5.8、1.0.0、1.1.0 或 1.1.1 | **关闭**共享，保持接线和 ADB 可用。用原电脑上次安装的 Windows 用户运行，助手自动查找升级记录 |
+| 已核验的 1.2.0 | **关闭**共享。若确定需要同版本重装，再确认操作。重装会复用核验一致的文件并建立新事务 |
 | 通过本项目恢复原厂且保留了旧事务 | **关闭**共享，保持 ADB 可用。按提示选择这台机器的完整原厂恢复目录，单独一份 JSON 不足以核验 |
 
 首装预检遇到 WinError 21 或盘符暂未映射到设备时，助手会在同一播放器上自动重试。请保持接线。根目录已有的普通文件 `userdata.tar.gz` 会原样保留，缺少 `DevIcon.fil` 无需补建。
@@ -47,7 +47,7 @@ Get-Content -LiteralPath '.\SHA256SUMS.txt'
 <details>
 <summary>仅供维护旧事务时参考的早期构建格式</summary>
 
-以下为旧统一构建器的目录和参数。仅用于理解历史资料。1.1.1 使用 `tools/build_portable.py`，切勿混用不同版本的安装或恢复入口。
+以下为旧统一构建器的目录和参数，仅用于理解历史资料。1.2 使用 `tools/build_portable.py`，切勿混用不同版本的安装或恢复入口。
 
 - JSON 顶层含 `target`、`device_sha256`、`usb_serial_sha256`、非空 `native` 数组和可选 `stock`。所有路径相对构建工作目录或使用绝对路径。每条路线用独立的 16 位小写十六进制事务 ID。
 - `native` 的每项有指向已验证 UPG 目录的 `package`。连续升级先用 `tools/remix_release.py` 的 `prior_from_verified` 从旧包、RX 和私有记录快照生成 `profile.release`，再构建新 UPG。更早保留的 RX 用 `older` 按事务 ID 提供 `request` 和 `receipt` 文件摘要。旧首装过渡路线提供 `from`、`first` 和 `bootstrap`，后两项为旧首装 ID 和引导包 SHA-256。

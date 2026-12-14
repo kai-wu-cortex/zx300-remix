@@ -29,7 +29,7 @@ def manifest(variant,elevated):
         'version="6.0.0.0" processorArchitecture="x86" publicKeyToken="6595b64144ccf1df" '
         'language="*"/></dependentAssembly></dependency>')
     level='requireAdministrator' if elevated else 'asInvoker'
-    app_version='1.1.1.0' if variant=='PortableHost' else '0.5.6.0'
+    app_version='1.2.0.0' if variant=='PortableHost' else '0.5.6.0'
     supported=''.join(f'<supportedOS Id="{guid}"/>' for guid in OS_GUIDS)
     return f'''<?xml version="1.0" encoding="UTF-8"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">

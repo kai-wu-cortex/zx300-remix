@@ -124,10 +124,10 @@ class Portable(unittest.TestCase):
         for name,digest in sfx.PINNED.items():
             self.assertEqual(sfx.sha(stage/name),digest)
         xml=ET.parse(stage/'Data/Device/SWUpdate.xml')
-        self.assertEqual(xml.findtext('Package/Product'),'Remix 1.1.1')
+        self.assertEqual(xml.findtext('Package/Product'),'Remix 1.2')
         self.assertEqual(xml.findtext('Common/Timer'),'20:00')
         self.assertEqual(xml.findtext('Common/TimeOut'),'15:00')
-        self.assertEqual(Path(report['exe']).name,'ZX300-Remix-1.1.1-Sony-Windows.exe')
+        self.assertEqual(Path(report['exe']).name,'ZX300-Remix-1.2-Sony-Windows.exe')
         self.assertEqual(xml.findtext('Common/Version'),'2.02')
         self.assertEqual(len(xml.findall('Devices/Device')),8)
         self.assertIn('保持 USB 连接',(stage/'Data/Device/disclaimer_zh-Hans.txt').read_text(encoding='utf-16'))

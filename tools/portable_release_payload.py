@@ -1,4 +1,4 @@
-"""Prepare the 1.1.1 application archives offline from the compact build and reviewed UI.
+"""Prepare the 1.2 application archives offline from the compact build and reviewed UI.
 
 No device state, installer, boot image, network service or account is needed.
 Only the fixed local input is accepted. Keep all code and data addresses stable.
@@ -18,7 +18,7 @@ import zlib
 
 import public_payload as pp
 
-VERSION = '1.1.1'
+VERSION = '1.2.0'
 UI_SHA = '5017ae2b072d71c366f3ff988334337d7ff5fc7fe857c27b225517268087540c'
 INPUT = '08ff3e3b2b71e3f7b315a602e9c94b1b05d9e13f9d6dc8ea9e0f4133aba9dd0f'
 PREVIOUS = '9fbdadbaa943d4cffbacd326c2e69be87feed377cf2ac74cbea57f107e173ecf'

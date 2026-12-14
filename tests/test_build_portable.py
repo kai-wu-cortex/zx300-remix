@@ -32,7 +32,7 @@ if sys.argv[1:]!=['--check-package'] or not sys.flags.isolated or not sys.dont_w
     raise SystemExit(9)
 import portable_commit,portable_upgrade,portable_windows,portable_package,sony_cng
 import json
-print(json.dumps(dict(package=True,target='1.1.1',files=1,sony_components=2,device_access=False)))
+print(json.dumps(dict(package=True,target='1.2.0',files=1,sony_components=2,device_access=False)))
 """,encoding='utf-8')
             else:
                 shutil.copyfile(ROOT/name,dest)
@@ -46,6 +46,12 @@ print(json.dumps(dict(package=True,target='1.1.1',files=1,sony_components=2,devi
         self.upstream.write_bytes(b'altered')
         with self.assertRaisesRegex(ValueError,'digest mismatch'):
             bp._stage(self.work/'assets',self.work,self.app,self.upstream)
+
+    def test_mismatched_display_version_blocks_before_staging(self):
+        with patch.object(bp.sfx,'DISPLAY_VERSION','1.3'):
+            with self.assertRaisesRegex(ValueError,'Inconsistent public installer version'):
+                bp.build(None,None,None,None,self.app,self.upstream,self.out)
+        self.assertFalse(self.out.exists())
 
     @unittest.skipUnless(all(os.getenv(k) for k in
         ('SONY_ZX300_REFERENCE','ZX300_TEST_CC','ZX300_SCSI_TOOL','ZX300_COMPAT')),
