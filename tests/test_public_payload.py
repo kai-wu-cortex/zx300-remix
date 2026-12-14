@@ -11,6 +11,15 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import public_payload as pp
+import portable_release_payload as portable
+
+
+class ReviewedUI(unittest.TestCase):
+    def test_bundle_rebuilds_from_reviewed_qml_and_rejects_drift(self):
+        self.assertEqual(hashlib.sha256(portable.reviewed_ui()).hexdigest(),portable.UI_SHA)
+        with mock.patch.object(portable, 'UI_SHA', '0'*64):
+            with self.assertRaisesRegex(ValueError, 'Unexpected cloud UI bundle'):
+                portable.reviewed_ui()
 
 
 def sha(data):

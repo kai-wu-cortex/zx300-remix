@@ -1,8 +1,8 @@
-# Remix 1.1 的 Windows 兼容性
+# Remix 1.1.1 的 Windows 兼容性
 
-请先核对[适用机型和安装路线](UNIFIED_WINDOWS.md)。仅支持 Sony 2.02 的 NW-ZX300A。干净原厂首装不需要历史档案，已安装或恢复过的设备需要保存匹配的记录。
+请先核对[适用机型和安装路线](UNIFIED_WINDOWS.md)。仅支持 Sony 2.02 的 NW-ZX300A，标准 NW-ZX300（包括 64 GB 版）不支持。干净原厂首装不需要历史档案，已安装或恢复过的设备需要保存匹配的记录。
 
-1.1 使用内置的 Win32 Python 3.8.10 和 Android Platform-Tools 30.0.5。无需另装 Python、配置 PATH 或手动输入 ADB 命令。详见[运行库来源和许可](../LICENSES/WINDOWS-RUNTIME.md)。
+v1.1 发布页的 `ZX300-Remix-1.1.1-Sony-Windows.exe` 内置 Win32 Python 3.8.10 和 Android Platform-Tools 30.0.5。无需另装 Python、配置 PATH 或手动输入 ADB 命令。详见[运行库来源和许可](../LICENSES/WINDOWS-RUNTIME.md)。
 
 ## 目标与证据
 
@@ -11,15 +11,17 @@
 | 7 SP1 | Intel / AMD x86、x64 | 版本分支与静态检查，未在该系统运行 |
 | 8、8.1 | Intel / AMD x86、x64 | 分别检查版本分支和清单，未在该系统运行 |
 | 10 | Intel / AMD x86、x64 | 版本分支与静态检查，未在该系统运行 |
-| 11 | Intel / AMD x64 | R5 测试包曾从 0.5.8 升级到 1.0.0。1.1 已完成离线检查，尚未实机写入 |
+| 11 | Intel / AMD x64 | R5 测试包曾从 0.5.8 升级到 1.0.0。1.1.1 尚未经真机刷写验证 |
 
 采用 Win32 x86、PE 子系统 6.1 和独立入口。64 位 Windows 需要可运行 32 位程序的环境，见 [Microsoft WOW64 说明](https://learn.microsoft.com/en-us/windows/win32/winprog64/running-32-bit-applications)。[应用程序清单](https://learn.microsoft.com/en-us/windows/win32/sbscs/application-manifests)分别声明 7、8、8.1 与 10/11 的兼容标识。未验证 ARM64。没有 Win7 SP1 的系统不会进入安装。
 
 ## 安装前
 
-1. 在 Windows 设备管理器中确认 ADB 接口已正常识别。切换 USB 大容量存储后，电脑还需要能识别 WALKMAN 内部盘。仅能打开音乐文件夹并不能证明 ADB 驱动已就绪。
+1. 原厂首装在引导重启后才需要 ADB。升级或重装前请先在 Windows 设备管理器确认 ADB 接口。电脑还需要能在开启 USB 存储共享后识别 WALKMAN 内置盘。
 2. 在电脑本地核对 EXE 的 SHA-256。请使用支持文件权限控制的本地临时目录，确保系统可用管理员身份运行程序。缺失系统组件时请通过 Windows 正规维护渠道处理，勿从第三方网站单独下载 DLL。
-3. 原厂首装开启内置存储共享。升级或重装先关闭共享并保持 ADB 连接，等助手提示再开启共享。1.1 会自行检查主机与安装组件。
+3. 原厂首装开启内置存储共享。升级或重装先关闭共享并保持 ADB 连接，等助手提示再开启共享。已验收的便携版 0.5.8、1.0.0 和早期测试版 1.1.0 可升级，1.1.1 可同版重装。
+
+Windows 可能先分配盘符，再接通卷和磁盘映射。首装预检遇到 WinError 21 或映射暂不可用时会自动重试。请保持接线，等待助手提示。若 Sony 报 `0x80045214`，只退出报错的 Sony 窗口，保留助手等待回执。WALKMAN 仍显示更新进度条时不要操作播放器、拔线或重启。详见[异常处理](FACTORY_WINDOWS.md)。
 
 Sony 原版窗口、升级组件和配套 VC++ 2010 DLL 保持原字节。社区重打包的 EXE 未获 Sony 签名。如果程序无法启动，记录 Windows 版本、系统架构和完整报错，勿通过停用系统防护或改用历史安装包来继续。
 

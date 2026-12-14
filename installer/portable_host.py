@@ -68,7 +68,9 @@ def failure_message(exc,stage):
             code+=' / WinError '+str(win)
         elif isinstance(exc.errno,int):
             code+=' / '+str(exc.errno)
-        if win in (32,33):
+        if win in (21,1112,1167):
+            detail='内置盘未就绪。请保持接线，原厂首装请等待 WALKMAN 内置盘出现，已装 Remix 请关闭共享。'
+        elif win in (32,33):
             detail='文件正在被其他程序占用。请先关闭占用安装文件的窗口。'
         elif win==112 or exc.errno==28:
             detail='存储空间不足，请检查电脑和播放器剩余空间。'
@@ -179,14 +181,18 @@ def last_install(home):
 
 
 def journal(work, state):
-    def persist(phase):
+    def persist(phase,*,sony_exit=None):
+        event=dict(phase=phase)
+        if sony_exit is not None:
+            need(phase=='awaiting-device' and type(sony_exit) is int and 0<=sony_exit<=0xffffffff)
+            event['sony_exit']='0x%08X'%sony_exit
         state.update(phase=phase,updated=int(time.time()))
         data=canonical(state)
         part=work/'journal.part'
         write_new(part,data)
         os.replace(str(part),str(work/'journal.json'))
         with (work/'events.jsonl').open('ab') as f:
-            f.write(canonical(dict(phase=phase,time=state['updated'],sha256=sha(data)))+b'\n')
+            f.write(canonical(dict(event,time=state['updated'],sha256=sha(data)))+b'\n')
             f.flush()
             os.fsync(f.fileno())
     return persist
@@ -294,7 +300,9 @@ def install(item,home,manifest,progress):
                '\n重启后需要 Windows ADB 驱动。请退出安卓模拟器，断开其他 USB 调试设备。'
                '\n已识别内置盘。系统、接口和原件将在设备上核验，失败将停止。')
     if message('NW-ZX300A · Sony 2.02 · Remix '+TARGET+' '+route+'\n'+space_text(report)+
-               '\n\n将启动 Sony 更新窗口。请全程保持 USB 连接，等待重启及回执核验完成。继续吗？',0x124)!=6:
+               '\n\n将启动 Sony 更新窗口。请全程保持 USB 连接，等待重启及回执核验完成。'
+               '\n若 Sony 报 0x80045214，请仅退出已报错的 Sony 窗口，保留此助手等待核验。'
+               '\n播放器更新期间不要拔线、重启或重复安装。继续吗？',0x124)!=6:
         return 0
     progress.show=True
     progress.stage='check'

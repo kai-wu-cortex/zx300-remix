@@ -75,6 +75,15 @@ class ConnectionTests(unittest.TestCase):
                 self.assertIn('未写入',text)
                 self.assertNotRegex(text,r'PLAYER_1|secret|private|私人路径|如 Sony')
 
+    def test_unready_media_does_not_ask_for_admin(self):
+        for code in (21,1112,1167):
+            error=PermissionError('unavailable')
+            error.winerror=code
+            text=host.failure_message(error,'drive')
+            self.assertIn('未就绪',text)
+            self.assertNotIn('权限',text)
+            self.assertNotIn('管理员',text)
+
     def test_post_transfer_errors_must_not_claim_clean_preflight(self):
         for phase in ('staging','sony','bootstrap','receipt','verify'):
             text=host.failure_message(OSError('unsafe'),phase)

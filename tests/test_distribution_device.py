@@ -7,6 +7,7 @@ import io
 import json
 from pathlib import Path
 import stat
+import struct
 import subprocess
 import tempfile
 import types
@@ -162,6 +163,68 @@ class DistributionDevice(unittest.TestCase):
                 result=m.main(['--drive','F:','--scsitool',str(self.tool)])
             self.assertEqual(result,2);self.assertNotIn('RAW_SERIAL',out.getvalue())
             self.assertFalse(json.loads(out.getvalue())['installation_authorized'])
+
+
+class PhysicalVolumeTests(unittest.TestCase):
+    """Inject the Win32 responses, never open a real disk."""
+    def mapping(self, error=1, extent=b'', number=(7,3,1), partition=(0,4096,14*1024**3,1),
+                drive_type=2, short=False):
+        c=m.ctypes
+        k=Mock()
+        k.GetDriveTypeW.return_value=drive_type
+        k.CreateFileW.return_value=8080
+        def query(drive,buf,cap):
+            buf.value=r'\Device\HarddiskVolume4'
+            return len(buf.value)+1
+        k.QueryDosDeviceW.side_effect=query
+        self.codes=[]
+        def control(handle,code,inp,ilen,out,cap,count,overlap):
+            self.assertEqual(handle,8080)
+            self.codes.append(code)
+            if code==0x00560000:
+                data=extent
+            elif code==0x002d1080:
+                data=struct.pack('<III',*number)
+            elif code==0x00070048:
+                data=struct.pack('<I4xqqI',*partition).ljust(144,b'\0')
+            else:
+                self.fail('Unexpected query')
+            self.assertLessEqual(len(data),cap)
+            c.memmove(out,data,len(data))
+            count._obj.value=4 if short else len(data)
+            return bool(data)
+        k.DeviceIoControl.side_effect=control
+        with patch.object(m,'kernel32',return_value=k),patch.object(m,'plain_directory'), \
+             patch.object(c,'get_last_error',return_value=error,create=True):
+            try:
+                return m.WindowsVolume().mapping('F:')['signature']
+            finally:
+                k.CreateFileW.assert_called_once_with(r'\\.\F:',0,3,None,3,0,None)
+                k.CloseHandle.assert_called_once_with(8080)
+
+    def test_unsupported_removable_extents_have_same_handle_partition_evidence(self):
+        signature=(r'\Device\HarddiskVolume4',3,4096,14*1024**3)
+        for code in (1,50,87):
+            with self.subTest(code=code):
+                self.assertEqual(self.mapping(error=code),signature)
+                self.assertEqual(self.codes,[0x00560000,0x002d1080,0x00070048])
+        self.assertEqual(self.mapping(extent=struct.pack('<I4xI4xqq',1,*signature[1:])),signature)
+        self.assertEqual(self.codes,[0x00560000])
+
+    def test_conflicting_or_untrusted_mapping_never_selects_another_path(self):
+        for bad in (dict(error=5),dict(error=234),dict(drive_type=3),
+                    dict(extent=struct.pack('<I4xI4xqq',2,3,0,2048)),
+                    dict(extent=struct.pack('<I4xI4xqq',1,3,0,0)),
+                    dict(extent=b'\1\0\0\0')):
+            with self.subTest(info=bad),self.assertRaisesRegex(m.InspectionError,'single-physical'):
+                self.mapping(**bad)
+            self.assertEqual(self.codes,[0x00560000])
+        for bad in (dict(number=(7,3,2)),dict(number=(7,0xffffffff,1)),dict(number=(2,3,1)),
+                    dict(partition=(0,-1,2048,1)),dict(partition=(0,0,0,1)),dict(short=True)):
+            with self.subTest(info=bad),self.assertRaises(m.InspectionError):
+                self.mapping(**bad)
+        with self.assertRaisesRegex(m.InspectionError,'volume-mapping-unavailable'):
+            self.mapping(error=21)
 
 
 class HostOnlyChecks(unittest.TestCase):

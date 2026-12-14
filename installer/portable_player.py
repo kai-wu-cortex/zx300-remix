@@ -152,7 +152,9 @@ $B grep -Eq '^/emmc@contents /contents vfat rw,' /proc/mounts
 test ! -e /tmp/zx300-ui
 test ! -e /tmp/zx300-wiliwili/active
 for f in /proc/asound/card0/pcm*p/sub0/status; do test "$($B cat "$f")" = closed; done
-for f in /contents/NW_WM_FW.UPG.remix-part /contents/ZX300_REMIX_DISABLE /opt2/stock/conf_bk /contents/CFW /contents/userdata /contents/userdata.tar.gz /contents/steps; do test ! -e "$f"; test ! -L "$f"; done
+for f in /contents/NW_WM_FW.UPG.remix-part /contents/ZX300_REMIX_DISABLE /opt2/stock/conf_bk /contents/CFW /contents/userdata /contents/steps; do test ! -e "$f"; test ! -L "$f"; done
+test ! -L /contents/userdata.tar.gz
+test ! -e /contents/userdata.tar.gz || test -f /contents/userdata.tar.gz
 test "$($B readlink /emmc@android)" = /dev/block/mmcblk0p19
 test "$($B readlink /emmc@bootimg)" = /dev/block/mmcblk0p8
 test "$($B readlink /emmc@recovery)" = /dev/block/mmcblk0p9

@@ -23,6 +23,7 @@ from remix_release import transition, version
 TRUSTED_SOURCES = {
     '0.5.8': '9fbdadbaa943d4cffbacd326c2e69be87feed377cf2ac74cbea57f107e173ecf',
     '1.0.0': 'e197a996750b9a18aae27ef3c2564ec12bd6f6832780b4d1355b0ffe626b4115',
+    '1.1.0': '9c5a59879184247941e28449ba58e043c7cbef0fa999ea407cede3557991bf6d',
 }
 PROFILE_FIELDS = {
     'id', 'device_sha256', 'usb_serial_sha256', 'model_id',

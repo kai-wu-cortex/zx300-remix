@@ -66,6 +66,44 @@ class VolumeTests(unittest.TestCase):
         self.nodes = [(DISK+'0', (PARENT.replace('0C70','0B8B'),), 'internal')]
         self.assertEqual(usb.first_volume('tool')['selection'][0], 'F:')
 
+    def test_empty_reader_and_transient_not_ready_do_not_block_the_internal_disk(self):
+        # Ignore an unrelated empty card reader. A newly enabled WALKMAN
+        # can have a disk number before its filesystem is available.
+        self.numbers.pop(r'\\.\D:')
+        for code in (21,1112,1167):
+            exc=PermissionError()
+            exc.winerror=code
+            with self.subTest(code=code), patch.object(usb.time,'sleep') as wait, \
+                 patch.object(self.windows,'mapping',side_effect=[exc]+[self.mapping]*4) as read:
+                self.assertEqual(usb.first_volume('tool')['selection'][0],'F:')
+                self.assertEqual(read.call_count,5)
+                self.assertEqual({call.args[0] for call in read.call_args_list},{'F:'})
+                wait.assert_called_once()
+
+    def test_bounded_wait_never_follows_a_different_player(self):
+        changed=[(DISK+'0',(IFACE,PARENT+'2'),'other')]
+        with patch.object(usb.time,'sleep'), \
+             patch.object(usb,'_walkman_nodes',side_effect=[self.nodes,changed]), \
+             patch.object(self.windows,'mapping',side_effect=usb.InspectionError('volume-mapping-unavailable')) as read:
+            with self.assertRaisesRegex(ValueError,'变化'):
+                usb.first_volume('tool')
+            read.assert_called_once()
+        with patch.object(usb.time,'sleep') as wait, \
+             patch.object(self.windows,'mapping',side_effect=usb.InspectionError('volume-mapping-unavailable')):
+            with self.assertRaisesRegex(usb.InspectionError,'volume-mapping-unavailable'):
+                usb.first_volume('tool')
+            self.assertGreater(wait.call_count,0)
+            self.assertLessEqual(wait.call_count,30)
+
+    def test_busy_or_untrusted_are_not_interchangeable(self):
+        for failure in (PermissionError(),usb.InspectionError('single-physical-target-unverified'),
+                        usb.InspectionError('reparse-or-symlink-refused')):
+            with self.subTest(error=failure), patch.object(usb.time,'sleep') as wait, \
+                 patch.object(self.windows,'mapping',side_effect=failure):
+                with self.assertRaises(type(failure)):
+                    usb.first_volume('tool')
+                wait.assert_not_called()
+
     def test_pnp_hint_does_not_open_an_offline_drive(self):
         with patch.object(usb,'_disk_number',side_effect=AssertionError('disk opened')), \
              patch.object(usb,'_removable_drives',side_effect=AssertionError('drive enumerated')):
@@ -118,11 +156,35 @@ class VolumeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             usb.first_volume('tool',pristine=False)
 
+    def test_unused_legacy_archive_is_never_opened_or_removed(self):
+        import portable_factory
+        archive=self.root/'userdata.tar.gz'
+        archive.write_bytes(b'not an install input')
+        self.assertFalse(usb.storage_history(self.root))
+        self.assertEqual(usb.first_volume('tool')['model'],'0x23000004')
+        portable_factory.check_root(self.root)
+        (self.root/'NW_WM_FW.UPG').write_bytes(b'pending')
+        with self.assertRaisesRegex(ValueError,'NW_WM_FW.UPG'):
+            usb.storage_history(self.root)
+        self.assertEqual(archive.read_bytes(),b'not an install input')
+        archive.unlink()
+        archive.mkdir()
+        with self.assertRaises((usb.InspectionError,ValueError)):
+            usb.storage_history(self.root)
+        with self.assertRaises(ValueError):
+            portable_factory.check_root(self.root)
+
+    def test_standard_model_explains_the_mismatch_before_writes(self):
+        for model in ('0x23000006','0x23000007'):
+            self.identity=(model,DNK)
+            with self.assertRaisesRegex(ValueError,'NW-ZX300 .*NW-ZX300A'):
+                usb.first_volume('tool')
+
     def test_unknown_history_never_becomes_clean_stock(self):
         for name in ('RX'+'a'*16,'ZX300-RESTORE-old','.zx300-native-update.lock',
-                     'NW_WM_FW.UPG','CFW','userdata.tar.gz','ZX300-Remix.request'):
+                     'NW_WM_FW.UPG','CFW','ZX300-Remix.request'):
             path = self.root/name
-            if name in ('NW_WM_FW.UPG','userdata.tar.gz','ZX300-Remix.request','.zx300-native-update.lock'):
+            if name in ('NW_WM_FW.UPG','ZX300-Remix.request','.zx300-native-update.lock'):
                 path.write_bytes(b'preserve')
             else:
                 path.mkdir()

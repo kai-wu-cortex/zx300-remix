@@ -46,7 +46,7 @@ Rectangle {
   for(var i=0;i<lyrics.length;i++){if(lyrics[i].at<=elapsed)at=i;else break;}
   activeLine=at;
   if(page==="lyrics"&&lyricFollowing&&!lyricEntering)lyricList.currentIndex=at;
-  else if(page==="player"&&visible&&lyricPreparedLine!==at)lyricWarmup.restart();
+  else if(page==="player"&&visible&&!catalogMedia&&lyricPreparedLine!==at)lyricWarmup.restart();
  }
  function enterLyrics(animate){
   if(animate){lyricTransitionPending=true;lyricPageMotion.stop();resetLyricVisuals();lyricReveal=0;}
@@ -62,8 +62,8 @@ Rectangle {
  // Align once before revealing the text. The transition only changes scene
  // opacity/transforms; it never re-rasterizes the cover or resizes lyric text.
  Timer {id:lyricEntry;interval:0;onTriggered:{if(page==="lyrics"){alignLyrics();lyricEntering=false;if(lyricTransitionPending){lyricPageMotion.start();lyricTransitionPending=false;}else{lyricList.y=448;lyricList.opacity=1;}}}}
- Timer {id:lyricWarmup;interval:180;onTriggered:if(app.visible&&page==="player"&&!capsuleAnimating)alignLyrics()}
- Timer {id:lyricReturn;interval:3200;onTriggered:{if(page==="lyrics"&&!lyricList.moving){lyricList.currentIndex=-1;lyricFollowing=true;lyricList.currentIndex=activeLine;}}}
+ Timer {id:lyricWarmup;interval:180;onTriggered:if(app.visible&&page==="player"&&!catalogMedia&&!capsuleAnimating)alignLyrics()}
+ Timer {id:lyricReturn;interval:3200;onTriggered:{if(page==="lyrics"&&!lyricList.moving){lyricList.currentIndex=-1;lyricFollowing=true;alignLyrics();}}}
  property int seen: -1
  property int lyricSeen: -1
  property int offset: 0
@@ -393,6 +393,14 @@ Rectangle {
   request("POST","action",{command:"art",arg:id},function(){});
  }
  property var thumbnailVersions:({})
+ property var thumbnailOrder:[]
+ onThumbnailVersionsChanged:thumbnailOrder=Object.keys(thumbnailVersions)
+ function thumbnailVersion(id){
+  // Entries are updated in place. Publish one revision instead of copying
+  // every prior image key and value on each completed thumbnail.
+  var revision=thumbnailSeen;
+  return thumbnailVersions[id]||0;
+ }
  property var thumbnailTried:({})
  property var thumbnailTrialOrder:[]
  property int thumbnailSeen:-1
@@ -406,7 +414,7 @@ Rectangle {
  function cachedArt(track){
   if(!track||!track.id)return "";
   var id=String(track.id);
-  if(track.artLocal===false&&!thumbnailVersions[id]&&
+  if(track.artLocal===false&&!thumbnailVersion(id)&&
      !(id===String(song.id)&&sessionData.artState==="ready"))return "";
   return art(id);
  }
@@ -440,7 +448,7 @@ Rectangle {
   return true;
  }
  function fetchVisibleArtwork(){
-  if(results.indexed&&!results.coversAllowed)return;
+  if(results.listBank&&!results.coversAllowed)return;
   if(!api||!visible||catalogJob||batchRunning||thumbnailPending||sessionData.thumbnailBusy||!networkConnected||player.waiting||
      (page!=="queue"&&listing==="playlists")||(song.id&&sessionData.artState==="loading"))return;
   var t=Date.now(),start=0,end=0;
@@ -461,7 +469,7 @@ Rectangle {
   for(var n=start;n<end;n++)if(fetchThumbnail(catalogRow(n),t))return;
   // Visible requests win. One private repair slot advances at idle speed
   // without ever evicting the visible list or populating a library array.
-  if(results.indexed&&results.artPressure!==0)return;
+  if(results.listBank&&results.artPressure!==0)return;
   var bank=catalogWindow;
   if(!bank||bank.failed||catalogReading||bank.wanted.length||bank.repair>=0)return;
   for(var i=0;i<32&&catalogArtCursor<bank.count;i++){
@@ -472,7 +480,7 @@ Rectangle {
    if(track.artLocal===false&&fetchThumbnail(track,t))return;
   }
  }
- Timer {interval:800;repeat:true;running:app.visible&&!!app.api;onTriggered:fetchVisibleArtwork()}
+ Timer {interval:800;repeat:true;running:app.visible&&!!app.api&&(coverList||page==="flow"||page==="search");onTriggered:fetchVisibleArtwork()}
 
  property var cacheInfo: sessionData.cache || ({percent:-1,phase:"idle",target:"current"})
  property int cachePercent: typeof cacheInfo.percent === "number" ? cacheInfo.percent : -1
@@ -487,6 +495,11 @@ Rectangle {
  Timer {id:flowMetadata;interval:180;onTriggered:if(!coverFlow.moving)settledFlowIndex=flowIndex}
  Connections {target:coverFlow;onCurrentIndexChanged:flowMetadata.restart();onMovementEnded:flowMetadata.restart()}
  property bool mediaPage:page==="player"||page==="lyrics"
+ // A directory ticket can survive returning to the browser or switching to
+ // its seven-track transport queue. Neither needs a hidden full-size canvas.
+ readonly property bool catalogMedia:!!rows.catalog||!!player.catalog
+ readonly property bool deferCatalogLyrics:catalogMedia&&(!visible||page!=="lyrics")
+ onDeferCatalogLyricsChanged:if(lyricReady&&(visible||deferCatalogLyrics))syncLyrics()
  property bool coverList:page==="list"||page==="queue"
  property real contentInset:coverList?0:24
  property var flowSong:rows[settledFlowIndex]||({id:"",name:"暂无歌曲",artist:""})
@@ -525,7 +538,12 @@ Rectangle {
    var absolute=fromQueue?player.catalogIndex-player.index+i:i;
    var track=catalogRow(i);
    if(!track||!track.id)return;
-   action("play",String(track.id),{catalog:ticket,offline:true,index:absolute});
+   // Freeze the identity, save the scroll position, then retire the list
+   // before requesting the decoder. Do not read from a retired slot.
+   var id=String(track.id);
+   go("player","正在播放");
+   action("play",id,{catalog:ticket,offline:true,index:absolute});
+   return;
   }else{
    // Legacy and online lists use the bounded queue protocol.
    var first=rows.length>20?Math.min(Math.max(0,i-3),rows.length-20):0;
@@ -732,7 +750,7 @@ Rectangle {
  function back(){if(forgetTarget){forgetTarget=null;return;}if(waveWide){waveView.item.wide=false;return;}if(cachePrompt){cachePrompt=null;return;}if(selectingCache){exitCacheSelection();return;}if(analysisOpen){analyzerLoader.item.closeView();return;}if(outputMenu){outputMenu=false;return;}if(playerMenu){playerMenu=false;return;}if(clearCacheConfirm){clearCacheConfirm=false;return;}if(coverMode){coverMode=false;return;}keyboard=false;modal=false;loginPolling=false;if(history.length){var h=history.slice(),last=h.pop();history=h;waveStartIndex=last.waveIndex||0;page=last.page;pageTitle=last.title;rows=last.rows;listing=last.listing;offset=last.offset;total=last.total;playlistId=last.playlistId;if(cachedList&&last.scroll)results.contentY=results.originY+last.scroll;}else{page="home";pageTitle="网易云音乐";}motion=-1;transition.restart();}
  function chooseTab(t){playerMenu=false;clearCacheConfirm=false;coverMode=false;tab=t;history=[];keyboard=false;loginPolling=false;notice="";rows=[];page=["home","search","library","settings"][t];pageTitle=["网易云音乐","搜索","我的音乐","设置"][t];motion=1;transition.restart();if(t===2&&networkConnected&&!clockNeedsSync&&!pending&&!sessionData.busy&&sessionData.savedAccount!==false&&!sessionData.accountExpired){wantAccount();restoreSession(sessionData,false);}}
  function time(ms){var s=Math.max(0,Math.floor((ms||0)/1000));return Math.floor(s/60)+":"+(s%60<10?"0":"")+(s%60);}
- function artVersion(id){return String(id)===String(song.id)?sessionData.artRevision||0:thumbnailVersions[id]||0;}
+ function artVersion(id){return String(id)===String(song.id)?sessionData.artRevision||0:thumbnailVersion(id);}
  function art(id){return id && api ? api+"art/"+id+"?v="+artVersion(id)+"r"+(imageRetries[id]||0) : "";}
  function load(kind,title,id){cancelCatalog();catalogRefreshTried=false;go("list",title);listing=kind;playlistId=id||"";rows=[];offset=0;total=0;fetchRows();}
  function fetchRows(){if(listing==="cached"){fetchCache();return;}action(listing,listing==="playlist"?playlistId+":"+offset:String(offset));}
@@ -743,22 +761,47 @@ Rectangle {
  function cacheSize(n){return (n/1048576).toFixed(1)+" MB";}
  function clearPlaybackCache(){clearCacheConfirm=false;action("clear-cache","",{confirm:true});}
  function parseRows(text){var a=[],lines=text.split("\n");total=0;for(var i=0;i<lines.length;i++){var s=lines[i].split("\t");if(s[0]==="page"){offset=Number(s[1]);total=Number(s[2]);}else if(s.length>=4 && /^\d+$/.test(s[0]))a.push({id:s[0],duration:Number(s[1]),name:s[2],artist:s[3]});}rows=a;}
- function parseLyrics(text){var a=[],lines=text.split("\n");for(var i=0;i<lines.length;i++){var re=/\[(\d+):(\d+(?:\.\d+)?)\]/g,m;var words=lines[i].replace(/\[[^\]]*\]/g,"").trim();while((m=re.exec(lines[i]))!==null)if(words)a.push({at:Number(m[1])*60000+Number(m[2])*1000,text:words});}a.sort(function(a,b){return a.at-b.at;});lyrics=a;}
+ // The current status already owns the raw LRC. Don't keep a second JS
+ // object graph for a hidden lyrics page while the catalog or player is up.
+ function syncLyrics(){
+  if(deferCatalogLyrics){
+   lyricSeen=-1;
+   if(lyrics.length)lyrics=[];
+   return;
+  }
+  if(typeof sessionData.lyricRevision!=="number"||sessionData.lyricRevision===lyricSeen)return;
+  lyricSeen=sessionData.lyricRevision;
+  parseLyrics(sessionData.lyrics||"");
+ }
+ function parseLyrics(text){
+  var a=[],re=/\[(\d+):(\d+(?:\.\d+)?)\]/g,tags=/\[[^\]]*\]/g;
+  for(var start=0;start<text.length;start=end+1){
+   var end=text.indexOf("\n",start);
+   if(end<0)end=text.length;
+   var line=text.substring(start,end),words=line.replace(tags,"").trim(),m;
+   if(!words)continue;
+   re.lastIndex=0;
+   while((m=re.exec(line))!==null)a.push({at:Number(m[1])*60000+Number(m[2])*1000,text:words});
+  }
+  a.sort(function(a,b){return a.at-b.at;});lyrics=a;
+ }
  function consume(s){
   // A completed cache write changes the URL itself. Drop only the delayed
   // placeholder retries for that song, even on the same command revision.
   if(s.artState==="ready"&&s.artRevision!==sessionData.artRevision&&s.player&&s.player.song)cancelArtRetry(s.player.song.id);
   if(typeof s.thumbnailRevision==="number"&&s.thumbnailRevision!==thumbnailSeen){
-   thumbnailSeen=s.thumbnailRevision;
    if(s.thumbnailId){
     cancelArtRetry(s.thumbnailId);
     if(rows.catalog){
      var doneTrack=cacheTrack(String(s.thumbnailId));if(doneTrack)doneTrack.artLocal=true;
     }
-    var versions={};for(var key in thumbnailVersions)versions[key]=thumbnailVersions[key];
-    if(Object.keys(versions).length>400)versions={};
-    versions[s.thumbnailId]=s.thumbnailRevision;thumbnailVersions=versions;
+    if(thumbnailVersions[s.thumbnailId]===undefined){
+     if(thumbnailOrder.length>=128)delete thumbnailVersions[thumbnailOrder.shift()];
+     thumbnailOrder.push(s.thumbnailId);
+    }
+    thumbnailVersions[s.thumbnailId]=s.thumbnailRevision;
    }
+   thumbnailSeen=s.thumbnailRevision;
   }
   var vr=typeof s.volumeRevision==="number"?s.volumeRevision:0;
   if(volumeSeen>=0&&vr!==volumeSeen&&s.active)showVolume(s.player.volume);
@@ -787,7 +830,7 @@ Rectangle {
   var message=s.message&&s.message!=="正在连接音源…"&&s.message!=="正在缓冲"?s.message:"";
   if(message===scopedReceipt&&(discovery||!phonePanel||first||(s.revision===seen&&notice!==scopedReceipt)))message="";
   if(message)notice=message;else if(notice===backendNotice)notice="";backendNotice=message;
-  if(s.lyricRevision!==lyricSeen){lyricSeen=s.lyricRevision;parseLyrics(s.lyrics||"");}
+  syncLyrics();
   updateActiveLyric();
   // Handoffs can finish without a new revision (including an already selected
   // output). Wait for the actual idle state, not only the job receipt.
@@ -861,11 +904,41 @@ Rectangle {
  Component {id: glyph;Canvas {property string name: parent.symbol||"music";property color ink: parent.ink||app.primary;onNameChanged:requestPaint();onInkChanged:requestPaint();onPaint:app.icon(getContext("2d"),name,width,height,ink)}}
 
  Item {anchors.fill:parent;clip:true
-  Image {id:atmosphere;anchors.fill:parent;source:art(backgroundId);sourceSize.width:16;sourceSize.height:16;fillMode:Image.PreserveAspectCrop;smooth:true;asynchronous:true;opacity:0.7;onStatusChanged:if(status===Image.Error&&backgroundId===song.id)artDecodeError()}
+  Image {id:atmosphere;anchors.fill:parent;source:visible&&!app.catalogMedia?art(backgroundId):"";sourceSize.width:16;sourceSize.height:16;fillMode:Image.PreserveAspectCrop;smooth:true;asynchronous:true;opacity:0.7;onStatusChanged:if(status===Image.Error&&backgroundId===song.id)artDecodeError()}
   Rectangle {anchors.fill:parent;color:mediaPage?"#301b1428":"#a015131f"}
-  Rectangle {anchors.fill:parent;color:mediaTint;opacity:mediaPage?0.72:0}
+  Rectangle {anchors.fill:parent;color:app.catalogMedia?app.baseInk:mediaTint;opacity:mediaPage?(app.catalogMedia?1:0.72):0}
  }
  Item {id:coverPosition;objectName:"CloudCoverPosition";width:480;height:800;visible:mediaPage
+ // Let the retired viewport drain before fetching the new cover. The
+ // current playback status, not an old click, owns the one decoded image.
+ Image {id:catalogCover;objectName:"CloudCatalogCover";width:480;height:480
+  x:34*(1-playerReveal);y:capsuleOriginY*(1-playerReveal)
+  transformOrigin:Item.TopLeft;scale:52/480+(1-52/480)*playerReveal
+  visible:app.catalogMedia&&!app.coverMode&&!app.analysisOpen
+  asynchronous:true;cache:false;fillMode:Image.PreserveAspectCrop
+  readonly property string targetArt:visible&&app.player.catalog&&app.song.id?app.art(app.song.id):""
+  property int pressure:2
+  property int generation:0
+  property bool checking:false
+  function checkHealth(){
+   if(!targetArt||checking||!app.api)return;
+   var token=generation;checking=true;
+   app.request("GET","analysis-health",null,function(code,text){
+    if(token!==generation)return;
+    checking=false;pressure=app.coverPressure(code,text);
+   });
+  }
+  onTargetArtChanged:{generation++;checking=false;pressure=2;if(targetArt)coverDelay.restart();}
+  Timer {id:coverDelay;interval:120;onTriggered:catalogCover.checkHealth()}
+  Timer {interval:1400;running:!!catalogCover.targetArt;repeat:true;onTriggered:catalogCover.checkHealth()}
+  sourceSize:pressure===0?Qt.size(480,480):Qt.size(240,240)
+  source:pressure<2?targetArt:""
+  onStatusChanged:if(status===Image.Error&&targetArt)app.artDecodeError()
+  Rectangle {anchors.bottom:parent.bottom;width:parent.width;height:180;visible:parent.status===Image.Ready
+   gradient:Gradient {GradientStop {position:0;color:Qt.rgba(app.baseInk.r,app.baseInk.g,app.baseInk.b,0)} GradientStop {position:1;color:app.baseInk}}
+  }
+ }
+ Loader {active:app.visible&&!app.catalogMedia;sourceComponent:Component {
  Canvas {id:coverFade;objectName:"CloudCoverFade";x:34*(1-playerReveal);y:capsuleOriginY*(1-playerReveal);width:480;height:480;visible:mediaPage
   transformOrigin:Item.TopLeft;scale:52/480+(1-52/480)*playerReveal
   // Retain exactly the current cover while navigating. Clearing its source on
@@ -890,6 +963,16 @@ Rectangle {
    c.clearRect(0,0,width,height);c.drawImage(artwork,0,0,480,480);
    c.globalCompositeOperation="destination-in";var fade=c.createLinearGradient(0,300,0,480);fade.addColorStop(0,"white");fade.addColorStop(1,"transparent");c.fillStyle=fade;c.fillRect(0,0,width,height);c.globalCompositeOperation="source-over";}
  }
+ }}
+ }
+ function coverPressure(code,text){
+  if(code===200&&text&&text.length<160){
+   try{
+    var state=JSON.parse(text);
+    if(!state.dark&&(state.pressure===0||state.pressure===1))return state.pressure;
+   }catch(e){}
+  }
+  return 2;
  }
  MouseArea {anchors.fill:parent;onClicked:{}}
  // Navigation lives above content; no live blur or full-screen offscreen textures.
@@ -999,12 +1082,15 @@ Rectangle {
    spacing:page==="network"||page==="headphones"?8:0
    // The model is always usable. Defer covers until this exact catalog has
    // received a healthy reading; a delayed reply must not revive old rows.
-   readonly property bool indexed:app.cachedList&&!!app.rows.catalog
-   readonly property var listBank:visible&&indexed?app.catalogWindow:null
+   // Keep retiring delegates on the lightweight path. Switching back to
+   // regular loaders/image caching during teardown creates transient copies.
+   readonly property bool indexed:!!app.rows.catalog
+   readonly property var emptyRow:({name:"",artist:""})
+   readonly property var listBank:visible&&app.cachedList&&indexed?app.catalogWindow:null
    readonly property var healthBank:app.api?listBank:null
    property int artPressure:2
    readonly property bool coversAllowed:artPressure<2
-   onListBankChanged:if(listBank)catalogScroll.restart()
+   onListBankChanged:if(listBank)catalogScroll.restart();else coverStep.stop()
    onHealthBankChanged:{artPressure=2;checkCoverHealth();}
    function checkCoverHealth(){
     var bank=healthBank;
@@ -1013,13 +1099,7 @@ Rectangle {
     app.request("GET","analysis-health",null,function(code,text){
      bank.checking=false;
      if(bank!==results.healthBank||bank.failed)return;
-     var pressure=2;
-     if(code===200&&text&&text.length<160){
-      try{
-       var state=JSON.parse(text);
-       if(!state.dark&&(state.pressure===0||state.pressure===1))pressure=state.pressure;
-      }catch(e){}
-     }
+     var pressure=app.coverPressure(code,text);
      results.artPressure=pressure;
      if(pressure)bank.repair=-1;
     });
@@ -1038,7 +1118,12 @@ Rectangle {
     }
     // A synchronous hit may skip Image.Loading. In that case there is no
     // status edge to advance the queue, so arm one follow-up tick as well.
-    if(first){first.admittedCover=first.wantedCover;coverStep.start();}
+    if(first){
+     // Changing sourceSize on a live image would decode every visible
+     // row together. Apply the budget only when admitting a new cover.
+     first.coverPixels=artPressure===1?96:app.artThumbnailSize;
+     first.admittedCover=first.wantedCover;coverStep.start();
+    }
    }
    Component {id:compactBadge
     Rectangle {property var design:parent.badgeStyle
@@ -1092,12 +1177,13 @@ Rectangle {
    }
    delegate:Rectangle {width:results.width;height:app.coverList?132:listing==="cached"?112:92;radius:(page==="network"||page==="headphones")?app.groupRadius:0;border.width:(page==="network"||page==="headphones")?1:0;border.color:menuEdge;color:rowHit.pressed?menuPressed:(page==="network"||page==="headphones")?menuSurface:app.coverList?"#0cffffff":"transparent"
     property var currentRow:app.rows.catalog?app.peekCatalogRow(index):app.rows[index]
-    property var rowData:currentRow||({name:"",artist:""})
+    property var rowData:currentRow||results.emptyRow
     readonly property bool artLoading:rowImage.status===Image.Loading
     readonly property bool inViewport:!!results.listBank&&results.coversAllowed&&
        y+height>results.contentY&&y<results.contentY+results.height
     readonly property string wantedCover:inViewport?app.cachedArt(rowData):""
     property string admittedCover:""
+    property int coverPixels:app.artThumbnailSize
     onWantedCoverChanged:{admittedCover="";if(wantedCover)coverStep.start();}
     onArtLoadingChanged:if(results.listBank&&!artLoading)coverStep.start()
     Item {x:app.coverList?-10:8;y:app.coverList?(index===0?8:-18):17;width:app.coverList?170:56;height:width;rotation:app.coverList?(index%2?-7:5):0
@@ -1106,8 +1192,8 @@ Rectangle {
      Text {anchors.centerIn:parent;visible:results.indexed&&rowImage.status!==Image.Ready;text:"♪";font.family:app.uiFont;font.pixelSize:26;color:secondary}
      Image {id:rowImage
       objectName:"CloudRowArt"+index;anchors.fill:parent;visible:page!=="network"&&page!=="headphones"
-      source:visible?(results.indexed?admittedCover:app.cachedList?app.cachedArt(rowData):art(rowData.id)):"";fillMode:Image.PreserveAspectCrop;asynchronous:true;cache:!results.indexed
-      sourceSize:Qt.size(app.artThumbnailSize,app.artThumbnailSize)
+      source:visible&&results.visible?(results.indexed?admittedCover:app.cachedList?app.cachedArt(rowData):art(rowData.id)):"";fillMode:Image.PreserveAspectCrop;asynchronous:true;cache:!results.indexed
+      sourceSize:Qt.size(coverPixels,coverPixels)
       onStatusChanged:if(status===Image.Error)queueArtRetry(rowData.id)
      }
     }
@@ -1449,7 +1535,7 @@ Rectangle {
     }
    }
   }
-  ListView {id:lyricList;objectName:"CloudLyrics";visible:mediaPage;enabled:page==="lyrics";opacity:0;x:34;y:480;width:412;height:322;clip:true;model:lyricRows;boundsBehavior:Flickable.StopAtBounds;flickDeceleration:1700
+  ListView {id:lyricList;objectName:"CloudLyrics";visible:mediaPage;enabled:page==="lyrics";opacity:0;x:34;y:480;width:412;height:322;clip:true;model:app.catalogMedia&&(!app.visible||page!=="lyrics")?[]:lyricRows;boundsBehavior:Flickable.StopAtBounds;flickDeceleration:1700
    highlightRangeMode:lyricFollowing?ListView.ApplyRange:ListView.NoHighlightRange
    preferredHighlightBegin:Math.max(0,(height-(currentItem?currentItem.height:94))/2)
    preferredHighlightEnd:preferredHighlightBegin+(currentItem?currentItem.height:94)
@@ -1593,6 +1679,18 @@ Rectangle {
  property bool catalogRefreshTried:false
  property var catalogWindow:visible&&(cachedList||waveActive)&&rows.catalog?
      ({ticket:rows.catalog,count:rows.length,pages:[],wanted:[],active:-1,art:null,repair:-1,failed:false}):null
+ property var retainedWindow:null
+ onCatalogWindowChanged:{
+  // A pending request captures its window until completion or timeout.
+  // Let stale callbacks keep only the identity, never the retired blocks.
+  var old=retainedWindow;
+  retainedWindow=catalogWindow;
+  if(old&&old!==catalogWindow){
+   old.failed=true;old.pages.length=0;old.wanted.length=0;
+   old.art=null;old.partial=null;
+  }
+  if(!catalogWindow)catalogDispatch.stop();
+ }
  Timer {id:catalogDispatch;interval:8;onTriggered:app.pumpCatalog()}
  // Coalesce rapid jumps. Never queue every row crossed by the scrollbar.
  Timer {id:catalogScroll;interval:results.moving?50:12;onTriggered:if(app.catalogWindow&&app.cachedList)app.requestViewport()}
@@ -1697,7 +1795,7 @@ Rectangle {
   request("GET","catalog/"+bank.ticket+"/"+start+"/"+limit,null,function(code,text){
    catalogReading=false;bank.active=-1;
    // A callback may outlive navigation, deletion or a new generation.
-   if(bank!==catalogWindow||bank.failed||(job&&job!==catalogJob)){catalogDispatch.restart();return;}
+   if(bank!==catalogWindow||bank.failed||(job&&job!==catalogJob)){if(catalogWindow)catalogDispatch.restart();return;}
    var items=catalogReply(code,text,start,limit,bank.count);
    if(!items){catalogError(code===409);return;}
    if(job){

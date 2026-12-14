@@ -1,4 +1,4 @@
-"""Prepare the 1.1.0 application archives offline from the pinned compact build.
+"""Prepare the 1.1.1 application archives offline from the compact build and reviewed UI.
 
 No device state, installer, boot image, network service or account is needed.
 Only the fixed local input is accepted. Keep all code and data addresses stable.
@@ -9,6 +9,8 @@ import json
 from pathlib import Path
 import re
 import struct
+import subprocess
+import sys
 import tarfile
 import tempfile
 import zipfile
@@ -16,7 +18,8 @@ import zlib
 
 import public_payload as pp
 
-VERSION = '1.1.0'
+VERSION = '1.1.1'
+UI_SHA = '5017ae2b072d71c366f3ff988334337d7ff5fc7fe857c27b225517268087540c'
 INPUT = '08ff3e3b2b71e3f7b315a602e9c94b1b05d9e13f9d6dc8ea9e0f4133aba9dd0f'
 PREVIOUS = '9fbdadbaa943d4cffbacd326c2e69be87feed377cf2ac74cbea57f107e173ecf'
 # Exact diagnostic paths and total path counts from the pinned ELF files.
@@ -138,6 +141,17 @@ def _manifest(files, runtime, core=None):
     return dict(pp.manifest(files, runtime, core), version=VERSION)
 
 
+def reviewed_ui():
+    generator = Path(__file__).resolve().with_name('build_sony_cloud_script.py')
+    with tempfile.TemporaryDirectory() as temp:
+        output = Path(temp)/'sony-cloud-body.js'
+        subprocess.run([sys.executable, '-B', str(generator), '--output', str(output)],
+                       timeout=60, check=True)
+        data = output.read_bytes()
+    require(pp.archive.sha(data) == UI_SHA, 'Unexpected cloud UI bundle')
+    return data
+
+
 def _inputs(src):
     m = json.loads(src.read('manifest.json'))
     runtime = json.loads(pp.RUNTIME_LOCK.read_bytes())
@@ -154,6 +168,7 @@ def _inputs(src):
         users.update(tags)
     require(len(users) == 1, 'Unexpected developer paths')
     desc = json.loads(pp.release_description())
+    changes[pp.BASE+'sony-cloud-body.js'] = reviewed_ui()
     changes[pp.DESCRIPTION] = pp.canonical(dict(desc, version=VERSION))+b'\n'
     for path, data in changes.items():
         files[path] = pp.metadata(data, files[path]['mode'])

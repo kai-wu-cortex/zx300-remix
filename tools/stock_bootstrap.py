@@ -149,6 +149,11 @@ def build(original, run_stock, enable_adb, *, identity, device_sha256, recovery,
     run = replace_once(run, 'test "$($B sha256sum "$UPG" | $B cut -d \' \' -f1)" = '+SOURCE_SHA,
                        '$B cmp "$UPG" '+tx+'/bootstrap.UPG')
     script = checked_userdata(script)
+    # The original script inferred local storage availability from the
+    # optional Windows icon file. Check this transaction's on-volume file,
+    # verified below against the mounted update image, instead.
+    script = replace_once(script, 'USB_MOUNTED_FILE="/contents/DevIcon.fil"',
+                          'USB_MOUNTED_FILE="'+tx+'/bootstrap.UPG"')
     script = replace_once(script, 'WORKDIR=/opt2/workdir', 'WORKDIR=/opt2/zx300-first-'+identity)
     # run-stock expects the fixed upstream scratch location. Pass its actual
     # location explicitly, while preserving the source's boot backup behavior.
@@ -173,6 +178,11 @@ def build(original, run_stock, enable_adb, *, identity, device_sha256, recovery,
   fwpchk -f "$FWUP_FILE_PATH" -10 "$USERDATA" || exit 42
   test "$(/xbin/busybox head -c {len(data)} "$USERDATA" | /xbin/busybox sha256sum | /xbin/busybox cut -d ' ' -f1)" = {sha(data)} || exit 43'''
     script = replace_once(script, old, new)
+    # No external archive selection is left in this pinned bootstrap. A
+    # previous package's unused regular file must never be read or removed.
+    script = replace_once(script, 'USERDATA_CONTENTS="/contents/userdata.tar.gz"', ': # embedded input only')
+    if 'USERDATA_CONTENTS' in script or '/contents/userdata.tar.gz' in script:
+        raise ValueError('Unexpected external bootstrap input')
     script = replace_once(script, '${RM} -r "${USERDATA_DIR}"', ': # preserve userdata evidence')
     script = replace_once(script, '${RM} -r "${USERDATA}"', ': # preserve embedded userdata')
     script = replace_once(script, '${RM} -r "${TEMPDIR}"', ': # preserve bootstrap steps and original boot')
@@ -185,9 +195,11 @@ def build(original, run_stock, enable_adb, *, identity, device_sha256, recovery,
     for p,h in sorted(recovery.items()): identity_checks.append(f'test "$($B sha256sum {p} | $B cut -d \' \' -f1)" = {h}')
     guards=['B=/xbin/busybox', 'TX='+tx, *identity_checks]
     guards += ['test -d "$TX"', 'test ! -L "$TX"', 'test ! -e "$TX/bootstrap.log"',
+               'test -f /contents/NW_WM_FW.UPG', 'test -f "$TX/bootstrap.UPG"',
                'test ! -L /contents/NW_WM_FW.UPG', 'test ! -L "$TX/bootstrap.UPG"',
                '$B cmp /contents/NW_WM_FW.UPG "$TX/bootstrap.UPG"',
-               'test ! -e /contents/userdata', 'test ! -e /contents/userdata.tar.gz', 'test ! -e /contents/steps',
+               'test ! -e /contents/userdata', 'test ! -L /contents/userdata.tar.gz',
+               'test ! -e /contents/userdata.tar.gz || test -f /contents/userdata.tar.gz', 'test ! -e /contents/steps',
                'test ! -e /opt2/stock/conf_bk',
                'test "$($B head -c 7168000 /emmc@bootimg | $B sha256sum | $B cut -d \' \' -f1)" = 6cefc5634e849d13b86b23d0e2ea1be2b213131fd3eb401a5c4f6f1a124e4aac',
                'test ! -L /system', 'test ! -L /data', '$B mkdir -p /system /data',

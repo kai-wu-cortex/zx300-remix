@@ -132,7 +132,7 @@ def _verify(out,report,expected):
 
 
 def build(source,zig,scsi,compat,app,upstream,out):
-    if TARGET!=sfx.DISPLAY_VERSION+'.0' or BUNDLE!=COMPACT_SHA:
+    if TARGET!=sfx.DISPLAY_VERSION or BUNDLE!=COMPACT_SHA:
         raise ValueError('Inconsistent public installer version or application digest')
     out=Path(out).absolute()
     if out.exists() or out.is_symlink():

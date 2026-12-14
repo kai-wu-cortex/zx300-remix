@@ -5,6 +5,7 @@ has its own new receipt, not a historical installation or a restore witness.
 """
 from pathlib import Path
 import secrets
+import stat
 import time
 import uuid
 
@@ -30,14 +31,17 @@ def check_root(root, ident=None):
     allowed=set() if ident is None else {LOCKFILE,SETUP,'ZX300-FIRST-'+token(ident,16)}
     for index,path in enumerate(root.iterdir()):
         need(index<MAX_ROOT_ENTRIES, '内部存储根目录项目过多，无法核对。')
-        plain_stat(path)
+        meta=plain_stat(path)
         name=path.name.casefold()
+        if name=='userdata.tar.gz':
+            need(stat.S_ISREG(meta.st_mode),CONFLICT)
+            continue
         if path.name in allowed:
             allowed.remove(path.name)
             continue
         need(not name.startswith(('rx','zx300-', '.zx300-', 'remixdev-', 'nw_wm_fw.upg',
                                   '.wiliwili-zx300','.astrapod-zx300','zx300_remix_'))
-             and name not in ('cfw','userdata','userdata.tar.gz','steps'),CONFLICT)
+             and name not in ('cfw','userdata','steps'),CONFLICT)
     need(not allowed, '首次安装的暂存记录已变化。')
 
 

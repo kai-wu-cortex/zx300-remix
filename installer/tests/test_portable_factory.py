@@ -22,6 +22,19 @@ def media(root):
 
 
 class Factory(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get('ZX300_VERIFIED_KIT'), 'Verified local Windows kit required')
+    def test_factory_bootstrap_uses_transaction_instead_of_external_archive_or_icon(self):
+        kit=Path(os.environ['ZX300_VERIFIED_KIT'])
+        source=dict(id='1'*16,nonce='2'*64,policy='explicit-skip',model_id=MODEL,
+                    device_sha256='3'*64,usb_serial_sha256='4'*64)
+        image=host.factory.image_for(kit,source)
+        script=host.factory.sony_upg.unpack(image)[0].rstrip(b'\0').decode()
+        self.assertIn('USB_MOUNTED_FILE="/contents/ZX300-FIRST-'+source['id']+'/bootstrap.UPG"',script)
+        self.assertIn('$B cmp /contents/NW_WM_FW.UPG "$TX/bootstrap.UPG"',script)
+        self.assertNotIn('DevIcon.fil',script)
+        self.assertNotIn('USERDATA_CONTENTS',script)
+        self.assertIn('test ! -L /contents/userdata.tar.gz',script)
+
     def test_known_install_ignores_stale_disk_and_selects_upgrade_or_same_version_reinstall(self):
         from unittest.mock import Mock
         args=SimpleNamespace(check_package=False,interactive=True,resume_application=None,

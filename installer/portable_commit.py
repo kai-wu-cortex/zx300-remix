@@ -32,7 +32,7 @@ def private_backup(d,work):
     return mapping
 
 
-def wait_player(adb,device_hash,prior_boot,ready_path,timeout=720,*,first=False,progress=None):
+def wait_player(adb,device_hash,prior_boot,ready_path,timeout=1200,*,first=False,progress=None):
     import subprocess
     if first:
         import re

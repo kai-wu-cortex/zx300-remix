@@ -8,7 +8,13 @@ Item {
   id:app;visible:true
   function poll(){}
   function art(id){return id?Qt.resolvedUrl("artwork-fixture.png")+"?id="+id+"&v="+artVersion(id):"";}
-  function action(command,arg,body){spec.command=command;spec.arg=arg;spec.body=body||{};}
+  function action(command,arg,body){
+   if(command==="play"&&body&&body.catalog){
+    var list=spec.find("CloudResults");
+    spec.rowsAtPlay=list.count;spec.readingAtPlay=!!app.catalogWindow;
+   }
+   spec.command=command;spec.arg=arg;spec.body=body||{};
+  }
   function request(method,route,body,callback){
    if(method==="GET"&&route.indexOf("catalog/")===0)spec.reads.push({path:route,finish:callback});
    if(method==="GET"&&route==="analysis-health"){
@@ -29,6 +35,8 @@ Item {
   property string command:""
   property string arg:""
   property var body:({})
+  property int rowsAtPlay:-1
+  property bool readingAtPlay:false
   function find(key){return findChild(app,key);}
   function tracks(start,length,hasArt){
    var a=[];
@@ -128,6 +136,54 @@ Item {
    app.sessionData={active:true,network:"disconnected",queue:tracks(53,20,true),player:{offlineOnly:true,song:tracks(68,1,true)[0],catalog:"41",catalogTotal:73,catalogIndex:68}};
    app.openFlow();compare(app.rows.length,73);
    compare(app.waveStartIndex,68);drain(true,5);app.playFlow(71);compare(arg,"1071");compare(body.index,71);verify(!body.queue);
+  }
+  function test_thumbnail_history_stays_bounded(){
+   var versions=app.thumbnailVersions;
+   for(var i=1;i<=211;i++){
+    app.consume({active:true,player:{volume:30},network:"disconnected",revision:1,queue:[],
+                 thumbnailRevision:i,thumbnailId:String(1000+i)});
+   }
+   verify(versions===app.thumbnailVersions);
+   compare(Object.keys(versions).length,128);compare(app.thumbnailOrder.length,128);
+   compare(app.artVersion("1001"),0);compare(app.artVersion("1211"),211);
+  }
+  function test_cached_play_after_forty_covers(){
+   app.api="http://fixture/";begin(211);next(true,0);
+   var list=find("CloudResults");
+   for(var pos=0;pos<=40;pos+=5){
+    list.positionViewAtIndex(pos,ListView.Beginning);drain(true,4);
+    tryCompare(find("CloudRowArt"+pos),"status",Image.Ready,1800);
+    verify(app.catalogWindow.pages.length<=3);
+    if(pos>5)verify(!find("CloudRowArt"+(pos-10)));
+   }
+   var scroll=list.contentY-list.originY,oldWindow=app.catalogWindow;
+   var tap=find("CloudTrackRow41");verify(tap&&tap.enabled);
+   mouseClick(tap,240,52);
+   compare(command,"play");compare(body.catalog,"41");compare(body.index,41);compare(arg,"1041");
+   compare(rowsAtPlay,0,"drop delegates before the playback worker allocates its buffers");
+   verify(!readingAtPlay);verify(!find("CloudRowArt41"));
+   compare(oldWindow.pages.length,0);compare(oldWindow.wanted.length,0);
+   compare(oldWindow.art,null);compare(oldWindow.partial,null);
+   app.consume({active:true,revision:1,queue:[],lyricRevision:42,lyrics:"[00:01][00:03.50]A\n[00:02]B",
+      player:{offlineOnly:true,song:tracks(41,1,true)[0],catalog:"41",catalogTotal:211,catalogIndex:41},artState:"ready"});
+   wait(250);
+   compare(app.lyrics.length,0);
+   compare(find("CloudLyrics").count,0,"no offscreen lyric layout during cached playback");
+   verify(!find("CloudCoverFade"),"avoid allocating the full-size canvas");
+   var image=find("CloudCatalogCover");
+   tryCompare(image,"status",Image.Ready);
+   verify(!image.cache);compare(image.sourceSize.width,480);
+   health={pressure:1};image.checkHealth();
+   tryCompare(image,"status",Image.Ready);compare(image.sourceSize.width,240);
+   health={pressure:2};image.checkHealth();tryCompare(image,"status",Image.Null);
+   health={pressure:0};image.checkHealth();tryCompare(image,"status",Image.Ready);
+   app.openLyrics();tryCompare(find("CloudLyrics"),"count",3);
+   compare(app.lyrics[1].text,"B");compare(app.lyrics[2].at,3500);
+   app.back();tryCompare(find("CloudLyrics"),"count",0);
+   compare(app.lyrics.length,0);compare(app.lyricRows.length,0);
+   app.back();tryCompare(list,"count",211);
+   tryCompare(image,"status",Image.Null);verify(Math.abs(list.contentY-list.originY-scroll)<3);
+   drain(true,4);tryCompare(find("CloudRowArt41"),"status",Image.Ready,1800);
   }
   function test_reopen_from_player_uses_catalog(){
    app.chooseTab(0);app.page="player";

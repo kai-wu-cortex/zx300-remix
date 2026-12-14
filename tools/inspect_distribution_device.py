@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import threading
@@ -161,10 +162,47 @@ class ReadOnlyScsi:
 
 
 class WindowsVolume:
+    @staticmethod
+    def _physical_extent(k,handle,removable):
+        """Use the same volume handle throughout. Never infer extents from free space."""
+        def query(code,size,allow_unsupported=False):
+            data=ctypes.create_string_buffer(size)
+            received=ctypes.c_uint32()
+            ok=k.DeviceIoControl(handle,code,None,0,ctypes.byref(data),size,ctypes.byref(received),None)
+            if not ok:
+                error=ctypes.get_last_error()
+                if error in (21,1112,1167):
+                    raise InspectionError('volume-mapping-unavailable')
+                # Some removable-disk drivers lack the volume manager control.
+                # ERROR_MORE_DATA (a spanned volume) must never use this fallback.
+                if allow_unsupported and error in (1,50,87) and not received.value:
+                    return None
+            if not ok or received.value!=size:
+                raise InspectionError('single-physical-target-unverified')
+            return data.raw
+
+        # Native Win32 and Win64 both align LARGE_INTEGER on eight bytes.
+        extent=query(0x00560000,32,removable)  # IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS
+        if extent is not None:
+            count,disk,offset,length=struct.unpack('<I4xI4xqq',extent)
+            if count!=1:
+                raise InspectionError('single-physical-target-unverified')
+        else:
+            # IOCTL_STORAGE_GET_DEVICE_NUMBER and IOCTL_DISK_GET_PARTITION_INFO_EX
+            # independently identify the disk and partition. The installer also
+            # requires this disk number to match the Sony parent and LUN 0.
+            kind,disk,partition=struct.unpack('<III',query(0x002d1080,12))
+            style,offset,length,index=struct.unpack_from('<I4xqqI',query(0x00070048,144))
+            if kind!=7 or partition==0xffffffff or partition!=index or style not in (0,1,2):
+                raise InspectionError('single-physical-target-unverified')
+        if disk==0xffffffff or offset<0 or length<=0 or offset+length>2**63-1:
+            raise InspectionError('single-physical-target-unverified')
+        return disk,offset,length
+
     def mapping(self,drive):
-        from ctypes import wintypes as w
         k=kernel32();root=Path(drive+'\\');plain_directory(root)
-        if k.GetDriveTypeW(str(root)) not in (2,3):raise InspectionError('direct-disk-volume-required')
+        drive_type=k.GetDriveTypeW(str(root))
+        if drive_type not in (2,3):raise InspectionError('direct-disk-volume-required')
         target=ctypes.create_unicode_buffer(512)
         count=k.QueryDosDeviceW(drive,target,len(target))
         paths=[p for p in target[:count].split('\0') if p] if count else []
@@ -173,18 +211,11 @@ class WindowsVolume:
         # FILE_ANY_ACCESS query on an access=0 handle: no disk reads/writes,
         # mount, lock, eject, flush or mode changes. Refuse spanned volumes.
         handle=k.CreateFileW('\\\\.\\'+drive,0,3,None,3,0,None)
-        if handle==ctypes.c_void_p(-1).value:raise InspectionError('volume-mapping-unavailable')
-        class Extent(ctypes.Structure):
-            _fields_=[('disk',w.DWORD),('offset',ctypes.c_longlong),('length',ctypes.c_longlong)]
-        class Extents(ctypes.Structure):
-            _fields_=[('count',w.DWORD),('extent',Extent)]
-        data=Extents();received=w.DWORD()
+        if handle in (None,ctypes.c_void_p(-1).value):raise InspectionError('volume-mapping-unavailable')
         try:
-            ok=k.DeviceIoControl(handle,0x00560000,None,0,ctypes.byref(data),ctypes.sizeof(data),ctypes.byref(received),None)
+            extent=self._physical_extent(k,handle,drive_type==2)
         finally:k.CloseHandle(handle)
-        if not ok or received.value<ctypes.sizeof(data) or data.count!=1 or data.extent.offset<0 or data.extent.length<=0:
-            raise InspectionError('single-physical-target-unverified')
-        return {'root':root,'signature':(paths[0],data.extent.disk,data.extent.offset,data.extent.length)}
+        return {'root':root,'signature':(paths[0],*extent)}
 
     def space(self,root):
         usage=shutil.disk_usage(root)

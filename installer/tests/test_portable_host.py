@@ -1,5 +1,6 @@
 """No live device, UAC or Sony updates in this suite."""
 from pathlib import Path
+import json
 import sys
 import tempfile
 import unittest
@@ -16,6 +17,21 @@ import sony_cng
 
 
 class HostTest(unittest.TestCase):
+    def test_sony_timeout_is_journalled_without_retry_or_success(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, state = Path(tmp), {}
+            persist = host.journal(root, state)
+            with patch.object(usb, 'check_tree'), patch.object(usb.subprocess, 'Popen') as run:
+                run.return_value.wait.return_value = 0x80045214 - (1 << 32)
+                usb.launch(root, {}, persist)
+                run.assert_called_once()
+            events = [json.loads(line) for line in (root/'events.jsonl').read_bytes().splitlines()]
+            self.assertEqual([entry['phase'] for entry in events], ['sony-intent', 'awaiting-device'])
+            self.assertEqual(events[-1]['sony_exit'], '0x80045214')
+            self.assertEqual(state['phase'], 'awaiting-device')
+            self.assertNotIn('sony_exit', state)
+            self.assertFalse((root/'verified.json').exists())
+
     def test_existing_host_request_is_reused_only_when_identical(self):
         with tempfile.TemporaryDirectory() as tmp:
             work=Path(tmp)

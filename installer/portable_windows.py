@@ -5,6 +5,7 @@ from ctypes import wintypes as w
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import threading
 import time
@@ -263,8 +264,9 @@ def _primary_node():
     return primary[0] if primary else None
 
 
-def _mounted_primary():
-    primary=_primary_node()
+def _mounted_primary(primary=None):
+    if primary is None:
+        primary=_primary_node()
     if primary is None:
         return None
     path,device = primary
@@ -287,8 +289,11 @@ def mounted_device():
 def storage_history(root):
     """Classify known conflicts without treating filenames as verified receipts."""
     inv = root_inventory(root)
-    if inv['update_files']:
-        names = '、'.join(item['name'] for item in inv['update_files'])
+    # This coordinator exclusively uses the transaction's embedded archive.
+    # root_inventory has already rejected non-files and reparse points.
+    pending=[item['name'] for item in inv['update_files'] if item['name']!='userdata.tar.gz']
+    if pending:
+        names = '、'.join(pending)
         raise ValueError('内置盘已有更新文件 '+names+'。请保留文件并核对上次更新结果，勿重复刷写。')
     markers = {item['name'] for item in inv['markers']}
     if markers & {'CFW','userdata','steps','ZX300_REMIX_DISABLE'}:
@@ -302,23 +307,28 @@ def _volume_geometry(root):
                                          w.LPDWORD,w.LPDWORD,w.LPWSTR,w.DWORD]
     k.GetDiskFreeSpaceW.argtypes = [w.LPCWSTR,w.LPDWORD,w.LPDWORD,w.LPDWORD,w.LPDWORD]
     label,fs = c.create_unicode_buffer(256),c.create_unicode_buffer(64)
-    need(k.GetVolumeInformationW(str(root),label,len(label),None,None,None,fs,len(fs)),
-         '无法读取 WALKMAN 内置卷信息。')
+    def check(ok,reason):
+        if not ok and c.get_last_error() in (21,1112,1167):
+            raise InspectionError('volume-mapping-unavailable')
+        need(ok,reason)
+    check(k.GetVolumeInformationW(str(root),label,len(label),None,None,None,fs,len(fs)),
+          '无法读取 WALKMAN 内置卷信息。')
     sectors,size,free,total = (w.DWORD() for _ in range(4))
-    need(k.GetDiskFreeSpaceW(str(root),c.byref(sectors),c.byref(size),c.byref(free),c.byref(total)),
-         '无法读取 WALKMAN 内置盘簇大小。')
+    check(k.GetDiskFreeSpaceW(str(root),c.byref(sectors),c.byref(size),c.byref(free),c.byref(total)),
+          '无法读取 WALKMAN 内置盘簇大小。')
     return label.value.upper(),fs.value.upper(),sectors.value*size.value
 
 
-def _first_snapshot(tool,pristine):
-    target = _mounted_primary()
-    need(target,'未找到 WALKMAN 内部存储。请在播放器上开启 USB 大容量存储。')
-    drive,number,device = target
+def _first_snapshot(tool,pristine,primary):
+    drive,number,device = _mounted_primary(primary)
     windows = WindowsVolume()
     mapping = windows.mapping(drive)
     root,signature = mapping['root'],mapping['signature']
     need(signature[1]==number,'WALKMAN 磁盘映射已改变。')
     model,usb = ReadOnlyScsi(tool,drive).identity()
+    if model in ('0x23000006','0x23000007'):
+        raise ValueError('检测到标准版 NW-ZX300 ('+model+')。本安装包仅适配 NW-ZX300A。'
+                         '请保留当前系统，切换 USB 或清空存储无法改变机型。')
     need(model==MODEL,'此首装包仅支持 NW-ZX300A。')
     label,fs,allocation = _volume_geometry(root)
     space = windows.space(root)
@@ -336,8 +346,28 @@ def _first_snapshot(tool,pristine):
 def first_volume(tool, *, pristine=True):
     """Two independent read-only observations. No firmware or backup admission."""
     need(type(pristine) is bool)
-    a = _first_snapshot(tool,pristine)
-    b = _first_snapshot(tool,pristine)
+    # Windows may publish the disk interface and drive letter several seconds
+    # before FAT is ready. Keep the original USB identity even across retries.
+    # A conflicting mapping, wrong model or genuine ACL failure stops at once.
+    observations=[]
+    expected=None
+    retries=0
+    while len(observations)<2:
+        primary=_primary_node()
+        need(primary,'未找到 WALKMAN 内部存储。请在播放器上开启 USB 大容量存储。')
+        if expected is None:
+            expected=primary[1]
+        need(primary[1]==expected,'WALKMAN 设备身份已变化，请核对连接。')
+        try:
+            observations.append(_first_snapshot(tool,pristine,primary))
+        except (InspectionError,OSError) as exc:
+            transient=(isinstance(exc,InspectionError) and str(exc)=='volume-mapping-unavailable'
+                       or getattr(exc,'winerror',None) in (21,1112,1167))
+            if not transient or retries>=16:
+                raise
+            retries+=1
+            time.sleep(min(1,0.25*retries))
+    a,b=observations
     free = min(a.pop('free'),b.pop('free'))
     need(a==b,'WALKMAN 内置盘或设备身份已变化，请核对连接。')
     return dict(b,free=free)
@@ -394,9 +424,15 @@ def publish(tool,usb,selection,prior,code,ident,challenge,image,tx_request,recor
     need(volume(tool,usb,device=device)==selection)
     need(WindowsVolume().space(root)['free_bytes']>=required,'存储空间已发生变化，不能继续')
     for name in ('NW_WM_FW.UPG','NW_WM_FW.UPG.remix-part','CFW','ZX300_REMIX_DISABLE',
-                 'userdata.tar.gz','userdata','steps','RX'+ident,'ZX300-Remix.request.'+ident,
+                 'userdata','steps','RX'+ident,'ZX300-Remix.request.'+ident,
                  'ZX300-FIRST-'+ident):
         absent(root/name)
+    try:
+        legacy=plain_stat(root/'userdata.tar.gz')
+    except FileNotFoundError:
+        pass
+    else:
+        need(stat.S_ISREG(legacy.st_mode),'旧归档类型异常，已保留原件。')
     predecessor=root/('RX'+token(prior['id'],16))
     plain_directory(predecessor)
     match(predecessor/'state',sha(b'committed\n'))
@@ -430,11 +466,13 @@ def launch(target,hashes,persist):
     exe=target/'SoftwareUpdateTool.exe'
     # Leave the protected work tree intact even after an ambiguous exit.
     child=subprocess.Popen([str(exe)],cwd=target)
-    child.wait()
-    persist('awaiting-device')
+    # A process exit (including a vendor timeout) cannot prove the outcome.
+    # Record it for local troubleshooting and continue only through receipts.
+    exit_code=child.wait() & 0xffffffff
+    persist('awaiting-device',sony_exit=exit_code)
 
 
-def acknowledge(tool,usb,ident,request,result,timeout=600,upgrade_sha=None,*,device=None):
+def acknowledge(tool,usb,ident,request,result,timeout=1200,upgrade_sha=None,*,device=None):
     def current_volume():
         if device is None:
             return volume(tool,usb)

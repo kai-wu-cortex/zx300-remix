@@ -21,7 +21,7 @@ else:
     from first_install.services import stop_wampy_script
 
 
-COMPACT_SHA = 'bac2be93a47043d31304233e5b881e506467d42abacddc39a52a0b830be3afd2'
+COMPACT_SHA = '88703c3a28d4eeb744325d7181e945b8d6c5faf11b98e248acdf1166ca0d736a'
 B = '/system/xbin/busybox'
 MIB = 1024 * 1024
 BLOCK = 6 * MIB

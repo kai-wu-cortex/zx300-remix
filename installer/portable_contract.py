@@ -13,9 +13,9 @@ from restore_evidence import BOOT, SYSTEM, OFFICIAL
 from native_recovery import HISTORY_NATIVE
 from remix_release import evidence, transition
 
-TARGET = '1.1.0'
-BUNDLE = 'bac2be93a47043d31304233e5b881e506467d42abacddc39a52a0b830be3afd2'
-INVENTORY = '9c5a59879184247941e28449ba58e043c7cbef0fa999ea407cede3557991bf6d'
+TARGET = '1.1.1'
+BUNDLE = '88703c3a28d4eeb744325d7181e945b8d6c5faf11b98e248acdf1166ca0d736a'
+INVENTORY = '58c30f0b99bb3f0b44c50505da4b668820c4a66630d1f685fbf7b106ab302be3'
 CHECKS = 'system/vendor/rockbox-zx300/firmware-checksums.sha256'
 MODEL = '0x23000004'
 MIB = 1024 ** 2

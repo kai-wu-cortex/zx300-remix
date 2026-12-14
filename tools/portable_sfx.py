@@ -24,7 +24,7 @@ from package_sony_windows import LANGUAGES, MEMBERS, PINNED, RUNTIME, inventory,
 from sony_exe_shell import parse, reference, repack
 from windows_compat import compiler, import_header, requirements, resources
 
-DISPLAY_VERSION = '1.1'
+DISPLAY_VERSION = '1.1.1'
 PRODUCT = 'Remix '+DISPLAY_VERSION
 ENTRY = 'RemixStart.exe'
 UPG = 'Data/Device/NW_WM_FW.UPG'
@@ -108,7 +108,15 @@ def _configure_sony(root):
     product = b'<Product>NW-ZX300Series</Product>'
     if original.count(product) != 1:
         raise ValueError('Unexpected Sony product')
-    xml.write_bytes(original.replace(product, ('<Product>'+PRODUCT+'</Product>').encode('ascii')))
+    # The initial ROM backup and the extra boot may outlast the stock
+    # response window. Do not touch the vendor binaries or the model list.
+    timeout=b'<TimeOut>5:00</TimeOut>'
+    timer=b'<Timer>10:00</Timer>'
+    if original.count(timeout)!=1 or original.count(timer)!=1:
+        raise ValueError('Unexpected Sony response window')
+    xml.write_bytes(original.replace(product, ('<Product>'+PRODUCT+'</Product>').encode('ascii'))
+                    .replace(timeout,b'<TimeOut>15:00</TimeOut>')
+                    .replace(timer,b'<Timer>20:00</Timer>'))
     doc = ET.parse(xml)
     devices = [d.findtext('DevicePropertyProductInfo') for d in doc.findall('Devices/Device')]
     if (doc.findtext('Common/Version')!='2.02' or len(devices)!=8
