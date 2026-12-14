@@ -2,22 +2,19 @@
 
 Sony Walkman ZX300 系列的社区适配工程：保留 Sony 原生界面，加入网易云音乐、手机蓝牙网络共享、wiliwili，以及可切换的 AstraPod / Rockbox 播放体验。
 
-## 下载与安装路线
+## Remix 1.0 · Windows 重装与升级
 
-Windows 后续采用 **Sony 原版升级窗口的一键 EXE**：原版外壳、未修改的 `SoftwareUpdateTool.exe` / `WmFwUpdater.dll` 负责窗口、传输和激活，Remix 后台助手负责适配检查、备份策略、事务与 RXR1 完成回执。
+**仅支持 Sony 2.02 的 NW-ZX300A，且需保留这台播放器的安装或恢复记录。** 从未装过 Remix 的原厂机、标准 NW-ZX300、Walkman One 和记录缺失的设备请勿使用。
 
-**旧 v0.5.7 Windows 图形向导路线已作废，不再作为新安装、升级或新 Release 的推荐入口。** 历史文件保留用于已有事务的恢复。不要把 `ZX300-Remix-Installer.exe`、旧 ZIP 向导、0.5.6 控制台 Preview 1 或不含固件的外壳预览，当成本次 Sony 窗口 EXE。
+| 当前状态 | 1.0 如何处理 |
+| --- | --- |
+| 使用本项目恢复到原厂，保留了完整恢复目录和设备事务 | 选择电脑上的 `stock-verification.json`，核对备份后重装 |
+| 便携版 0.5.8，原电脑和播放器都保留了已核验的记录 | 自动核对 `verified.json`、原文件和回执，按差异升级 |
+| 已安装 1.0 | 校验后停止，避免重复刷写 |
 
-当前正在准备 `0.5.8` Sony 窗口预发布。发布前须人工核对实际 EXE；以 [Releases](https://github.com/kai-wu-cortex/zx300-remix/releases) 的附件清单和 SHA-256 为准，源码 ZIP 不是安装包。状态与验证边界见 [0.5.8 发布记录](docs/releases/v0.5.8-sony-exe-preview.1.md)。
+[下载 1.0 EXE](https://github.com/kai-wu-cortex/zx300-remix/releases/download/v1.0/ZX300-Remix-1.0-Sony-Windows.exe) · [SHA-256 校验表](https://github.com/kai-wu-cortex/zx300-remix/releases/download/v1.0/SHA256SUMS.txt) · [安装步骤](docs/UNIFIED_WINDOWS.md) · [发行说明](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v1.0)
 
-目前安装器仍绑定测试 NW-ZX300A、Sony 2.02 接口与已知事务，**不是适用于所有 ZX300 的通用安装包**。保留 Sony 系统，不要求先刷 Walkman One。未知设备、接口哈希不符或旧事务冲突必须拒绝，不能放宽检查。Sony 原版界面不代表 Sony 发布或签名；重打包 EXE 为未签名社区测试包。
-
-- [Sony 窗口安装与升级说明](docs/UNIFIED_WINDOWS.md)
-- [原版外壳与本机验证范围](docs/OFFICIAL_STYLE_INSTALLER.md)
-- [Windows 7 / 8 / 10 / 11 兼容目标与已测状态](docs/WINDOWS_HOST_COMPAT.md)
-- [Agent 安装指导](Agent_Install_Gudie.md)
-
-原生升级不要求用户敲 ADB 命令。原厂首装只有在 EXE 包含匹配的首装路线时才允许，现有实现是 Sony 窗口引导加内置 ADB 续装；不能宣称纯 UPG 首装已通用验收。当前 Windows 11 单机证据不能替代 Windows 7、8、10 或其他设备实测。
+程序在连接时识别设备，不预置个人序列号。Sony 原版更新窗口负责传输和发起更新，Remix 助手负责检查、备份与验收。社区重打包的 EXE 未获 Sony 签名。上一版 0.5.8 曾在一台 NW-ZX300A 上接续完成重装。**1.0 尚未进行实机写入验证**，遇到中断可能需要单独恢复。
 
 ## 已整理的功能
 
@@ -39,11 +36,11 @@ v0.4.0 已包含 [Sony 蓝牙耳机输出与锁屏播放](docs/BLUETOOTH_AUDIO.m
 
 ## 给使用者
 
-选择 Release 明确列出的 Sony 窗口 EXE 和同版校验表，核对适用机型、来源版本及事务。备份策略默认为完整系统区域备份；仅可明确选择并记录跳过，boot 和被替换文件仍须备份。安装期间停止播放，按窗口提示启用 USB 存储，保持供电和数据线连接。最终以正常启动后的 RXR1、文件清单及服务校验通过为完成依据。
+先核对 SHA-256，确认 Windows 已识别 ADB 驱动。只连接目标播放器，停止播放，保持 ADB 开启，**启动时关闭 USB 大容量存储**。助手提示后再开启共享。Sony 窗口显示完成后点「退出」，不要拔线，按提示关闭共享，等助手核验回执和应用文件。
 
-中断后保留电脑记录、设备事务、旧 UPG 和备份，先读取状态，不重复激活、不删除记录重装。已有 Remix 必须走匹配的升级或修复路线。需要 Agent 协助时请使用 [Agent_Install_Gudie.md](Agent_Install_Gudie.md)。
+建议保留完整系统分区备份，音乐和个人文件另行备份。遇到异常请保留电脑和设备上的全部记录，勿反复启动更新。1.0 没有一键回滚功能。请勿使用历史安装包或 BOUND-PREVIEW。
 
-Mac 和 CLI 的历史资料见 [Mac](docs/MACOS.md) 与 [CLI](docs/FIRST_INSTALL.md)，不属于本次 Windows Sony 窗口 EXE 的验收范围。[v0.5.7 固定版本资料](https://github.com/kai-wu-cortex/zx300-remix/tree/v0.5.7)仅供旧事务核对与维护，不作为新版安装入口。
+[备份与维护](docs/PUBLIC_WINDOWS_DISTRIBUTION.md) · [Windows 兼容范围](docs/WINDOWS_HOST_COMPAT.md) · [Agent 安装指导](Agent_Install_Gudie.md)
 
 ## 给开发者
 

@@ -1,21 +1,31 @@
 # Offline payload attribution
 
-The offline installer aggregates unmodified upstream Wampy v1.14.1 installers
-and uninstallers, Rockbox scsitool v27, and the exact Ubuntu ARM libraries pinned
-in `installer/first_install/runtime.lock.json`. It does not execute Debian
-maintainer scripts or install these libraries into the host operating system.
-The complete payload preserves each extracted library's packaged copyright
-notice. `offline/manifest.json` records hashes and upstream provenance.
+## Remix 1.0 for Windows
 
-Wampy: unknown321, GPLv3 with Commons Clause; see WAMPY-LICENSE.txt. Distribution
-here is free of charge. This does not grant commercial redistribution rights.
-Rockbox scsitool: Rockbox contributors, GPLv2; see GPL-2.0.txt.
-Ubuntu packages retain their individual licenses, not a blanket project license.
+The community installer packages the stock ZX300 bootstrap archive from
+Wampy, Rockbox scsitool and application resources for the player. The
+installer checks the original bootstrap and constructs the update locally
+for the verified device. Sony's original update program and DLL are included
+in an unsigned community package. See [Windows runtime notices](WINDOWS-RUNTIME.md)
+for the embedded Python and ADB components.
 
-Matching application source/relink material and runtime source packages are
-provided as separate corresponding-source assets at the same GitHub release:
-https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.4.2
-Source assets are for rebuilding; users do not need them to install offline.
-Host runtime notices remain in WINDOWS-RUNTIME.md and MACOS-RUNTIME.md.
+- Wampy by unknown321 uses GPLv3 with the Commons Clause. See
+  [WAMPY-LICENSE.txt](WAMPY-LICENSE.txt). Distribution here is free of charge.
+  This does not grant commercial redistribution rights.
+- Rockbox contributors provide scsitool under [GPLv2](GPL-2.0.txt).
+- Ubuntu ARM libraries retain their individual licenses. See the package list
+  in [runtime.lock.json](../installer/first_install/runtime.lock.json) and
+  copyright notices bundled with the libraries. The installer does not execute
+  Debian maintainer scripts or install these libraries on Windows.
+
 Sony platform drivers remain on the user's compatible device. No private
 backups, accounts, cookies, media or pairing secrets are included.
+
+## Historical offline package
+
+The earlier offline installer aggregated unmodified Wampy v1.14.1 installers
+and uninstallers, Rockbox scsitool v27 and pinned Ubuntu ARM libraries.
+Its `offline/manifest.json` recorded hashes and upstream provenance. The
+v0.4.2 release included separate application source, relinking materials and
+runtime source packages. That release and its attachments have been withdrawn.
+For historical Mac runtime notices see [MACOS-RUNTIME.md](MACOS-RUNTIME.md).

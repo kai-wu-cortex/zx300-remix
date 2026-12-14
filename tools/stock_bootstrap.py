@@ -115,7 +115,8 @@ $B sync
 (cd "$TX"; $B sha256sum -c system-before.sha256)'''.splitlines()
 
 
-def build(original, run_stock, enable_adb, *, identity, device_sha256, recovery, stock, history, system_backup=False):
+def build(original, run_stock, enable_adb, *, identity, device_sha256, recovery, stock, history, system_backup=False,
+          restored=None):
     if not re.fullmatch('[0-9a-f]{16}', identity) or not re.fullmatch('[0-9a-f]{64}', device_sha256):
         raise ValueError('Invalid target identity')
     if sha(original) != SOURCE_SHA: raise ValueError('Pinned upstream bootstrap mismatch')
@@ -131,6 +132,12 @@ def build(original, run_stock, enable_adb, *, identity, device_sha256, recovery,
     if not {'/system/vendor/sony/bin/HgrmMediaPlayerApp', '/system/vendor/sony/plugins/platforms/libqeglfs.so', '/system/vendor/sony/bin/HgrmMediaPlayerApp.appcfg'} <= stock.keys():
         raise ValueError('Missing clean-stock bindings')
     run = run_stock.decode().replace('\r\n', '\n')
+    if restored is not None:
+        from portable_contract import restore_guards, STOCK, RECOVERY
+        if stock != STOCK or recovery != RECOVERY or history or device_sha256 != restored['profile']['device_sha256']:
+            raise ValueError('Restored source mismatch')
+        # The original setup token remains evidence of the first installation.
+        run = replace_once(run, 'TOKEN=/contents/.zx300-remix-setup-token', 'TOKEN='+tx+'/challenge')
     run = checked_stock_userdata(run, entries[9])
     run = replace_once(run, 'test "$($B sha256sum "$UPG" | $B cut -d \' \' -f1)" = '+SOURCE_SHA,
                        '$B cmp "$UPG" '+tx+'/bootstrap.UPG')
@@ -180,7 +187,8 @@ def build(original, run_stock, enable_adb, *, identity, device_sha256, recovery,
                '$B mount -t ext4 -o ro /emmc@android /system',
                'trap \'$B umount /data 2>/dev/null; $B umount /system\' EXIT',
                '$B mount -t ext4 -o ro /emmc@usrdata /data',
-               'test ! -e /data/zx300-remix-first', 'test ! -e /data/rockbox-zx300',
+               *(restore_guards(restored, identity, system_backup) if restored is not None else
+                 ['test ! -e /data/zx300-remix-first', 'test ! -e /data/rockbox-zx300']),
                'test ! -e /system/vendor/rockbox-zx300', 'test ! -e /system/vendor/unknown321']
     for p,h in sorted(stock.items()): guards.append(f'test "$($B sha256sum {p} | $B cut -d \' \' -f1)" = {h}')
     for p,h in sorted(history.items()):

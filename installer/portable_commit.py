@@ -1,0 +1,241 @@
+"""Normal-boot handoff and receipt verification for a new Sony transaction."""
+import json
+from pathlib import Path
+import time
+from first_install.archive import file_sha
+from first_install.layout import WAMPY, WAMPY_SHA256
+from native_recovery import HISTORY_NATIVE
+from portable_contract import (APP, BOOT, CHECKS, LOCK, MODEL, RECOVERY, STOCK, SYSTEM, TARGET,
+                               canonical, hash_guard, history_command, normal, need, sha, token)
+from portable_package import write_new
+from portable_player import audit_rx, basic, boot_only, unique
+from portable_deploy import deploy
+from portable_upgrade import verify_previous
+from remix_release import prior_guard
+
+
+def private_backup(d,work):
+    dest=work/'sony-before'
+    dest.mkdir()
+    mapping={}
+    for name in (APP, '/system/vendor/sony/plugins/platforms/libqeglfs.so',
+                 '/system/vendor/sony/lib/libTunerPlayerService.so',
+                 '/system/vendor/sony/lib/libAudioAnalyzerService.so'):
+        digest=d.digest(name)
+        if name in STOCK:
+            need(digest==STOCK[name])
+        path=dest/name.split('/')[-1]
+        d.pull(name,path)
+        need(file_sha(path)==digest)
+        mapping[name]=digest
+    write_new(dest/'checks.json',canonical(mapping))
+    return mapping
+
+
+def wait_player(adb,device_hash,prior_boot,ready_path,timeout=720):
+    import subprocess
+    end=time.monotonic()+timeout
+    while time.monotonic()<end:
+        try:
+            d=unique(adb)
+            need(d.serial_digest==device_hash)
+            boot=d.shell('cat /proc/sys/kernel/random/boot_id',timeout=10)
+            if boot!=prior_boot and d.shell(
+                    'test -f /data/zx300-remix-first/complete\n'
+                    'test -f '+ready_path+'\n'
+                    'test "$(/bin/nvpflag -x fup)" = 0xFFFFFFFF\n'
+                    'test "$(/bin/nvpflag -x fur)" = 0x4C504D43\n'
+                    '$B grep -Eq "^/emmc@contents /contents vfat rw," /proc/mounts\n'
+                    'test -z "$($B cat /sys/class/android_usb/android0/f_mass_storage/lun*/file)"\n'
+                    'test -n "$($B pidof HgrmMediaPlayerApp)"\necho ready',10)=='ready':
+                return d
+        except (OSError,ValueError,subprocess.SubprocessError):
+            pass
+        time.sleep(3)
+    raise ValueError('等待播放器回连超时。返回主界面后请关闭 USB 存储共享，保留事务，切勿再次启动更新。')
+
+
+def installed_source(d,previous):
+    p=verify_previous(previous)['profile']
+    need(p['device_sha256']==d.serial_digest)
+    facts=basic(d)
+    d.shell('test ! -e /contents/NW_WM_FW.UPG\ntest ! -L /contents/NW_WM_FW.UPG')
+    for path,digest in p['normal'].items():
+        need(d.digest(path)==digest)
+    need(d.digest('/data/zx300-remix-first/receipt.json')==p['installed_receipt_sha256'])
+    prior,count=audit_rx(d,p['usb_serial_sha256'],p['id'])
+    need(prior.pop('boot')==p['normal']['/emmc@bootimg'] and prior==previous['prior'])
+    need(d.digest('/'+CHECKS)==prior['checks'])
+    d.shell('cd /\n$B sha256sum -c /'+CHECKS+' >/dev/null')
+    digest=sha(d.raw('TX=/none\n'+HISTORY_NATIVE))
+    need(digest==p['history_sha256'],'事务清单已变化')
+    return dict(facts,transactions=count,history_sha256=digest,source='installed')
+
+
+def _stage(d,work,target,name,data):
+    path=work/name
+    # The coordinator already saved request.txt before the Sony window.
+    # Never re-create it, accept another request or overwrite a remote file.
+    if name=='request.txt':
+        need(path.is_file() and not path.is_symlink() and file_sha(path)==sha(data))
+    else:
+        write_new(path,data)
+    dest=target+'/'+name
+    d.shell('test ! -e '+dest+'\ntest ! -L '+dest)
+    d.push(path,dest)
+    need(d.digest(dest)==sha(data))
+
+
+def complete_bootstrap(d,work,record,state,request,app_bundle,manifest,persist,
+                       *,resume=False,check_only=False):
+    """No flash entry here. Require both completed bootstrap stages before deploying."""
+    ident=token(state['id'],16)
+    challenge=token(state['nonce'])
+    initial='/contents/ZX300-FIRST-'+ident
+    tx='/contents/RX'+ident
+    backup='/contents/ZX300-Remix-Bootstrap-Backup/'+challenge
+    p=record['profile']
+    facts=basic(d)
+    need(facts['boot']!=state['boot'] and d.serial_digest==p['device_sha256'])
+    need(d.digest(initial+'/challenge')==sha(challenge.encode()))
+    need(d.digest(initial+'/bootstrap.UPG')==state['upg'])
+    need(d.digest(backup+'/boot-before.img')==BOOT)
+    history=history_command(record['journal']['remote'],initial)
+    if resume:
+        boot_only(d,ident,d.digest('/emmc@bootimg'))
+        # This new RX is fully accounted for separately. All previous RX
+        # entries still go through the original history and receipt checks.
+        history=history.replace('if test "$d" = '+initial,
+                                'if test "$d" = '+tx+' || test "$d" = '+initial)
+    need(sha(d.raw(history))==record['history_sha256'])
+    check_boot=r'''
+test -f "$FIRST/stage2-started"
+test -f "$FIRST/stage2-committed"
+test -f "$SAVED/wampy-installed"
+test ! -L "$FIRST"
+cd "$FIRST"
+test -f generated.UPG
+test -f steps/3.updateBootImg/boot
+$B sha256sum -c boot-after.sha256 >/dev/null
+$B sha256sum -c generated.sha256 >/dev/null
+$B cmp generated.UPG "$ROOT_COPY"
+size=$($B stat -c %s steps/3.updateBootImg/boot)
+test "$size" -gt 0
+test "$size" -le 16777216
+test "$($B head -c "$size" /emmc@bootimg | $B sha256sum | $B cut -d " " -f1)" = "$($B sha256sum steps/3.updateBootImg/boot | $B cut -d " " -f1)"
+'''
+    arch=initial+'/completed-root.UPG'
+    root_copy=arch if resume else '/contents/NW_WM_FW.UPG'
+    d.shell('FIRST='+initial+'\nSAVED='+backup+'\nROOT_COPY='+root_copy+'\n'+check_boot)
+    need(d.digest('/'+WAMPY)==WAMPY_SHA256 and d.digest(APP)==STOCK[APP])
+    boot=d.digest('/emmc@bootimg')
+    need(boot!=BOOT)
+    for path,h in normal(boot).items():
+        need(d.digest(path)==h)
+    if not resume:
+        need(not check_only)
+        d.pull(backup+'/boot-before.img',work/'stock-boot.img')
+    else:
+        need(not (work/'stock-boot.img').is_symlink())
+        prior,count=audit_rx(d,p['usb_serial_sha256'],record['journal']['prior'],
+                             new_boot_copy=(ident,boot))
+        need(prior.pop('boot')==record['journal']['boot_backup_sha256']
+             and prior==p['release']['prior'] and count<64)
+        from portable_contract import restored_paths
+        for path,h in restored_paths(record).items():
+            need(d.digest(path)==h)
+    need(file_sha(work/'stock-boot.img')==BOOT)
+    if state['policy']=='full':
+        need(d.digest(initial+'/system-before.img')==SYSTEM)
+    need(facts['free']>=state['application']+16*1024**2)
+    # Archive the generated second-stage root UPG only when it is identical
+    # to this transaction's saved copy. Never reuse an old root for this.
+    name='/contents/ZX300-Remix.request.'+ident
+    if resume:
+        boot_only(d,ident,boot)
+        need(basic(d)['boot']==facts['boot'])
+        if check_only:
+            return
+        persist('application-resuming')
+    else:
+        d.shell(LOCK+'\n'+
+            'test ! -e '+arch+'\ntest ! -L '+arch+'\ntest ! -e '+name+'\ntest ! -e '+tx+
+            '\n$B cmp '+initial+'/generated.UPG /contents/NW_WM_FW.UPG\n'
+            '$B mv /contents/NW_WM_FW.UPG '+arch+'\n$B mkdir '+tx+
+            '\n$B dd if=/emmc@bootimg of='+tx+'/boot-before.img bs=1048576\n$B sync')
+    need(d.digest(tx+'/boot-before.img')==boot)
+    _stage(d,work,tx,'request.txt',request)
+    _stage(d,work,tx,'system-backup-policy',(state['policy']+'\n').encode())
+    _stage(d,work,tx,'recovery-boot-id',(facts['boot']+'\n').encode())
+    d.shell(LOCK+'\ntest ! -e '+name+'\ntest ! -L '+name+'\n$B cp '+tx+'/request.txt '+name+
+            '\n$B cmp '+name+' '+tx+'/request.txt\n$B sync')
+    state.update(application_boot=facts['boot'],application_boot_sha=boot)
+    persist('application-staging')
+    result=deploy(d,app_bundle,work,ident,STOCK[APP])
+    need(result['state']=='committed' and result['files']==len(manifest['files']))
+    persist('application-committed')
+    # The old RXP1 follows the same verified handoff as a native upgrade.
+    # Never overwrite it. Keep its old identity and backup bytes intact.
+    archive='/data/zx300-remix-verified-'+token(record['journal']['prior'],16)
+    live='/data/zx300-remix-native'
+    next_state='/data/zx300-remix-handoff-'+ident
+    rows=[boot+'  '+tx+'/boot-before.img']
+    rows.extend(h+'  '+tx+'/backup/'+str(i) for i,h in enumerate(result['originals']))
+    if state['policy']=='full':
+        need(d.digest(initial+'/system-before.img')==SYSTEM)
+        # The single original is retained in the canonical RX backup directory.
+        d.shell(LOCK+'\ntest ! -e '+tx+'/system-before.img\ntest ! -L '+tx+'/system-before.img\n'
+                '$B mv '+initial+'/system-before.img '+tx+'/system-before.img\n$B sync')
+        need(d.digest(tx+'/system-before.img')==SYSTEM)
+        _stage(d,work,tx,'system-before.sha256',(SYSTEM+'  system-before.img\n').encode())
+        _stage(d,work,initial,'system-backup-location',(tx+'/system-before.img\n').encode())
+        rows.append(SYSTEM+'  '+tx+'/system-before.img')
+    checks=token(manifest['files'][CHECKS]['sha256'])
+    pending='RXP1\n'+ident+'\n'+challenge+'\n'+token(state['manifest'])+'\n'+checks+'\n'
+    sums='\n'.join(rows)+'\n'
+    need(d.digest('/'+CHECKS)==checks and d.digest(tx+'/request.txt')==sha(request))
+    d.shell('cd /\n$B sha256sum -c /'+CHECKS+' >/dev/null')
+    d.shell('TX='+tx+'\n'+prior_guard(p))
+    now=basic(d)
+    need(now['boot']==facts['boot'] and d.digest('/emmc@bootimg')==boot)
+    persist('handoff-started')
+    d.shell(LOCK+'\n'+
+        'test ! -e '+archive+'\ntest ! -L '+archive+'\ntest ! -e '+next_state+'\ntest ! -L '+next_state+
+        '\n'+hash_guard(live+'/pending',sha(('RXP1\n{id}\n{nonce}\n{manifest}\n{checks}\n'.format(**p['release']['prior'])).encode()))+
+        '\ntest "$($B cat '+tx+'/state)" = committed\numask 077\n$B mkdir '+next_state+
+        '\n$B printf %s \''+boot+'\n\' > '+next_state+'/boot.sha256\n$B printf %s \''+sums+'\' > '+next_state+'/backups.sha256\n'
+        '$B printf %s \''+pending+'\' > '+next_state+'/pending\n$B sync\n'+
+        hash_guard(next_state+'/pending',sha(pending.encode()))+'\n'+
+        hash_guard(next_state+'/backups.sha256',sha(sums.encode()))+'\n'+
+        hash_guard(next_state+'/boot.sha256',sha((boot+'\n').encode()))+
+        '\n$B sha256sum -c '+next_state+'/backups.sha256 >/dev/null\n$B mv '+live+' '+archive+
+        '\n$B sync\n$B mv '+next_state+' '+live+'\n$B sync')
+    need(d.digest(live+'/pending')==sha(pending.encode()))
+    need(d.digest(archive+'/backups.sha256')==p['release']['prior']['backups'])
+    need(basic(d)['boot']==facts['boot'])
+    persist('activation-intent')
+    d.reboot()
+
+
+def verified_install(d,state,profile,manifest):
+    facts=basic(d)
+    need(d.serial_digest==profile['device_sha256'] and facts['boot']!=state['boot']
+         and facts['boot']!=state.get('application_boot'))
+    ident=token(state['id'],16)
+    prior,_=audit_rx(d,profile['usb_serial_sha256'],ident)
+    boot=prior.pop('boot')
+    need(boot==state['application_boot_sha'])
+    for k in ('id','nonce','manifest','policy','upg'):
+        need(prior[k]==state[k])
+    need(prior['checks']==manifest['files'][CHECKS]['sha256'])
+    fresh={k:profile[k] for k in ('usb_serial_sha256','device_sha256','installed_receipt_sha256',
+                                     'model_id','recovery','history_schema','system_bytes')}
+    fresh.update(id=ident,normal=normal(boot),history_sha256=sha(d.raw('TX=/none\n'+HISTORY_NATIVE)))
+    result=dict(profile=fresh,prior=prior,verified=True,files=manifest['files'],version=TARGET)
+    installed_source(d,result)
+    d.shell('for f in /tmp/zx300-launcher.pid /tmp/zx300-wiliwili/pid; do '
+            'read pid < "$f"; case "$pid" in ""|*[!0-9]*) exit 17;; esac; kill -0 "$pid"; done\n'
+            'sony=$($B pidof HgrmMediaPlayerApp)\n'
+            'case "$sony" in ""|*[!0-9]*) exit 17;; esac\n'
+            '$B grep -Fq libzx300_display_r7.so /proc/"$sony"/maps')
+    return result

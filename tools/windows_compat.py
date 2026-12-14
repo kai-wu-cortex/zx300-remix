@@ -21,18 +21,19 @@ SYSTEM_DLLS={name+'.dll' for name in SYSTEM_DLLS}|{'winspool.drv'}
 PRIVATE={'msvcp100.dll','msvcr100.dll'}
 
 def manifest(variant,elevated):
-    if variant not in ('Installer','SonyBridge','Router','HostCheck'):raise ValueError('Unknown Windows entry')
-    if (variant=='HostCheck' and elevated) or (variant in ('SonyBridge','Router') and not elevated):
+    if variant not in ('Installer','SonyBridge','Router','HostCheck','PortableHost'):raise ValueError('Unknown Windows entry')
+    if (variant in ('HostCheck','PortableHost') and elevated) or (variant in ('SonyBridge','Router') and not elevated):
         raise ValueError('Unexpected privilege policy')
     controls='' if variant!='Installer' else (
         '<dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" '
         'version="6.0.0.0" processorArchitecture="x86" publicKeyToken="6595b64144ccf1df" '
         'language="*"/></dependentAssembly></dependency>')
     level='requireAdministrator' if elevated else 'asInvoker'
+    app_version='1.0.0.0' if variant=='PortableHost' else '0.5.6.0'
     supported=''.join(f'<supportedOS Id="{guid}"/>' for guid in OS_GUIDS)
     return f'''<?xml version="1.0" encoding="UTF-8"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-<assemblyIdentity version="0.5.6.0" processorArchitecture="x86" name="ZX300.Remix.{variant}" type="win32"/>
+<assemblyIdentity version="{app_version}" processorArchitecture="x86" name="ZX300.Remix.{variant}" type="win32"/>
 <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="{level}" uiAccess="false"/></requestedPrivileges></security></trustInfo>
 {controls}
 <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1"><application>{supported}</application></compatibility>

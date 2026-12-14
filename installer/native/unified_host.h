@@ -95,16 +95,33 @@ void __cdecl rx_entry(void){
     if(argv)LocalFree(argv);ExitProcess((UINT)rc);
 }
 #else
-static int rx_run(void){
+static const wchar_t *rx_router_error(int code){
+    if(code>=80&&code<=85)return rx_host_message(code);
+    switch(code){
+    case 30:return L"请确认已授予管理员权限，并检查用户目录和安装路径。";
+    case 31:case 32:case 35:return L"无法访问本机安装记录。请检查路径和权限，保留现有记录。";
+    case 33:return L"无法锁定安装记录。请检查是否已有更新程序正在运行。";
+    case 34:return L"安装文件保护、组件校验或 USB 检测工具解包失败，请检查临时目录和安装包。";
+    case 36:return L"本机存在冲突的更新请求，请保留原始记录，勿重复刷写。";
+    case 37:return sony_usb_error;
+    case 38:return L"播放器的安装历史与此包不匹配。请核对系统版本和安装包，保留所有旧事务和备份。";
+    case 39:case 42:case 43:case 44:return L"安装组件或路径不完整，请检查安装包和临时目录。";
+    case 41:return L"无法确认 Windows 环境或校验内置运行库。尚未发送更新。";
+    case 45:return L"无法启动更新助手，请检查安装目录和执行权限。";
+    case 46:return L"安装目录权限恢复失败，请保留目录用于诊断。";
+    default:return L"安装尚未通过核验。请保留本机和播放器记录及备份，勿重复刷写。";
+    }
+}
+static int rx_run(int *bridge_reported){
     wchar_t base[MAX_PATH],file[MAX_PATH],sub[MAX_PATH],work[MAX_PATH],command[1024],locks[MAX_PATH];
     DWORD n=GetModuleFileNameW(NULL,base,MAX_PATH),code=99;
     int chosen=-1,resume=0,err;STARTUPINFOW start;PROCESS_INFORMATION child;
     instance=GetModuleHandleW(NULL);
-    if(!n||n>=MAX_PATH||!IsUserAnAdmin()||!initialize_paths())return 30;
+    if(!n||n>=MAX_PATH||!IsUserAnAdmin()||!initialize_paths()){home[0]=0;return 30;}
     while(n&&base[n-1]!=L'\\')n--;
     if(!n)return 31;
     base[n-1]=0;
-    if((err=rx_check_host(base))!=0){status(rx_host_message(err),0);return err;}
+    if((err=rx_check_host(base))!=0)return err;
     if(!join(locks,home,L"router.lock"))return 32;
     if(!absent(locks)&&!regular(locks))return 32;
     host_lock=CreateFileW(locks,GENERIC_READ|GENERIC_WRITE,0,NULL,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
@@ -158,17 +175,27 @@ static int rx_run(void){
     if(!CreateProcessW(file,command,NULL,NULL,FALSE,CREATE_NO_WINDOW,NULL,sub,&start,&child))return 45;
     CloseHandle(child.hThread);sony_wait_for_exit(child.hProcess);
     if(!GetExitCodeProcess(child.hProcess,&code))code=99;
-    CloseHandle(child.hProcess);return (int)code;
+    CloseHandle(child.hProcess);
+    /* Native children report their own launch errors. A hidden stock process
+     * or an abnormal child exit must still surface a router warning. */
+    if(!route->stock&&(code==2||code==30||code==31||code==40||
+        code==42||code==43||(code>=80&&code<=85)))*bridge_reported=1;
+    return (int)code;
 }
 void __cdecl rx_entry(void){
     int count=0,result=2;LPWSTR *argv=CommandLineToArgvW(GetCommandLineW(),&count);
     if(argv&&count==2&&!wcscmp(argv[1],L"--self-test"))result=self_test();
     else if(argv&&count==2&&!wcscmp(argv[1],L"--host-check"))result=rx_check_host(NULL);
     else if(argv&&count==1){
-        result=rx_run();
-        if(result)status(L"统一安装未通过验收。请保留所有安装事务和备份，不要重复刷写。",0);
-        if(!sony_release())result=46;
+        int bridge_reported=0;
+        result=rx_run(&bridge_reported);
+        if(!sony_release()){result=46;bridge_reported=0;}
         if(host_lock!=INVALID_HANDLE_VALUE)CloseHandle(host_lock);
+        if(result&&!bridge_reported){
+            const wchar_t *reason=rx_router_error(result);
+            status(reason,0);
+            sony_warn(result,reason);
+        }
     }
     if(argv)LocalFree(argv);ExitProcess((UINT)result);
 }

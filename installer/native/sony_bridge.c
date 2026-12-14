@@ -1,5 +1,5 @@
-/* Headless RX1/RXR1 bridge. Sony's unchanged executable owns ALL visible UI,
- * firmware transfer and activation. This module never issues do_fw_upgrade.
+/* Sony's unchanged executable owns the installation UI, firmware transfer and
+ * activation. The bridge reports errors without issuing do_fw_upgrade.
  * Compile with function/data section GC so the unused custom UI/activation
  * implementation included for shared receipt/identity primitives is absent. */
 #define RX_SONY_BRIDGE 1
@@ -9,8 +9,31 @@
 #undef wWinMain
 #undef rx_entry
 #include <aclapi.h>
+#ifdef RX_PORTABLE
+#include RX_PORTABLE_FILES
+#endif
 #ifndef RX_REQUEST_FILE
 #define RX_REQUEST_FILE L"ZX300-Remix.request"
+#endif
+
+/* With no console, an early return used to look like a broken EXE. Report
+ * errors only on interactive launches, after releasing the protected tree.
+ * Use trusted text, never display raw helper output or a device identifier. */
+#ifndef RX_ROUTER_FIXTURE
+#ifndef RX_PORTABLE
+static const wchar_t sony_usb_error[] =
+    L"未找到唯一匹配的播放器。请只连接一台受支持的 WALKMAN，在播放器上开启 USB 大容量存储，"
+    L"确认资源管理器中出现内部存储盘符。\n\n本次未启动 Sony 更新窗口。";
+#endif
+static void sony_warn(int code,const wchar_t *reason) {
+    wchar_t message[768],path[MAX_PATH],number[11];
+    const wchar_t *log=L"";
+    rx_decimal_w(number,(unsigned)code);
+    if(home[0]&&join(path,home,L"sony-bridge.log")&&regular(path))log=path;
+    if(RX_W(message,768,reason,L"\n\n错误码 ",number,log[0]?L"\n日志  ":L"",log)<0)
+        wcscpy(message,L"更新未通过核验。请保留事务记录和备份。");
+    MessageBoxW(NULL,message,L"ZX300 Remix · 更新检查",MB_OK|MB_ICONWARNING|MB_SETFOREGROUND);
+}
 #endif
 
 typedef struct {const wchar_t *name;const char *sha;} SonyFile;
@@ -54,7 +77,7 @@ static int sony_release(void) {
 
 /* A recorded launch is ambiguous even if the child fails or the user cancels.
  * Never restart Sony's activation path automatically after any launch intent. */
-#ifndef RX_UNIFIED
+#if !defined(RX_UNIFIED) && !defined(RX_PORTABLE)
 static int sony_action(int intent_exists,int intent_valid,int device_valid,int roots_clean) {
     if(intent_exists)return intent_valid?2:0;
     return device_valid&&roots_clean?1:0;
@@ -79,9 +102,12 @@ static int sony_protect(const wchar_t *base) {
     }
     return 1;
 }
-#ifdef RX_UNIFIED
+#ifdef RX_PORTABLE
+#include "portable.h"
+#elif defined(RX_UNIFIED)
 #include "unified_host.h"
 #else
+static const wchar_t *sony_reason=L"安装器自检失败，请确认文件完整。";
 static int sony_plain_directory(const wchar_t *path) {
     DWORD a=GetFileAttributesW(path);
     return a!=INVALID_FILE_ATTRIBUTES&&(a&FILE_ATTRIBUTE_DIRECTORY)&&!(a&FILE_ATTRIBUTE_REPARSE_POINT);
@@ -159,7 +185,11 @@ static int sony_bridge_main(void) {
     STARTUPINFOW start;PROCESS_INFORMATION child;
     instance=GetModuleHandleW(NULL);skip_system=RX_SONY_SKIP;
     ZeroMemory(&child,sizeof(child));
-    if(!RX_PACKAGE_READY||!IsUserAnAdmin()||!initialize_paths())return 30;
+    if(!RX_PACKAGE_READY)return 30;
+    sony_reason=L"需要管理员权限才能运行安装器。";
+    if(!IsUserAnAdmin())return 30;
+    sony_reason=L"无法访问本机安装记录。请检查用户目录权限和路径长度。";
+    if(!initialize_paths()){home[0]=0;return 30;}
     if(!join(journal,home,L"sony-launch-intent.txt"))return 31;
     status(L"原版 Sony 界面模式：本助手只检查设备、准备请求并核验回执，不发送更新命令。",0);
     n=GetModuleFileNameW(NULL,base,MAX_PATH);
@@ -168,13 +198,17 @@ static int sony_bridge_main(void) {
     /* Resolve the verified chain on the actual OS before touching USB,
      * setting ACLs, creating RX1 or recording a launch intent. */
     int host_error=rx_check_host(base);
-    if(host_error){status(rx_host_message(host_error),0);result=host_error;goto done;}
-    if(!sony_protect(base)){status(L"安装目录保护或原版组件校验失败。请保留日志，检查本机临时目录权限。",0);goto done;}
-    if(!extract_tool()){status(L"USB 检测工具未能通过解包和完整性检查。",0);goto done;}
+    if(host_error){sony_reason=rx_host_message(host_error);result=host_error;goto done;}
+    sony_reason=L"安装目录保护或原版组件校验失败。请检查临时目录权限和安装包完整性。";
+    if(!sony_protect(base))goto done;
+    sony_reason=L"USB 检测工具解包或校验失败，请检查安装包完整性。";
+    if(!extract_tool())goto done;
+    sony_reason=L"无法锁定安装记录。请检查是否已有更新程序正在运行。";
     if(!join(lock_path,home,L"host.lock")||(!absent(lock_path)&&!regular(lock_path)))goto done;
     host_lock=CreateFileW(lock_path,GENERIC_READ|GENERIC_WRITE,0,NULL,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
     if(host_lock==INVALID_HANDLE_VALUE)goto done;
     if(!absent(journal)) {
+        sony_reason=L"原更新请求无法核验。请保留现有事务和备份，勿重复刷写。";
         int valid=read_small(journal,record,sizeof(record))&&parse_request(record,nonce,serial_hash,&skip_system);
         if(sony_action(1,valid,0,0)!=2)goto done;
 #ifdef RX_RETRY_BEFORE_TRANSFER
@@ -208,21 +242,23 @@ static int sony_bridge_main(void) {
         status(L"检测到原官方窗口启动意图记录。只继续核验，不再次启动更新界面。",0);
         state=RX_WAITING;result=wait_receipt()?0:42;goto done;
     }
-    if(!find_device(drive,serial_hash)) {
-        status(L"未找到唯一受支持的 USB 存储设备。请先连接播放器并开启 USB 存储；尚未启动 Sony 界面或更新。",0);goto done;
-    }
+    sony_reason=sony_usb_error;
+    if(!find_device(drive,serial_hash))goto done;
+    sony_reason=L"播放器存储空间检查未通过。请查看日志中的容量要求，保留旧事务和备份。";
     if(!space_ready(drive))goto done;
     /* Identity is checked both before preserving the predecessor and before
      * issuing RX1. Existing launch intents took the wait-only branch above. */
+    sony_reason=L"播放器身份复核失败。请检查 USB 连接和安装包适用机型。";
     if(!device_identity(drive,hash)||strcmp(hash,serial_hash))goto done;
-    if(sony_action(0,0,1,sony_prepare_roots(drive,flush_drive))!=1) {
-        status(L"旧更新文件、前驱回执或保留目录不匹配。已停止，未删除或覆盖旧记录。",0);goto done;
-    }
+    sony_reason=L"旧更新文件、安装回执或目录与此包不匹配。请保留旧记录，核对播放器当前系统和安装包。";
+    if(sony_action(0,0,1,sony_prepare_roots(drive,flush_drive))!=1)goto done;
+    sony_reason=L"无法确认或保存本次更新请求。请保留播放器和电脑上的事务记录。";
     if(!join(request,drive,RX_REQUEST_FILE)||!device_identity(drive,hash)||strcmp(hash,serial_hash)||!random_nonce())goto done;
     length=RX_A(record,sizeof(record),"RX1\n",RX_PACKAGE_ID,"\n",nonce,"\n",skip_system?"explicit-skip":"full","\n",serial_hash,"\n",RX_PACKAGE_SHA,"\n");
     if(length<=0||!new_file(request,(const BYTE*)record,(DWORD)length)||!flush_drive())goto done;
     if(!new_file(journal,(const BYTE*)record,(DWORD)length))goto done;
     /* Persist before CreateProcess: a crash cannot produce a second activation. */
+    sony_reason=L"已记录更新请求，但无法打开 Sony 更新窗口。请保留记录，勿重复刷写。";
     if(!join(exe,base,L"SoftwareUpdateTool.exe")||RX_W(command,MAX_PATH+3,L"\"",exe,L"\"")<0)goto done;
     ZeroMemory(&start,sizeof(start));start.cb=sizeof(start);
     start.dwFlags=STARTF_USESHOWWINDOW;start.wShowWindow=SW_SHOWNORMAL;
@@ -231,7 +267,10 @@ static int sony_bridge_main(void) {
     CloseHandle(child.hThread);child.hThread=NULL;
     state=RX_WAITING;result=wait_receipt()?0:42;
 done:
-    if(result)status(L"本次尚无已核验的安装成功结果。请保留本机和播放器记录，不清理事务或重复刷写。",0);
+    if(result==42)sony_reason=state==RX_FAILED?
+        L"播放器报告安装未完成。请检查日志中的回退状态，保留事务和备份。":
+        L"尚未确认安装结果。请保持 USB 连接，保留事务和备份，勿重复刷写。";
+    if(result)status(sony_reason,0);
     if(child.hProcess) {
         status(L"等待官方窗口退出；期间保留安装文件和事务锁，窗口退出不代表安装成功。",0);
         sony_wait_for_exit(child.hProcess);
@@ -239,7 +278,7 @@ done:
     }
     if(child.hThread)CloseHandle(child.hThread);
     if(host_lock!=INVALID_HANDLE_VALUE)CloseHandle(host_lock);
-    if(!sony_release()){status(L"安装目录权限恢复失败，请保留目录用于诊断。",0);result=43;}
+    if(!sony_release()){sony_reason=L"安装目录权限恢复失败，请保留目录用于诊断。";status(sony_reason,0);result=43;}
     return result;
 }
 static int sony_self_test(void) {
@@ -324,7 +363,10 @@ void __cdecl rx_entry(void) {
     else if(argv&&count==2&&!wcscmp(argv[1],L"--ui-fixture"))result=sony_ui_fixture();
     else if(argv&&count==2&&!wcscmp(argv[1],L"--lifetime-child")){Sleep(350);result=0;}
 #endif
-    else if(argv&&count==1&&sony_self_test()==0)result=sony_bridge_main();
+    else if(argv&&count==1){
+        if(sony_self_test()==0)result=sony_bridge_main();
+        if(result)sony_warn(result,sony_reason);
+    }
     if(argv)LocalFree(argv);ExitProcess((UINT)result);
 }
-#endif /* RX_UNIFIED */
+#endif /* RX_PORTABLE / RX_UNIFIED */

@@ -1,12 +1,15 @@
-# 首次安装：原厂 ZX300 → ZX300 Remix
+# 未装过 Remix 的原厂机能使用 1.0 吗？
 
-版本：Windows GUI 0.5.7 / 分阶段工具 0.5.7，核心包 0.4.0（验证限制见 [发布说明](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.5.7)）。这是两阶段首次安装方案：上游 Wampy 提供启动环境，本项目安装完整应用层。**不是 Sony 签名整机固件，也不是双击一次即可完成的官方升级包。**
+**暂不支持。** 1.0 面向 Sony 2.02 的 NW-ZX300A。须有这台播放器经本项目恢复原厂的完整本机档案或已核验的便携版 0.5.8 安装记录。单独一份设备备份、当前固件版本或一个文件名都不足以通过检查。标准 NW-ZX300 和 Walkman One 不在本次支持范围内。
 
-**Windows 普通用户优先使用 [v0.5.7 图形向导](ONE_CLICK.md)**，它整合下文备份、Wampy、ADB 和 Remix 步骤；以下命令供高级 CLI 和 Mac 分阶段路线使用。
+如果你已有匹配记录，请按 [Windows 重装与升级](UNIFIED_WINDOWS.md) 操作。启动时先关闭 USB 存储共享。缺少记录时请停止，勿借用其他设备的档案或为了安装而另刷固件。
 
-独立发布的 **Remix EXE for Windows** 是设备绑定预览包，另见 [EXE 安装与续验](WINDOWS_EXE.md)。本文说明通用 v0.5.7 路线，不可把两种入口、备份目录或事务相互替换。
+<details>
+<summary>旧分阶段流程资料，仅供核对已有事务，禁止用于新安装</summary>
 
-## 支持边界
+下文记录历史的 Windows GUI 0.5.7、分阶段工具 0.5.7 和核心包 0.4.0。历史发布已撤下。以下机型列表、备份格式、步骤和命令仅描述旧版本，不适用于 1.0。请勿据此下载或运行旧版工具。
+
+## 旧版支持边界
 
 默认路线：**备份 → 原厂 Sony 系统 → Wampy v1.14.1（stock / NW-ZX300）→ 开启 ADB 并重启 → ZX300 Remix**。Walkman One 不是前提，原厂用户不需要为 Remix 刷第三方基础固件。Wampy v1.14.1 的[官方支持表](https://github.com/unknown321/wampy/blob/v1.14.1/README.md#device-support)明确列出 ZX300 支持 Stock 与 WalkmanOne；已有 Walkman One 的用户见[可选路线](WALKMAN_ONE.md)。
 
@@ -20,7 +23,7 @@
 
 推荐首次引导使用 Windows；后续 Remix 安装支持 Windows/macOS/Linux。CLI 使用 Python 3.10+ 和 ADB；Windows 发布包内置二者，按 [Windows 原厂安装流程](ONE_CLICK.md)使用，无需另装或配置 PATH。Mac App 同样内置运行环境，但须先在 Windows/Linux 完成 Wampy 引导。播放器按完整包实际空间需求检查（当前 `/contents` > 1.584 GiB、`/system` > 91 MiB），电脑空间按所选路线计算，保持可靠供电。
 
-从 [v0.5.7 Release](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.5.7)下载所用平台的完整离线 ZIP 及 SHA256SUMS，核对校验值后解压工具包：
+当时的完整离线 ZIP 包含校验表和下列工具。
 
 ```sh
 python3 installer/first_install.py prepare --base stock --out prepared
@@ -103,3 +106,5 @@ Windows v0.5.7 已提供 [卸载恢复原厂向导](UNINSTALL.md)，整合 Remix
 ## 内容差异
 
 公开版不包含提取的 Apple 固件、原版字体/图标、Sony 镜像、个人媒体、Cookie 或配对密钥。nano/Classic 使用程序绘制的后备图形和 Noto 字体替代；部分字形尺寸和私人开发版不同。全部应用入口与服务一并安装，未验证的音频路由/接口组合仍按实验状态对待。
+
+</details>

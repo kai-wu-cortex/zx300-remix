@@ -24,7 +24,13 @@ _KAS = bytes.fromhex('3ab5bbcb999463c50aaa957496b066c6b76a25f4505bf5b42c0bc4815c
 
 
 def _crypt(data, key, *, cbc=False, decrypt=False):
-    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    try:
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    except ModuleNotFoundError as error:
+        if error.name != 'cryptography':
+            raise
+        from sony_cng import crypt
+        return crypt(data, key, cbc=cbc, decrypt=decrypt)
     cipher = Cipher(algorithms.AES(key), modes.CBC(_IV) if cbc else modes.ECB())
     ctx = cipher.decryptor() if decrypt else cipher.encryptor()
     return ctx.update(data) + ctx.finalize()
