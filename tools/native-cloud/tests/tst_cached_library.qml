@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: MIT
+import QtQuick 2.3
+import QtTest 1.1
+import "../../../resources/sony-cloud" as Cloud
+Item {
+ width:480;height:800
+ Cloud.NativeCloud {
+  id:app;visible:true
+  function poll(){}
+  function art(id){return id?Qt.resolvedUrl("artwork-fixture.png")+"?id="+id+"&v="+artVersion(id):"";}
+  function action(command,arg,body){spec.command=command;spec.arg=arg;spec.body=body||{};}
+  function request(method,route,body,callback){
+   if(method==="GET"&&route.indexOf("catalog/")===0)spec.reads.push({path:route,finish:callback});
+   if(method==="GET"&&route==="analysis-health"){
+    if(spec.holdHealth)spec.healthReads.push(callback);
+    else callback(200,JSON.stringify(spec.health));
+   }
+   if(method==="POST"){spec.downloads.push(body);callback(spec.answer,"");}
+  }
+ }
+ TestCase {
+  id:spec;name:"CachedLibrary";when:windowShown
+  property var reads:[]
+  property var downloads:[]
+  property var health:({pressure:0,dark:false})
+  property bool holdHealth:false
+  property var healthReads:[]
+  property int answer:202
+  property string command:""
+  property string arg:""
+  property var body:({})
+  function find(key){return findChild(app,key);}
+  function tracks(start,length,hasArt){
+   var a=[];
+   for(var i=start;i<start+length;i++)a.push({id:String(1000+i),name:"曲目 "+i,artist:"歌手",duration:214000,artLocal:!!hasArt});
+   return a;
+  }
+  function init(){
+   holdHealth=false;healthReads=[];health={pressure:0,dark:false};
+   app.visible=true;app.api="";app.history=[];app.page="home";app.listing="";
+   app.pending=false;app.seen=-1;app.cacheFetchPending=false;app.cachePrompt=null;
+   app.thumbnailSeen=-1;app.thumbnailVersions={};app.imageRetries={};app.imageRetryQueue=[];
+   app.thumbnailPending=false;app.thumbnailTried={};app.sessionData={active:true,player:{volume:30},network:"disconnected",queue:[]};
+   app.rows=[];app.load("cached","已缓存音乐");compare(command,"cached");compare(arg,"0");
+   command="";arg="";body={};reads=[];downloads=[];answer=202;
+  }
+  function cleanup(){app.api="";app.visible=false;}
+  function begin(n){
+   app.applyCacheResult("cached",JSON.stringify({catalog:"41",bytes:7890,total:n,offset:0}));
+  }
+  function reply(ready,expected){
+   compare(reads.length,1,"one bounded read in flight");
+   var req=reads.shift(),url=req.path.split("/"),start=Number(url[2]),limit=Number(url[3]);
+   compare(url[0],"catalog");compare(url[1],app.rows.catalog);
+   if(expected!==undefined)compare(start,expected);
+   verify(limit>=1&&limit<=(app.catalogJob?32:8));
+   var n=Math.min(limit,app.rows.length-start);
+   var a=tracks(start,n,ready);
+   req.finish(200,JSON.stringify({items:a,offset:start,total:app.rows.length}));
+   return start;
+  }
+  function next(ready,expected){
+   tryVerify(function(){return reads.length>0;},900);
+   return reply(ready,expected);
+  }
+  function drain(ready,limit){
+   for(var i=0;i<limit;i++){
+    wait(55);
+    if(!reads.length)return;
+    reply(ready);
+   }
+   wait(30);compare(reads.length,0,"reads must stop when visible slots are ready");
+  }
+  function test_whole_library_and_hidden_views(){
+   begin(237);compare(app.rows.length,237);compare(app.total,237);compare(app.offset,0);
+   next(true,0);drain(true,2);compare(app.catalogRow(0).id,"1000");
+   verify(!Array.isArray(app.rows));
+   var list=find("CloudResults");tryCompare(list,"count",237);verify(!find("CloudScanAgain").enabled);
+   verify(!find("CloudTrackRow236"));
+   list.positionViewAtIndex(232,ListView.Center);wait(60);drain(true,4);
+   verify(!!find("CloudTrackRow232"));compare(app.catalogRow(232).id,"1232");
+   app.openFlow();compare(app.page,"flow");
+   compare(find("CloudCoverFlow").count,237);tryCompare(list,"count",0);
+   var w=find("WaveLibrary");w.showWall=true;compare(find("WaveWall").count,237);
+   app.back();tryCompare(list,"count",237);tryVerify(function(){return !!find("CloudTrackRow232");});
+   compare(command,"");
+  }
+  function test_large_jump_and_eviction(){
+   begin(100000);var list=find("CloudResults");tryCompare(list,"count",100000);
+   next(true,0);drain(true,1);compare(app.catalogRow(0).id,"1000");
+   for(var i=1;i<8;i++){
+    list.positionViewAtIndex(i*8000,ListView.Beginning);wait(35);drain(true,3);
+    compare(app.catalogRow(i*8000).id,String(1000+i*8000));
+    compare(list.currentIndex,-1);verify(!find("CloudTrackRow0"));
+    verify(app.catalogWindow.pages.length<=3);
+   }
+   compare(app.catalogRow(0),null);next(true,0);
+   compare(app.catalogRow(0).id,"1000");
+  }
+  function test_short_blocks_and_fast_jumps(){
+   begin(100000);
+   tryVerify(function(){return reads.length===1;});
+   reads.shift().finish(200,JSON.stringify({items:tracks(0,3,true),offset:0,total:100000}));
+   tryVerify(function(){return reads.length===1;});
+   var tail=reads.shift();compare(tail.path,"catalog/41/3/5");
+   tail.finish(200,JSON.stringify({items:tracks(3,5,true),offset:3,total:100000}));
+   compare(app.catalogRow(7).id,"1007");
+   var list=find("CloudResults");
+   for(var i=1;i<=25;i++)list.positionViewAtIndex(i*3200,ListView.Beginning);
+   wait(60);drain(true,4);
+   compare(app.catalogRow(80000).id,"81000");
+   verify(!find("CloudTrackRow0"));verify(app.catalogWindow.pages.length<=3);
+  }
+  function test_cover_retry_records_remain_bounded(){
+   app.imageRetries={};app.imageRetryQueue=[];
+   for(var n=0;n<500;n++){
+    app.queueArtRetry(String(1000+n));
+    if(n%10===9)app.retryArtwork();
+   }
+   verify(Object.keys(app.imageRetries).length<=128);
+   compare(app.imageRetries["1499"],1);
+  }
+  function test_play_beyond_first_page(){
+   begin(73);next(true,0);drain(true,1);
+   app.playAt(68);compare(command,"","no action on an unloaded placeholder");
+   next(true,64);app.playAt(68);compare(command,"play");compare(arg,"1068");compare(body.index,68);
+   verify(body.offline);compare(body.catalog,"41");verify(!body.queue);compare(app.page,"player");
+   app.sessionData={active:true,network:"disconnected",queue:tracks(53,20,true),player:{offlineOnly:true,song:tracks(68,1,true)[0],catalog:"41",catalogTotal:73,catalogIndex:68}};
+   app.openFlow();compare(app.rows.length,73);
+   compare(app.waveStartIndex,68);drain(true,5);app.playFlow(71);compare(arg,"1071");compare(body.index,71);verify(!body.queue);
+  }
+  function test_reopen_from_player_uses_catalog(){
+   app.chooseTab(0);app.page="player";
+   app.sessionData={active:true,network:"disconnected",queue:tracks(30,20,true),player:{offlineOnly:true,catalog:"43",catalogTotal:55,catalogIndex:36}};
+   app.openFlow();compare(app.page,"flow");compare(app.rows.length,55);compare(app.waveStartIndex,36);
+   drain(true,4);compare(app.catalogRow(36).id,"1036");app.back();compare(app.page,"player");
+  }
+  function test_ignore_late_response(){
+   begin(42);tryVerify(function(){return reads.length===1;});var first=reads.shift();
+   app.back();first.finish(200,JSON.stringify({items:tracks(0,8,true),offset:0}));
+   compare(reads.length,0);compare(app.rows.length,0);compare(app.page,"home");
+  }
+  function test_generation_replaced_with_one_active_request(){
+   begin(888);tryVerify(function(){return reads.length===1;});
+   app.applyCacheResult("cached",JSON.stringify({catalog:"77",total:11}));
+   reads.shift().finish(409,"");next(false,0);
+   compare(command,"");compare(app.rows.length,11);compare(app.catalogRow(3).artLocal,false);
+  }
+  function test_empty_range_does_not_publish_or_loop(){
+   begin(41);tryVerify(function(){return reads.length===1;});
+   reads.shift().finish(200,JSON.stringify({items:[],offset:0}));
+   verify(!!app.notice);wait(70);compare(reads.length,0);compare(app.rows.length,0);
+  }
+  function test_bulk_selection_and_refresh(){
+   begin(211);next(true,0);drain(true,1);
+   app.selectingCache=true;app.toggleCachePage();drain(true,10);compare(app.selectedCacheIds.length,211);
+   verify(app.selectedPage);app.toggleCachePage();compare(app.selectedCacheIds.length,0);
+   app.toggleCacheId("1001");app.toggleCacheId("1204");app.requestRemoval(null);app.confirmCachePrompt();
+   compare(command,"delete-cache");compare(body.ids,["1001","1204"]);compare(body.offset,0);verify(body.confirm);
+   app.applyCacheResult(command,JSON.stringify({catalog:"42",total:209,removed:2}));
+   next(true,0);compare(app.rows.length,209);verify(!app.selectingCache);verify(app.notice.indexOf("已删除 2")===0);
+  }
+  function test_cancel_bulk_is_atomic(){
+   begin(211);next(true,0);app.selectingCache=true;app.toggleCacheId("1100");app.toggleCachePage();
+   next(true);app.requestRemoval(null);verify(!app.cachePrompt);app.exitCacheSelection();drain(true,2);
+   compare(app.selectedCacheIds.length,0);verify(!app.catalogJob);
+  }
+  function test_only_missing_visible_first_then_background(){
+   begin(22);tryVerify(function(){return reads.length===1;});
+   var partial=tracks(0,8,false);partial[0].artLocal=true;
+   reads.shift().finish(200,JSON.stringify({items:partial,offset:0,total:22}));
+   app.sessionData={active:true,network:"connected",player:{volume:30}};app.api="http://fixture/";
+   app.fetchVisibleArtwork();compare(downloads.length,1);compare(downloads[0].arg,"1001");
+   compare(downloads[0].command,"thumbnail");app.fetchVisibleArtwork();compare(downloads[1].arg,"1002");
+   compare(app.cachedArt(app.catalogRow(1)),"");verify(!!app.cachedArt(app.catalogRow(0)));
+   app.consume({active:true,network:"connected",player:{volume:30},revision:1,lyricRevision:0,thumbnailRevision:3,thumbnailId:"1001"});
+   verify(!!app.cachedArt(app.catalogRow(1)));
+   app.sessionData={active:true,network:"connected",player:{waiting:true}};app.fetchVisibleArtwork();compare(downloads.length,2);
+   app.sessionData={active:true,network:"connected",player:{},batch:{running:true}};app.fetchVisibleArtwork();compare(downloads.length,2);
+  }
+  function test_flow_prefers_current_cover_and_retries_safely(){
+   begin(50);next(false,0);app.openFlow();
+   var w=find("WaveLibrary");find("CloudCoverFlow").settle(37,.25);wait(340);drain(false,7);
+   app.sessionData={active:true,network:"connected",player:{}};app.api="http://fixture/";
+   answer=409;app.fetchVisibleArtwork();compare(downloads.length,1);compare(downloads[0].arg,"1037");
+   app.fetchVisibleArtwork();verify(downloads.length<2||downloads[1].arg!=="1037");
+   w.screenOff=true;var n=downloads.length;app.fetchVisibleArtwork();compare(downloads.length,n);
+  }
+  function test_stale_ticket_refresh_is_bounded(){
+   begin(21);tryVerify(function(){return reads.length===1;});reads.shift().finish(409,"");
+   compare(command,"cached");compare(arg,"0");command="";
+   begin(21);tryVerify(function(){return reads.length===1;});reads.shift().finish(409,"");
+   compare(command,"");verify(!!app.notice);compare(reads.length,0);
+  }
+  function test_queue_tap_keeps_logical_position(){
+   var window=tracks(35,7,true);
+   app.page="queue";app.rows=window;
+   app.sessionData={active:true,network:"disconnected",queue:window,player:{offlineOnly:true,catalog:"99999999990123999",catalogIndex:38,index:3,catalogTotal:500}};
+   wait(55);mouseClick(find("CloudTrackRow2"),235,56);compare(command,"play");
+   compare(arg,"1037");compare(body.catalog,"99999999990123999");compare(body.index,37);verify(!body.queue);
+  }
+  function test_hidden_app_releases_index(){
+   begin(27);next(true,0);app.openFlow();compare(app.history.length,2);
+   app.visible=false;tryCompare(find("CloudResults"),"count",0);compare(app.rows.length,0);compare(app.history.length,0);
+  }
+  function test_large_selection_is_bounded_and_reversible(){
+   begin(517);next(true,0);
+   app.selectingCache=true;app.toggleCacheId("1514");app.toggleCachePage();drain(true,19);compare(app.selectedCacheIds.length,500);verify(app.selectedCacheIds.indexOf("1514")>=0);
+   verify(app.selectedPage);app.toggleCachePage();compare(app.selectedCacheIds.length,0);
+  }
+  function test_offscreen_missing_cover_idle_repair(){
+   begin(15);next(true,0);
+   app.sessionData={active:true,network:"connected",player:{}};app.api="http://fixture/";
+   app.fetchVisibleArtwork();tryVerify(function(){return reads.length===1;});
+   var last=tracks(8,7,true);last[6].artLocal=false;reads.shift().finish(200,JSON.stringify({items:last,offset:8,total:15}));
+   app.fetchVisibleArtwork();compare(downloads.length,1);compare(downloads[0].arg,"1014");
+   app.fetchVisibleArtwork();compare(downloads.length,1);
+  }
+  function test_current_211_in_player_and_queue(){
+   app.chooseTab(0);app.page="player";app.total=211;
+   var slice=tracks(207,4,true);
+   app.sessionData={active:true,network:"disconnected",queue:slice,player:{
+    song:slice[3],running:true,offlineOnly:true,catalog:"94824130919827315",catalogTotal:211,catalogIndex:210,index:3
+   }};
+   app.openFlow();
+   drain(true,6);
+   compare(find("WaveLibrary").selected,210);compare(find("CloudCoverFlow").position,210);
+   compare(find("WaveLibrary").chosen.id,"1210");
+   app.back();compare(app.page,"player");app.go("queue","播放队列");app.rows=slice;
+   verify(!find("CloudScanAgain").enabled,"queue has no next page even when an earlier cache list had 211 rows");
+  }
+  function test_playlist_pagination_remains_available(){
+   app.listing="favorites";app.total=78;app.rows=tracks(0,20,true);
+   var button=find("CloudScanAgain");tryCompare(button,"enabled",true);
+  }
+  function test_open_cached_before_first_status(){
+   app.chooseTab(0);app.firstStatus=true;
+   app.load("cached","已缓存音乐");
+   var early=command,waiting=app.cacheFetchPending;
+   var baseline={active:true,busy:false,network:"disconnected",player:{volume:30},
+                 revision:7,lyricRevision:0,kind:"cached",result:JSON.stringify({catalog:"40",total:12})};
+   app.consume(baseline);
+   compare(early,"","the first status must establish the revision before a scan");
+   verify(waiting);compare(command,"cached");compare(arg,"0");verify(!app.cacheFetchPending);
+   compare(app.rows.length,0,"do not replay an earlier session's catalog");
+   command="";app.consume(baseline);compare(command,"");
+   app.consume({active:true,busy:false,network:"disconnected",player:{volume:30},
+                revision:8,lyricRevision:0,kind:"cached",result:JSON.stringify({catalog:"41",total:211})});
+   compare(app.rows.catalog,"41");compare(app.rows.length,211);
+   next(true,0);compare(app.catalogRow(0).id,"1000");
+  }
+  function test_indexed_text_first_then_serial_art(){
+   holdHealth=true;app.api="http://fixture/";begin(211);next(true,0);
+   tryVerify(function(){return !!find("CloudTrackRow0");});
+   verify(find("CloudTrackRow0").enabled,"text and taps need no images");
+   compare(find("CloudCachedBadge0Text").text,"音源待确认");
+   var a=find("CloudRowArt0"),b=find("CloudRowArt1");
+   compare(String(a.source),"");compare(String(b.source),"");
+   compare(healthReads.length,1);
+   // A busy test runner can return from tryCompare after the next timer tick.
+   // Observe the second request at the actual first Image.Ready edge.
+   var secondAtReady=null;
+   function recordReady(){
+    if(a.status===Image.Ready&&secondAtReady===null)secondAtReady=String(b.source);
+   }
+   a.statusChanged.connect(recordReady);
+   holdHealth=false;healthReads.shift()(200,JSON.stringify(health));
+   tryCompare(a,"status",Image.Ready);
+   a.statusChanged.disconnect(recordReady);
+   compare(secondAtReady,"","the second cover must wait for another render tick");
+   tryCompare(b,"status",Image.Ready);
+   verify(!a.cache&&!b.cache);
+   app.thumbnailVersions={"1000":42};
+   tryVerify(function(){return String(a.source).indexOf("v=42")!==-1;});
+  }
+  function test_indexed_pressure_and_screen_pause_art(){
+   health={pressure:2};app.api="http://fixture/";begin(211);next(true,0);
+   var list=find("CloudResults"),a=find("CloudRowArt0");
+   app.sessionData={active:true,network:"connected",player:{}};
+   wait(100);compare(String(a.source),"");app.fetchVisibleArtwork();compare(reads.length,0);
+   health={pressure:0,dark:true};list.checkCoverHealth();wait(80);
+   compare(String(a.source),"");verify(find("CloudTrackRow0").enabled);
+   health={pressure:0};list.checkCoverHealth();tryCompare(a,"status",Image.Ready);
+   health={pressure:1};list.checkCoverHealth();compare(a.status,Image.Ready);
+   app.fetchVisibleArtwork();wait(60);compare(reads.length,0,"defer offscreen repairs under mild pressure");
+   health={pressure:2};list.checkCoverHealth();tryCompare(a,"status",Image.Null);
+   health={pressure:1};list.checkCoverHealth();tryCompare(a,"status",Image.Ready);
+   compare(list.count,211);app.toggleCacheId("1000");compare(app.selectedCacheIds,["1000"]);
+  }
+  function test_indexed_missing_art_paused_while_dark(){
+   health={pressure:0,dark:true};app.api="http://fixture/";begin(211);next(false,0);
+   app.sessionData={active:true,network:"connected",player:{}};
+   app.fetchVisibleArtwork();compare(downloads.length,0);
+   health={pressure:0};find("CloudResults").checkCoverHealth();
+   app.fetchVisibleArtwork();compare(downloads.length,1);compare(downloads[0].arg,"1000");
+  }
+  function test_indexed_late_health_does_not_reactivate_art(){
+   holdHealth=true;app.api="http://fixture/";begin(211);next(true,0);
+   compare(healthReads.length,1);var old=healthReads.shift();
+   app.applyCacheResult("cached",JSON.stringify({catalog:"42",total:211}));
+   next(true,0);compare(healthReads.length,1);
+   old(200,JSON.stringify(health));wait(100);compare(String(find("CloudRowArt0").source),"");
+   healthReads.shift()(200,JSON.stringify(health));tryCompare(find("CloudRowArt0"),"status",Image.Ready);
+  }
+  function test_indexed_jump_text_and_cover_resume(){
+   health={pressure:1};app.api="http://fixture/";begin(211);next(true,0);
+   var list=find("CloudResults");
+   list.positionViewAtIndex(210,ListView.End);drain(true,4);
+   tryVerify(function(){var tap=find("CloudTrackRow210");return tap&&tap.enabled;});
+   tryCompare(find("CloudRowArt210"),"status",Image.Ready,2000);
+   verify(!find("CloudRowArt0"));
+   list.positionViewAtBeginning();drain(true,4);
+   tryCompare(find("CloudRowArt0"),"status",Image.Ready);
+   verify(!find("CloudRowArt210"));
+   app.openFlow();drain(true,4);app.back();
+   // The ListView and its viewport timer can settle on separate frames.
+   // Wait for the mock request or a cache hit before servicing the queue.
+   tryVerify(function(){return reads.length>0||!!app.peekCatalogRow(0);},900);
+   drain(true,4);
+   verify(find("CloudTrackRow0").enabled,"re-enter the first viewport without scrolling");
+   tryCompare(find("CloudRowArt0"),"status",Image.Ready);
+  }
+ }
+}

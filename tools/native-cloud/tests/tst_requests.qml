@@ -17,6 +17,20 @@ Item {
   function test_abort_without_done_releases_poll(){app.visible=true;app.poll();verify(app.polling);var stalled=requests[0];app.expireRequests(Date.now()+4000);verify(!app.polling);compare(stalled.aborts,1);compare(app.inflight.length,0);app.poll();requests[1].complete(200,JSON.stringify(status()));compare(app.song.id,"12");compare(app.player.elapsed,1500);compare(app.notice,"");verify(!app.polling);}
   function test_hidden_guard_request_times_out(){var calls=0;app.request("GET","status",null,function(code){calls++;compare(code,0);});app.expireRequests(Date.now()+4000);compare(calls,1);compare(app.inflight.length,0);requests[0].complete(200,"{}");compare(calls,1);}
   function test_send_exception_releases_open(){throwOpen=true;app.openApp();verify(!app.opening);compare(app.inflight.length,0);}
+  function test_close_keeps_sony_covered_until_decoder_released(){
+   app.visible=true;app.closeApp();app.closeApp();compare(requests.length,1);
+   requests[0].complete(409,"");verify(app.visible);
+   app.closeApp();requests[1].complete(202,"");verify(app.visible);
+   requests[2].complete(200,JSON.stringify({active:false,pcm4Open:true,player:{running:false}}));verify(app.visible);
+   app.closeApp();requests[3].complete(202,"");
+   requests[4].complete(200,JSON.stringify({active:false,pcm4Open:false,player:{running:false}}));verify(!app.visible);
+  }
+  function test_close_failure_keeps_retry_available(){
+   app.visible=true;app.closeApp();app.expireRequests(Date.now()+15000);
+   verify(app.visible);verify(!app.closing);verify(!!app.notice);
+   app.closeApp();requests[1].complete(202,"");
+   requests[2].complete(200,"not-json");verify(app.visible);verify(!app.closing);
+  }
   function test_action_timeout_releases_pending(){app.action("play","",{queue:[],index:0});verify(app.pending);app.expireRequests(Date.now()+13000);verify(!app.pending);compare(app.inflight.length,0);}
   function test_error_clears_without_revision_change(){var s=status();s.message="音频输出失败，请返回后重试";app.consume(s);compare(app.notice,s.message);app.consume(status());compare(app.notice,"");compare(app.song.id,"12");app.notice="本地操作提示";app.consume(status());compare(app.notice,"本地操作提示");}
  }

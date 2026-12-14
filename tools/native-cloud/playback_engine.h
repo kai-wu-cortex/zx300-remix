@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MIT. Service-thread owner of the worker, decoder,
  * retry timers and output handoff. Never advance a queue on EOF alone. */
 static bool native_should_wake(void){
-    bool pause_pending=native.player>0&&(native.session.pending&(1u<<PB_PAUSE));
+    if(decoder_power_pending())return decoder_power_hold();
+    bool pause_pending=native.player>0&&((native.session.pending&(1u<<PB_PAUSE))||
+                                      native.pause_deadline||native.pcm4_open);
     return native.active&&native_playback_pending()&&(!native.paused||pause_pending);
 }
 static enum playback_phase native_phase(void){
@@ -79,7 +81,9 @@ static void native_try_decoder(int progress){
     }
     native.waiting=false;
     native.announced=true;
-    native_wake(native.active&&!native.paused);
+    /* Even an initially paused child must run far enough to acknowledge
+     * that it has released audio, before the system can suspend. */
+    native_wake(native.active);
     if(!decoder_launch())native_decoder_failure("无法启动音频通道，进度已保留，请重试");
 }
 static void native_poll_decoder(void){
@@ -89,6 +93,10 @@ static void native_poll_decoder(void){
     /* Reap before draining so the final record cannot race a close. */
     decoder_drain();
     if(!p){
+        if(decoder_mode_blocked){
+            native_decoder_failure("音频电源租约不一致，已停止播放并保留进度");
+            return;
+        }
         if(native.player_in>=0&&playback_flush(&native.session,decoder_send,now())==PB_BROKEN){
             /* A decoder can close stdin just before publishing its final
              * status. Defer a broken pipe one turn until waitpid confirms. */
@@ -99,10 +107,20 @@ static void native_poll_decoder(void){
         return;
     }
     decoder_detach();
+    if(decoder_mode_blocked||decoder_mode_lease.active){
+        native.waiting=native.ended=native.output_resume=false;
+        native.decoder_error=true;native.start_seek=native.elapsed;
+        snprintf(native.message,sizeof(native.message),"音频电源状态尚未恢复，请停止其他播放后重试");
+        return;
+    }
     if(native.stream_failed){
         native.transport_lost=false;native.start_seek=native.elapsed;native.ended=false;
         if(!native.download_recovering)
             snprintf(native.message,sizeof(native.message),"歌曲下载中断，进度已保留，请联网后继续");
+    }else if(native.pcm4_stalled){
+        native_decoder_failure("有线音频停止响应，已停止播放并保留进度");
+    }else if(native.jack_lost){
+        native_decoder_failure("请插入耳机");
     }else if(native.transport_lost&&native_wireless_audio()){
         native_reconnect_audio();
     }else if(p<0||!WIFEXITED(status)||WEXITSTATUS(status)||!native.ended||native.decoder_error||native.transport_lost){
@@ -112,12 +130,15 @@ static void native_poll_decoder(void){
     }
 }
 static void native_playback_tick(void){
+    decoder_power_tick();
     native_poll_download();
     native_resume_output();
     native_download_recovery_tick();
     int progress=native_stream_progress(native.stream_path,&native.received,&native.total);
     if(native.waiting)native_try_decoder(progress);
     native_poll_decoder();
+    if(native.player>0&&native.paused&&native.pause_deadline&&now()>=native.pause_deadline)
+        native_decoder_failure("暂停未能完成，已停止音频通道并保留进度");
     enum playback_phase phase=native_phase();
     if(playback_stalled(&native.session,now(),phase,native.elapsed,native.received)){
         if((phase==PB_STARTING||phase==PB_BUFFERING)&&native.stream.pid>0){

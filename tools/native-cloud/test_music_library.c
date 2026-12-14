@@ -6,6 +6,9 @@
 #define NROOT "./session"
 #define NCACHE "./session/cloud"
 #define NETEASE_MUSIC_ROOT "./MUSIC"
+#define AUDIO_HOLD "./session/test-sony-audio"
+#define PAN_AUDIO_MODE "./session/test-pan-audio"
+#define CLOUD_QUALITY_FILE "./session/test-quality"
 #include "test_service.c"
 #undef main
 
@@ -20,6 +23,36 @@ static void verify_song(const char *id,const char *expected){
  if(strcmp(id,"789"))assert(library_marked(f,id)&&!library_marked(f,"111"));
  assert(pread(f,bytes,n,st.st_size-n)==(ssize_t)n&&!memcmp(bytes,expected,n));close(f);
  unsigned a,b;assert(native_stream_progress(path,&a,&b)==1&&a==b&&a==(unsigned)st.st_size);
+}
+static void check_cached_playback(void){
+ /* Use the real asynchronous stream and prefetch publishers. Change tracks
+  * before reaping either child, then play back entirely from disk. */
+ native.queue=cJSON_Parse("[{\"id\":\"811\",\"name\":\"Now\"},{\"id\":\"812\",\"name\":\"Next\"}]");
+ native.active=true;native.offline_only=true;
+ for(int i=0;i<2;i++){
+  char path[256],state[280];
+  snprintf(path,sizeof(path),NCACHE "/stream-%d-13.mp3",811+i);
+  snprintf(state,sizeof(state),"%s.state",path);
+  fixture(path,"\xff\xfb\x90\x64test");fixture(state,"8 8 1\n");
+  native_save_audio(path,cJSON_GetArrayItem(native.queue,i),i);
+  assert(cache_saves[i].pid>0);
+  native_remove_stream(path);
+ }
+ native.index=1;
+ for(int i=0;i<500&&(cache_saves[0].pid||cache_saves[1].pid);i++){native_save_tick();usleep(10000);}
+ assert(media.count==2&&media_waiting("811",MEDIA_ART)&&media_waiting("812",MEDIA_LRC));
+ media_stop(MEDIA_PLAY);
+ fixture(NCACHE "/811.jpg","\xff\xd8\xff\xd9");fixture(NCACHE "/811.lrc","[00:01]第一首");
+ fixture(NCACHE "/812.jpg","\xff\xd8\xff\xd9");fixture(NCACHE "/812.lrc","[00:02]下一首");
+ assert(!cache_clear_temporary());
+ for(int i=1;i>=0;i--){
+  native_play(i);
+  assert(native.offline&&native.art_ready&&!media.count&&!native.stream.pid);
+  assert(!strcmp(native.lrc,i?"[00:02]下一首":"[00:01]第一首"));
+  for(int slot=0;slot<5;slot++)assert(!native.jobs[slot].pid);
+ }
+ native_close();cJSON_Delete(native.queue);native.queue=NULL;
+ puts("Both save slots, immediate switch, persistence and offline playback with no workers passed");
 }
 int main(void){
  assert(!mkdir(NROOT,0700));assert(!mkdir(NCACHE,0700));assert(cache_directory());
@@ -45,11 +78,17 @@ int main(void){
  assert(access(OFFLINE "/456.part.42",F_OK));assert(!access(NCACHE "/account.json",F_OK));
  assert(!access(LIBRARY_DIR "/mine.mp3",F_OK));verify_song("123","-test");
  verify_song("456","test");verify_song("789","old");
- j=cache_catalog(0);assert(nint(j,"total")==3);cJSON_Delete(j);
+ j=catalog_build();assert(nint(j,"total")==3&&*nstr(j,"catalog"));cJSON_Delete(j);
  cJSON *invalid=cJSON_Parse("[\"123\",\"../456\"]");assert(!cache_delete_selected(invalid,0,"",""));cJSON_Delete(invalid);
  invalid=cJSON_Parse("[\"123\",\"123\"]");assert(!cache_delete_selected(invalid,0,"",""));cJSON_Delete(invalid);
  cJSON *ids=cJSON_Parse("[\"123\",\"456\",\"789\"]");
  j=cache_delete_selected(ids,20,"123","456");assert(j&&nint(j,"protected")==2&&nint(j,"removed")==1&&nint(j,"offset")==0);
+ assert(cJSON_PrintPreallocated(j,native.result,sizeof(native.result),0));
+ cache_prune_queue();
+ cJSON *summary=cJSON_Parse(native.result);
+ assert(summary&&!cJSON_GetObjectItem(summary,"deleted")&&nint(summary,"removed")==1&&
+        nint(summary,"protected")==2&&!strcmp(nstr(summary,"catalog"),nstr(j,"catalog")));
+ cJSON_Delete(summary);
  cJSON_Delete(j);assert(access(OFFLINE "/789.mp3",F_OK));verify_song("123","-test");verify_song("456","test");
  char saved[320];native_read(OFFLINE "/123.mp3.state",saved,sizeof(saved));
  assert(strstr(saved,"\n歌手 - a_b (2).flac\nRX2\n"));
@@ -66,6 +105,7 @@ int main(void){
  assert(access(LIBRARY_DIR "/歌手 - a_b (2).flac",F_OK));
  assert(!access(LIBRARY_DIR "/歌手 - a_b.flac",F_OK));
  assert(!access(LIBRARY_DIR "/mine.mp3",F_OK)&&!access(NCACHE "/account.json",F_OK));
+ check_cached_playback();
  puts("Music library persistence, collisions, offline lookup and scoped cleanup passed");
  return 0;
 }

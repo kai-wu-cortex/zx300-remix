@@ -1,11 +1,18 @@
 /* SPDX-License-Identifier: MIT. Capability-authenticated local API. */
-static bool native_send(int fd,const void *data,size_t len){
- const char*p=data;uint64_t deadline=now()+1500;
+#include "artwork_file.h"
+static bool native_send_until(int fd,const void *data,size_t len,uint64_t deadline){
+ const char*p=data;
  while(len&&now()<deadline){ssize_t n=send(fd,p,len,MSG_NOSIGNAL);if(n>0){p+=n;len-=n;}else if(n<0&&(errno==EAGAIN||errno==EINTR)){struct pollfd f={fd,POLLOUT,0};poll(&f,1,10);}else break;}return !len;
 }
-static void native_reply(int fd,int code,const char*type,const void*data,size_t len){
+static bool native_send(int fd,const void *data,size_t len){
+ return native_send_until(fd,data,len,now()+1500);
+}
+static bool native_header(int fd,int code,const char*type,size_t len){
  char h[256];int n=snprintf(h,sizeof(h),"HTTP/1.1 %d Result\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n",code,type,len);
- if(native_send(fd,h,n))native_send(fd,data,len);
+ return n>0&&(size_t)n<sizeof(h)&&native_send(fd,h,(size_t)n);
+}
+static void native_reply(int fd,int code,const char*type,const void*data,size_t len){
+ if(native_header(fd,code,type,len))native_send(fd,data,len);
 }
 static void cloud_accept(int server,pid_t child){
  int fd=accept4(server,NULL,NULL,SOCK_CLOEXEC|SOCK_NONBLOCK);if(fd<0)return;
@@ -52,18 +59,34 @@ static void cloud_accept(int server,pid_t child){
            (!strcmp(route,"analysis/0")||!strcmp(route,"analysis/1")||!strcmp(route,"analysis/2"))){
    payload=az_view_report((enum az_view)(AZ_SPECTRUM+route[9]-'0'));code=payload?200:503;
 #endif
+#ifdef NETEASE_KEEP_SONGS
+  }else if(!strcmp(method,"GET")&&native.active&&!strncmp(route,"catalog/",8)){
+   native.heartbeat=now();payload=catalog_get(route+8);code=payload?200:409;
+#endif
   }else if(!strcmp(method,"GET")&&!strcmp(route,"status")){
    native.heartbeat=now();cJSON*j=native_state();payload=cJSON_PrintUnformatted(j);cJSON_Delete(j);code=200;
   }else if(!strcmp(method,"POST")&&!strcmp(route,"action")){
    cJSON*j=cJSON_Parse(request+body_at);code=j&&native_action(j)?202:409;cJSON_Delete(j);native.heartbeat=now();
   }else if(!strcmp(method,"GET")&&!strncmp(route,"art/",4)){
-   char id[32];snprintf(id,sizeof(id),"%s",route+4);char*q=strchr(id,'?');if(q)*q=0;
-   if(native_id(id)&&strlen(route+4)<sizeof(id)){
-    char file[160];snprintf(file,sizeof(file),NCACHE "/%s.jpg",id);int art=open(file,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);struct stat st;
-    if(art>=0&&fstat(art,&st)==0&&S_ISREG(st.st_mode)&&st.st_size>0&&st.st_size<=1048576){
-     char*data=malloc(st.st_size);ssize_t n=data?read(art,data,st.st_size):-1;
-     if(n==st.st_size){native_reply(fd,200,n>=8&&!memcmp(data,"\211PNG\r\n\032\n",8)?"image/png":"image/jpeg",data,n);free(data);close(art);close(fd);return;}free(data);
-    }if(art>=0)close(art);code=404;
+   char id[19];size_t digits=strcspn(route+4,"?");
+   if(digits<sizeof(id)){memcpy(id,route+4,digits);id[digits]=0;}else id[0]=0;
+   if(native_id(id)){
+    char file[160];snprintf(file,sizeof(file),NCACHE "/%s.jpg",id);
+    size_t left;const char *mime;
+    int art=artwork_open(file,&left,&mime);
+    if(art>=0){
+     /* Once the ID is validated, reuse request scratch. Bound the whole body
+      * by one send deadline even if the client switches views mid-response. */
+     uint64_t until=now()+1500;
+     if(native_header(fd,200,mime,left))while(left&&now()<until){
+      ssize_t n=read(art,request,left>4096?4096:left);
+      if(n<0&&errno==EINTR)continue;
+      if(n<=0||!native_send_until(fd,request,(size_t)n,until))break;
+      left-=(size_t)n;
+     }
+     close(art);close(fd);return;
+    }
+    code=404;
    }
   }
  }

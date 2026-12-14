@@ -81,12 +81,9 @@ static cJSON *cache_delete_selected(const cJSON *ids,unsigned offset,const char 
         else failed++;
     }
     flock(lock,LOCK_UN);close(lock);
-    cJSON *result=cache_catalog(offset);
-    unsigned total=(unsigned)nint(result,"total");
-    if(offset&&offset>=total){
-        cJSON_Delete(result);
-        result=cache_catalog(total?((total-1)/20)*20:0);
-    }
+    (void)offset; /* Old callers can still send offsets; return the new catalog. */
+    cJSON *result=catalog_build();
+    if(!result){cJSON_Delete(deleted);return NULL;}
     cJSON_AddItemToObject(result,"deleted",deleted);
     cJSON_AddNumberToObject(result,"removed",removed);
     cJSON_AddNumberToObject(result,"failed",failed);
@@ -95,11 +92,14 @@ static cJSON *cache_delete_selected(const cJSON *ids,unsigned offset,const char 
 }
 /* Only prune an offline queue. Leave the playing index on the same track. */
 static void cache_prune_queue(void){
-    if(!native.queue)return;
     cJSON *result=cJSON_Parse(native.result);
     const cJSON *id;
     cJSON_ArrayForEach(id,cJSON_GetObjectItem(result,"deleted")){
         if(!cJSON_IsString(id))continue;
+        for(unsigned i=0;i<media.count;i++)if(!strcmp(media.queue[i].id,id->valuestring)){
+            media_remove(i);break;
+        }
+        if(!native.queue)continue;
         if(!strcmp(native.prefetch_cached_id,id->valuestring))native.prefetch_cached_id[0]=0;
         if(!native.offline_only)continue;
         for(int i=cJSON_GetArraySize(native.queue)-1;i>=0;i--){
@@ -107,6 +107,13 @@ static void cache_prune_queue(void){
             cJSON_DeleteItemFromArray(native.queue,i);
             if(i<native.index)native.index--;
         }
+    }
+    /* The worker's list of up to 500 IDs is only for pruning these queues.
+     * Send just the summary on all subsequent status polls. */
+    if(result){
+        cJSON_DeleteItemFromObjectCaseSensitive(result,"deleted");
+        char *summary=cJSON_PrintUnformatted(result);
+        if(summary){snprintf(native.result,sizeof(native.result),"%s",summary);free(summary);}
     }
     cJSON_Delete(result);
 }

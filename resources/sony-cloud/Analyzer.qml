@@ -36,9 +36,15 @@ Rectangle {
  property real drag:0
  property int lastTab:-1
  property real lastStamp:0
- readonly property bool suspended:pressure===2||!admitted||screenOff
+ property int bandDuration:90
+ // Sampling the waterfall does not require keeping a graph or metric
+ // canvases alive. Other tabs never renew the PCM lease in this mode.
+ readonly property bool critical:pressure===2
+ readonly property bool waterOnly:critical||screenOff
+ readonly property bool canSample:admitted&&(!waterOnly||tab===0)
+ readonly property bool suspended:!canSample||screenOff
  readonly property bool compact:pressure>0
- readonly property int cadence:compact?125:tab===2?125:sony?33:66
+ readonly property int cadence:compact||screenOff||tab===2?125:sony?33:66
  function probe(){
   if(!visible||probing||!host||!host.api)return;
   probing=true;host.fetchAnalysis(instrument,tab,true);
@@ -54,7 +60,10 @@ Rectangle {
  }
  onPressureChanged:{
   if(pressure>0){slide.stop();transitionPhase=1;drag=0;enlarged=false;traces=[];}
-  if(pressure===2){clear();sample=({});revision++;}
+ }
+ onWaterOnlyChanged:if(waterOnly){
+  slide.stop();transitionPhase=1;drag=0;enlarged=false;
+  traces=[];trend=[];peaks=[];
  }
  Timer {interval:1000;repeat:true;running:instrument.visible&&!!instrument.host&&!!instrument.host.api;triggeredOnStart:true;onTriggered:instrument.probe()}
  property real seen:0
@@ -132,8 +141,32 @@ Rectangle {
   if(Date.now()-seen>=10000){clear();sample=({});revision++;return;}
   if(live){sample={live:false,series:sample.series};traces=[];peaks=[];revision++;}
  }
+ // Blend only the picture. Neither the meter values nor the waterfall clock
+ // may advance on a redraw. Let a slow source stretch the animation promptly,
+ // but shorten it gradually when bursts alternate with faster replies.
+ function timeBands(now,stamp){
+  var delta=Math.max(now-seen,stamp-lastStamp);
+  if(!live||lastTab!==tab||delta<0||delta>350){bandDuration=cadence+12;return;}
+  var next=Math.min(200,Math.max(cadence,delta)+12);
+  bandDuration=Math.round(next>=bandDuration?next:(3*bandDuration+next)/4);
+ }
+ // A new texture can arrive while the GPU is still mixing its two rows.
+ // Start from that visible value, not from the unshown end of the old ramp.
+ function stageBands(start,end,d,phase,continuous){
+  for(var i=0;i<128;i++){
+   var src=i<64?d.left:d.right,value=src?Plot.energy(src[i%64]):0;
+   start[i]=continuous?start[i]+(end[i]-start[i])*phase:value;
+   end[i]=value;
+  }
+ }
+ function moveBand(node,animation,level){
+  animation.stop();
+  if(!live||waterOnly||hold){node.height=level;return;}
+  animation.to=level;
+  animation.start();
+ }
  function accept(d){
-  if(hold||suspended||!visible||!d)return;
+  if(hold||!canSample||!visible||!d)return;
   if((d.left&&d.left.length>64)||(d.right&&d.right.length>64)||(d.water&&d.water.length>218)||
      (d.trace&&d.trace.length>320)||(d.mono&&d.mono.length!==12))return;
   if(!d.live&&d.gap){gap();return;}
@@ -143,15 +176,16 @@ Rectangle {
    sample=d;revision++;return;
   }
   if(tab===lastTab&&d.seq!==undefined&&sample.seq===d.seq){if(Date.now()-seen>650)gap();return;}
-  seen=Date.now();lastTab=tab;
-  var stamp=typeof d.stamp==="number"?d.stamp:seen;
+  var now=Date.now(),stamp=typeof d.stamp==="number"?d.stamp:now;
+  if(tab===0&&!waterOnly)timeBands(now,stamp);
+  seen=now;lastTab=tab;
   var decay=Math.min(1,Math.max(0,stamp-lastStamp)*.00036);
   lastStamp=stamp;
   var i,src=d.mono||d.left||[];
-  for(i=0;i<src.length;i++)peaks[i]=Math.max(d.mono?(d.hold||src)[i]:Plot.energy(src[i]),(peaks[i]||0)-decay);
-  sample=d;
+  if(!waterOnly)for(i=0;i<src.length;i++)peaks[i]=Math.max(d.mono?(d.hold||src)[i]:Plot.energy(src[i]),(peaks[i]||0)-decay);
+  sample=waterOnly?{live:true,seq:d.seq,series:d.series}:d;
   // Clock the waterfall by sample time. Lost intervals stay dark.
-  if(src.length&&!compact){
+  if((d.water||src).length){
    var row=historyRow+1;
    if(typeof d.stamp==="number"){
     if(historyStart<0)historyStart=d.stamp;
@@ -159,12 +193,12 @@ Rectangle {
    }
    writeRow(row,d.water||src,!!d.mono);
   }
-  if(d.trace){traces.push(d.trace);if(traces.length>(compact?1:4))traces.shift();}
-  if(typeof d.buffer==="number"){trend.push(d.buffer);if(trend.length>87)trend.shift();}
+  if(!waterOnly&&d.trace){traces.push(d.trace);if(traces.length>(compact?1:4))traces.shift();}
+  if(!waterOnly&&typeof d.buffer==="number"){trend.push(d.buffer);if(trend.length>87)trend.shift();}
   revision++;
  }
  function refresh(){
-  if(!visible||hold||busy||suspended)return;
+  if(!visible||hold||busy||!canSample)return;
   if(sony){accept(sony.sample());return;}
   if(!host||!host.api)return;
   busy=true;
@@ -172,7 +206,7 @@ Rectangle {
  }
  function reply(code,text,page){
   busy=false;
-  if(hold||!visible||suspended||(page!==undefined&&page!==tab))return;
+  if(hold||!visible||!canSample||(page!==undefined&&page!==tab))return;
   if(code===200&&text.length<=8192){try{accept(JSON.parse(text));return;}catch(e){}}
   gap();
  }
@@ -199,7 +233,7 @@ Rectangle {
   }
  }
  onTabChanged:revision++
- Timer {interval:instrument.cadence;repeat:true;running:instrument.visible&&!instrument.hold&&!instrument.suspended;triggeredOnStart:true;onTriggered:instrument.refresh()}
+ Timer {interval:instrument.cadence;repeat:true;running:instrument.visible&&!instrument.hold&&instrument.canSample;triggeredOnStart:true;onTriggered:instrument.refresh()}
  MouseArea {
   objectName:"AnalyzerGesture";anchors.fill:parent
   property real sx;property real sy
@@ -210,7 +244,7 @@ Rectangle {
    instrument.drag=0;
    var x=mouse.x-sx,y=mouse.y-sy;
    if(Math.abs(x)>55&&Math.abs(x)>Math.abs(y)*1.3)instrument.switchTab(instrument.tab+(x<0?1:-1));
-   else if(Math.abs(x)<14&&Math.abs(y)<14&&sy>92&&sy<(instrument.enlarged?800:530))
+   else if(!instrument.waterOnly&&Math.abs(x)<14&&Math.abs(y)<14&&sy>92&&sy<(instrument.enlarged?800:530))
     instrument.enlarged=!instrument.enlarged;
   }
  }
@@ -252,14 +286,14 @@ Rectangle {
   transform:Scale {origin.x:218;origin.y:208;xScale:graph.rotation?1.06:1;yScale:graph.rotation?1.38:1}
   sourceComponent:instrument.tab===0?spectrum:instrument.tab===1?(instrument.sony?nativePeaks:stereo):signalPage
  }
- Text {visible:instrument.suspended;anchors.centerIn:parent;color:"#bbb";font.pixelSize:20
-  text:instrument.pressure===2?"内存紧张，图表已暂停":"正在检测可用内存"}
+ Text {visible:instrument.suspended&&!instrument.screenOff;anchors.centerIn:parent;color:"#bbb";font.pixelSize:20
+  text:instrument.critical?"内存紧张，滑至第一页查看瀑布":"正在检测可用内存"}
  Rectangle {visible:instrument.enlarged;z:1;y:123;width:480;height:618;color:instrument.color}
  Rectangle {x:22;y:instrument.tab===1?641:541;width:436;height:1;color:"#595959"}
  Rectangle {x:240;y:instrument.tab===1?650:548;width:1;height:instrument.tab===1?94:194;color:"#525252"}
  Rectangle {visible:instrument.tab!==1;x:22;y:640;width:436;height:1;color:"#525252"}
  Repeater {
-  model:instrument.suspended?0:instrument.captions.length
+  model:instrument.suspended||instrument.critical?0:instrument.captions.length
   Item {
    x:index%2?264:26;y:(instrument.tab===1?653:548)+Math.floor(index/2)*102
    Text {text:instrument.captions[index]||"";font.pixelSize:17;font.bold:true;font.family:instrument.face;font.letterSpacing:1;color:instrument.ink}
@@ -275,7 +309,7 @@ Rectangle {
  }
  Rectangle {x:22;y:742;width:436;height:1;color:"#525252"}
  Text {x:22;y:753;width:436;height:34;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter
-  text:instrument.compact?"内存保护 · 音乐继续播放":instrument.hold?"已冻结读数 · 音乐继续播放":instrument.sony?(instrument.sample.hint||"Sony 原生频谱 · 未提供双声道 PCM"):
+  text:instrument.hold?"已冻结读数 · 音乐继续播放":instrument.compact?"内存保护 · 音乐继续播放":instrument.sony?(instrument.sample.hint||"Sony 原生频谱 · 未提供双声道 PCM"):
        instrument.empty?"等待播放信号":instrument.tab===0?"400 ms   /   BPM、调性为估算":instrument.tab===1?"L + R    /    R − L":"缓冲为估算 · CPU 为整机占用"
   color:"#aaa";font.family:instrument.face;font.pixelSize:15;elide:Text.ElideRight}
  Component {
@@ -285,22 +319,24 @@ Rectangle {
    // snapshot, irrespective of the size of the visible chart.
    Canvas {
     id:levelsTexture;width:64;height:2
-    property var last:null
+    property var startLevels:[]
+    property var endLevels:[]
     property int rev:instrument.revision
     property int epoch:-1
     onRevChanged:requestPaint()
     onPaint:{
      var c=getContext("2d"),d=instrument.sample,h=instrument.peaks;
-     var previous=epoch===instrument.generation&&last&&instrument.live?last:d;
+     var continuous=epoch===instrument.generation&&instrument.live&&!instrument.hold&&!instrument.waterOnly;
+     instrument.stageBands(startLevels,endLevels,d,bands.blend,continuous);
      for(var i=0;i<64;i++){
       var peak=h[i]>.35&&h[i]>(h[i-1]||0)&&h[i]>=(h[i+1]||0)?h[i]:0;
-      c.fillStyle=Qt.rgba(previous.left?Plot.energy(previous.left[i]):0,previous.right?Plot.energy(previous.right[i]):0,0,1);
+      c.fillStyle=Qt.rgba(startLevels[i],startLevels[i+64],0,1);
       c.fillRect(i,0,1,1);
-      c.fillStyle=Qt.rgba(d.left?Plot.energy(d.left[i]):0,d.right?Plot.energy(d.right[i]):0,peak,1);
+      c.fillStyle=Qt.rgba(endLevels[i],endLevels[i+64],peak,1);
       c.fillRect(i,1,1,1);
      }
-     last=d;epoch=instrument.generation;
-     if(instrument.live&&!instrument.hold)interpolate.restart();
+     epoch=instrument.live?instrument.generation:-1;
+     if(continuous)interpolate.restart();
      else {interpolate.stop();bands.blend=1;}
     }
    }
@@ -331,7 +367,7 @@ Rectangle {
       " lowp vec3 color=mix(vec3(0.13),ink,clamp(top-row,0.0,1.0));"+
       " if(dy<0.0 && b.b>0.0 && abs(row-floor(b.b*14.0+0.5))<0.5)color=vec3(1.0,0.22,0.2);"+
       " gl_FragColor=vec4(mix(vec3(0.024),color,1.0-smoothstep(4.0,7.0,radius)),1.0)*qt_Opacity;}"
-    NumberAnimation {id:interpolate;target:bands;property:"blend";from:0;to:1;duration:90}
+    NumberAnimation {id:interpolate;target:bands;property:"blend";from:0;to:1;duration:instrument.bandDuration;paused:running&&instrument.hold}
    }
   }
  }
@@ -351,13 +387,18 @@ Rectangle {
      property real lower:Plot.energy(point.right?point.right[index]:-100)
      property real peak:instrument.revision>=0&&instrument.live?(instrument.peaks[index]||0):0
      Rectangle {
+      id:topBar
       width:parent.width;y:(instrument.sony?196:98)-height;color:instrument.ink
-      height:parent.upper*(instrument.sony?196:98)
-      Behavior on height {enabled:instrument.live&&!instrument.compact&&!instrument.hold;NumberAnimation {duration:90}}
+      property real level:parent.upper*(instrument.sony?196:98)
+      onLevelChanged:instrument.moveBand(topBar,topMotion,level)
+      NumberAnimation {id:topMotion;target:topBar;property:"height";duration:instrument.bandDuration;paused:running&&instrument.hold}
      }
      Rectangle {
-      visible:!instrument.sony;width:parent.width;y:98;color:"#bababa";height:parent.lower*98
-      Behavior on height {enabled:instrument.live&&!instrument.compact&&!instrument.hold;NumberAnimation {duration:90}}
+      id:bottomBar
+      visible:!instrument.sony;width:parent.width;y:98;color:"#bababa"
+      property real level:parent.lower*98
+      onLevelChanged:instrument.moveBand(bottomBar,bottomMotion,level)
+      NumberAnimation {id:bottomMotion;target:bottomBar;property:"height";duration:instrument.bandDuration;paused:running&&instrument.hold}
      }
      Rectangle {
       visible:parent.peak>.05&&(instrument.sony||(parent.peak>.35&&parent.peak>(instrument.peaks[index-1]||0)&&parent.peak>=(instrument.peaks[index+1]||0)))
@@ -373,46 +414,84 @@ Rectangle {
   id:spectrum
   Item {
    Loader {
-    width:436;height:196
+    width:436;height:196;active:!instrument.critical
     sourceComponent:instrument.sony||instrument.gpuFailed||Qt.platform.os!=="linux"?nodeBands:gpuBands
    }
-   Repeater {model:instrument.sony?0:2
+   Text {visible:instrument.critical;y:78;width:436;horizontalAlignment:Text.AlignHCenter
+    text:"内存紧张 · 仅显示瀑布";font.family:instrument.face;font.pixelSize:19;color:"#bbb"}
+   Repeater {model:instrument.sony||instrument.critical?0:2
     Text {x:3;y:index?169:0;text:index?"R":"L";font.family:instrument.mono;font.pixelSize:16;color:instrument.ink;style:Text.Outline;styleColor:"black"}
    }
    Repeater {model:instrument.sony?["低频","高频"]:["20","100","500","1k","5k","20k"]
     Text {x:instrument.sony?(index?402:0):[0,82,170,240,326,406][index];y:194;text:modelData;font.family:instrument.mono;font.pixelSize:16;color:instrument.ink}
    }
    Rectangle {y:216;width:436;height:1;color:"#666"}
-   Text {y:219;text:instrument.compact?"频谱瀑布已暂停":"频谱瀑布";font.family:instrument.face;font.pixelSize:22;font.bold:true;color:instrument.ink}
-   Text {visible:!instrument.compact;y:224;width:436;horizontalAlignment:Text.AlignRight;text:"10 s";font.family:instrument.mono;font.pixelSize:16;color:instrument.ink}
-   Loader {
-    active:!instrument.compact;width:436;height:160;y:249;clip:true
-    sourceComponent:Component {Item {
+   Text {y:219;text:"频谱瀑布";font.family:instrument.face;font.pixelSize:22;font.bold:true;color:instrument.ink}
+   Text {y:224;width:436;horizontalAlignment:Text.AlignRight;text:"10 s";font.family:instrument.mono;font.pixelSize:16;color:instrument.ink}
+   Item {
+    width:436;height:160;y:249;clip:true
     Canvas {
+     id:water;objectName:"AnalyzerWaterfall"
      renderStrategy:Canvas.Threaded
-     width:218;height:160;smooth:false;y:-2*offset;transformOrigin:Item.TopLeft;scale:2
+     width:instrument.compact?109:218;height:160;smooth:roll.running;y:-2*offset-travel
+     property real travel:0
+     NumberAnimation {id:roll;target:water;property:"travel";to:0;duration:125;paused:running&&instrument.hold}
+     transform:Scale {xScale:436/water.width;yScale:2}
      property int rev:instrument.revision
      property int epoch:-1
      property int offset:0
      property int lastRow:-1
+     property int filled:0
+     property int paintWidth:0
      property bool inFlight:false
-     function schedule(){
-      if(!inFlight&&(epoch!==instrument.generation||lastRow!==instrument.historyRow))requestPaint();
+     function needsPaint(){
+      return !inFlight&&(epoch!==instrument.generation||paintWidth!==width||
+         lastRow!==instrument.historyRow||filled<Math.min(80,lastRow+1));
      }
-     onRevChanged:schedule()
+     function schedule(){if(needsPaint())requestPaint();}
+     onRevChanged:{if(!instrument.live){roll.stop();travel=0;}schedule();}
+     onWidthChanged:schedule()
      onPainted:{inFlight=false;schedule();}
      onPaint:{
+      // Exposure or a sampling-mode change can repaint a complete ring.
+      // An empty command buffer need not emit painted() on older canvases.
+      if(!needsPaint())return;
       inFlight=true;
-      var step=epoch===instrument.generation?Math.min(80,instrument.historyRow-lastRow):80;
+      // Bound the threaded command queue even on wake, pressure changes and
+      // tab switches. Paint new rows first and restore older rows in batches.
+      var c=getContext("2d"),budget=6,step=instrument.historyRow-lastRow;
+      if(paintWidth!==width||epoch!==instrument.generation||step<0){
+       roll.stop();travel=0;
+       c.clearRect(0,0,width,height);offset=0;filled=0;step=0;
+       epoch=instrument.generation;paintWidth=width;
+      }
       lastRow=instrument.historyRow;
+      step=Math.min(80,step);
       offset=(offset+80-step)%80;
-      Plot.history(getContext("2d"),instrument.history,step,offset,lastRow);
-      epoch=instrument.generation;
+      if(step>0){
+       // Move the existing two-copy texture. Never interpolate across gaps or
+       // expose pixels outside the ring, including the wrap from 0 to 79.
+       var distance=Math.min(2+travel,4,2*(80-offset));
+       roll.stop();travel=0;
+       if(step===1&&filled>0&&instrument.live&&!instrument.hold){
+        travel=distance;roll.from=distance;roll.start();
+       }
+      }
+      if(step>budget){
+       // A delayed frame expires only the newly exposed rows. Retain the
+       // older visible pixels while the missing part is rebuilt.
+       c.clearRect(0,offset,width,step);c.clearRect(0,offset+80,width,step);
+       if(offset+step>80)c.clearRect(0,0,width,offset+step-80);
+       filled=0;step=0;
+      }
+      if(step>0)Plot.history(c,instrument.history,0,step,offset,lastRow,width);
+      var start=Math.min(80,filled+step);
+      filled=Math.min(80,lastRow+1,start+budget-step);
+      if(filled>start)Plot.history(c,instrument.history,start,filled,offset,lastRow,width);
      }
     }
-   }}
    }
-   Canvas {visible:!instrument.compact;y:249;width:10;height:14;onPaint:{
+   Canvas {y:249;width:10;height:14;onPaint:{
     var c=getContext("2d");c.fillStyle="#ff3932";c.beginPath();c.moveTo(0,0);c.lineTo(9,6);c.lineTo(0,12);c.fill();
    }}
   }

@@ -60,6 +60,7 @@ Item {
    app.listing="playlists";wait(50);tap("TrackTool1");tap("CacheConfirm");compare(arg,"2");
   }
   function test_batch_controls(){
+   compare(app.batchCaption({running:true,status:"media",title:"曲目"}),"正在补齐封面和歌词 · 曲目");
    app.listing="playlist";app.playlistId="42";app.sessionData={active:true,network:"disconnected",player:{volume:12}};
    wait(50);tap("CacheManage");verify(!app.cachePrompt);compare(command,"");app.notice="";
    app.sessionData={active:true,network:"connected",player:{volume:12},batch:{running:true,status:"downloading",saved:18,failed:1,skipped:3,total:94}};

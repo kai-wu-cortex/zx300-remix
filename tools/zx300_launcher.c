@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * Local volume-key launcher. Loopback-only, per-boot capability for a fixed Sony desktop action. No input grab.
+ * Local volume-key launcher. Loopback-only, per-boot capability for a fixed Sony desktop action. Own icx_key only while the cloud UI is active.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -19,7 +19,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-#include "zx300_hotkey.h"
+#include "zx300_launcher_keys.h"
 #include "zx300_model.h"
 #define BASE "/system/vendor/rockbox-zx300"
 static volatile sig_atomic_t stopping, stop_sender;
@@ -44,14 +44,6 @@ static int keyboard(void)
         close(fd);
     }
     return -1;
-}
-static void read_key_state(int fd, struct hotkey *h)
-{
-    unsigned char bits[(KEY_MAX + 8) / 8] = {0};
-    if (ioctl(fd, EVIOCGKEY(sizeof(bits)), bits) < 0) return;
-    unsigned keys[] = {115, 114, 35};
-    for (unsigned i = 0; i < sizeof(keys)/sizeof(keys[0]); i++)
-        hotkey_event(h, keys[i], (bits[keys[i]/8] >> (keys[i]%8)) & 1, now());
 }
 static bool return_to_sony(void)
 {
@@ -130,6 +122,16 @@ static bool audio_idle(void)
 #include "native-cloud/wave_stats.h"
 #include "native-cloud/http.h"
 
+static void keyboard_lost(int *fd,struct launcher_keys *keys)
+{
+    /* The grab belongs to the open file description, never the fd number.
+     * Give up playback before accepting another input source or session. */
+    if(native.active||native.player)native_close();
+    launcher_keys_reset(keys,*fd);
+    if(*fd>=0)close(*fd);
+    *fd=-1;
+}
+
 int main(void)
 {
     if (geteuid() != 0 || !model_ok()) return 2;
@@ -151,14 +153,14 @@ int main(void)
     native_load_volume();
     int listener=cloud_listener();
     pid_t injected=0,inject_child=0,inject_target=0;uint64_t inject_after=now();
-    int fd = -1; bool grabbed=false,power_passthrough=false; pid_t child = 0; struct hotkey h = {0};
+    int fd = -1; struct launcher_keys keys={0}; pid_t child = 0;
     puts("ZX300 launcher ready: tap volume + - + - within 4 seconds; repeat to return");
     while (!stopping) {
         if(inject_child) {
             int status;pid_t p=waitpid(inject_child,&status,WNOHANG);
             if(p==inject_child){if(WIFEXITED(status)&&!WEXITSTATUS(status))injected=inject_target;inject_child=0;}
         }
-        if(listener>=0 && !child && !inject_child && now()>=inject_after && access("/tmp/zx300-launch-session",F_OK)!=0) {
+        if(listener>=0 && !child && !inject_child && !native.active && !native.player && now()>=inject_after && access("/tmp/zx300-launch-session",F_OK)!=0) {
             pid_t sony=sony_pid();inject_after=now()+10000;
             if(sony && sony!=injected) {
                 inject_target=sony;inject_child=fork();
@@ -168,18 +170,17 @@ int main(void)
         }
         native_prefetch_tick();native_tick();
         az_drain();wave_tick();
-        if(listener>=0)cloud_accept(listener,child);
-        if(!native.active)power_passthrough=false;
-        if(fd>=0 && grabbed!=(native.active&&!power_passthrough)) {
-            if(ioctl(fd,EVIOCGRAB,native.active&&!power_passthrough?1:0)==0) {
-                grabbed=native.active&&!power_passthrough;
-                if(grabbed){unsigned char bits[(KEY_MAX+8)/8]={0};if(ioctl(fd,EVIOCGKEY(sizeof(bits)),bits)>=0){
-                    native.hold=(bits[35/8]>>(35%8))&1;
-                    for(unsigned key=0;key<=KEY_MAX;key++)native.key_down[key]=(bits[key/8]>>(key%8))&1;
-                }}
+        /* Do not allow /open to race an existing UI reload. */
+        if(listener>=0)cloud_accept(listener,child||inject_child||fd<0);
+        if(!native.active)keys.passing_power=false;
+        if(fd>=0 && keys.grabbed!=(native.active&&!keys.passing_power)) {
+            if(!launcher_keys_grab(&keys,fd,native.active,&native.hold,native.key_down)){
+                keyboard_lost(&fd,&keys);
+                continue;
             }
-            else if(native.active) native_close();
-            memset(&h,0,sizeof(h));
+            /* Close the gap between /open's first idle check and the grab.
+             * An already playing decoder may own PCM during power handoff. */
+            if(native.active&&!native.player&&!audio_idle()){native_close();continue;}
         }
         if (child) {
             int status;
@@ -190,8 +191,10 @@ int main(void)
         if (fd < 0) {
             fd = keyboard();
             if (fd < 0) { sleep(1); continue; }
-            memset(&h, 0, sizeof(h)); read_key_state(fd, &h);
-            h.step = 0; h.pending = false; /* ignore startup-held keys */
+            if(!launcher_keys_sync(&keys,fd,&native.hold,native.key_down)){
+                keyboard_lost(&fd,&keys);
+                continue;
+            }
         }
         /* Local cover requests arrive in bursts. Wake on the next pending
          * request instead of charging 50 ms per image. Still accept only one
@@ -199,32 +202,32 @@ int main(void)
         struct pollfd wake[2]={{fd,POLLIN,0},{listener,POLLIN,0}};
         if (poll(wake, (native.active || az_until>now())?2:1, 50) < 0 && errno != EINTR) {perror("keyboard poll");break;}
         struct pollfd p=wake[0];
-        if (p.revents & (POLLERR | POLLHUP | POLLNVAL)) { close(fd); fd = -1; continue; }
+        if (p.revents & (POLLERR | POLLHUP | POLLNVAL)) {keyboard_lost(&fd,&keys);continue;}
         struct input_event e;
-        while (read(fd, &e, sizeof(e)) == sizeof(e)) {
-            if (e.type == EV_KEY) {
-                if(native.active && e.code==116) {
-                    if(power_passthrough){if(e.value==0)power_passthrough=false;continue;}
-                    if(e.value==0||e.value==2)continue;
-                    /* Sony owns screen blanking/long-press power handling. Keep
-                     * music alive, pass this complete key cycle to Sony, and
-                     * re-grab media keys only after the physical release. */
-                    power_passthrough=true;ioctl(fd,EVIOCGRAB,0);grabbed=false;
-                    int output=-1;
-                    char link[64],path[128];snprintf(link,sizeof(link),"/proc/self/fd/%d",fd);
-                    ssize_t length=readlink(link,path,sizeof(path)-1);
-                    if(length>0){path[length]=0;output=open(path,O_WRONLY|O_CLOEXEC);
-                        if(output>=0){struct input_event ev[2];memset(ev,0,sizeof(ev));ev[0]=e;ev[1].type=EV_SYN;ssize_t sent=write(output,ev,sizeof(ev));(void)sent;close(output);}}
-                    continue;
-                }
-                if(native.active) native_key(e.code,e.value);
-                else hotkey_event(&h, e.code, e.value, now());
+        int rc;
+        while ((rc=launcher_key_read(fd,&e))>0) {
+            enum launcher_key_action action=launcher_key_route(&keys,native.active,&e);
+            if(action==ZX_KEY_RESYNC){
+                if(!launcher_keys_sync(&keys,fd,&native.hold,native.key_down))rc=-1;
+                break;
             }
-            if (e.type == EV_SYN && e.code == SYN_DROPPED) {
-                read_key_state(fd, &h); h.step = 0; h.pending = false;
+            if(action==ZX_KEY_HANDOFF){
+                /* ZX300 uses a separate Sony power device. Preserve the
+                 * older shared-key handoff, with no duplicate media keys. */
+                if(ioctl(fd,EVIOCGRAB,0)<0){rc=-1;break;}
+                keys.grabbed=false;keys.passing_power=true;
+                int output=-1;
+                char link[64],path[128];snprintf(link,sizeof(link),"/proc/self/fd/%d",fd);
+                ssize_t length=readlink(link,path,sizeof(path)-1);
+                if(length>0){path[length]=0;output=open(path,O_WRONLY|O_CLOEXEC);
+                    if(output>=0){struct input_event ev[2];memset(ev,0,sizeof(ev));ev[0]=e;ev[1].type=EV_SYN;ssize_t sent=write(output,ev,sizeof(ev));(void)sent;close(output);}}
+                continue;
             }
+            if(action==ZX_KEY_CLOUD)native_key(e.code,e.value);
+            if(action==ZX_KEY_SHORTCUT)hotkey_event(&keys.shortcut,e.code,e.value,now());
         }
-        if (hotkey_tick(&h, now())) {
+        if(rc<0){keyboard_lost(&fd,&keys);continue;}
+        if (!native.active&&!keys.dropped&&hotkey_tick(&keys.shortcut, now())) {
             if (return_to_sony()) puts("return requested by keys");
             else if (child) puts("launch is still preparing");
             else if (access("/contents/ROCKBOX_DISABLE", F_OK) == 0)
@@ -244,6 +247,7 @@ int main(void)
     printf("launcher exit signal=%d sender=%d\n",(int)stopping,(int)stop_sender);
     native_close();for(int i=0;i<2;i++)native_cancel(&cache_saves[i].pid); cJSON_Delete(native.queue);
     if (child) return_to_sony();
+    launcher_keys_reset(&keys,fd);
     if (fd >= 0) close(fd);
     if(listener>=0)close(listener);
     unlink("/tmp/zx300-cloud-endpoint");

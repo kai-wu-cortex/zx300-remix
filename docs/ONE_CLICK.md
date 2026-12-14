@@ -1,5 +1,7 @@
 # Windows 图形化安装向导
 
+> 历史文档：这里的旧安装入口不用于新的 Windows 发布。0.5.7 自制向导已作废为新安装入口；请使用 [Sony 原版窗口路线](UNIFIED_WINDOWS.md)，并核对实际包的适用设备和状态。保留本文用于旧事务核对及恢复。
+
 Windows 安装器 **v0.5.7**，应用核心仍为 v0.4.0。适用 Windows 10/11 x64（Intel / AMD）。原厂 ZX300 **不用先安装 Walkman One**，也不需要输入命令、安装 Python、ADB 或单独下载运行库。
 
 本文对应 ZIP 内的 **`ZX300-Remix-Installer.exe`**。独立的 `ZX300-Remix-Stock-First-*.exe` 是绑定单台测试设备的预览包，不是此 GUI 的新版本；其下载、命令、事务和限制见 [EXE 专用指南](WINDOWS_EXE.md)。

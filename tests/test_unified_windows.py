@@ -55,6 +55,11 @@ class Unified(unittest.TestCase):
             for key in ('state','request.txt','result.txt','host-confirmed.txt'):
                 (old/key).write_bytes(proof[key].encode())
             expect(11)
+            # A bridge interruption after preserving the exact predecessor
+            # must still select the same branch. It is not a new RX history.
+            archive=root/('RemixDev-'+'2'*16);archive.mkdir()
+            (archive/'superseded.bin').write_bytes(b'fixture retained UPG')
+            expect(11)
             marker=root/'ZX300-Remix.request';marker.write_bytes(proof['request.txt'].encode());expect(11)
             marker.write_bytes(b'unfinished');expect(99)
             marker.write_bytes(proof['request.txt'].encode())

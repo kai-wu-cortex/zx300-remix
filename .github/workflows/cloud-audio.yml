@@ -1,9 +1,15 @@
 name: Cloud audio and Bluetooth checks
 on:
   push:
-    paths: ['resources/sony-cloud/**', 'tools/native-cloud/**', 'tools/music-plus/**', 'tools/zx300_launcher.c', 'tests/test_playback_runtime.py', 'tests/test_stream_power.py', 'tools/pan/**', 'tools/prepare_sony_session_bundle.py', 'tests/test_sony_session_bundle.py', 'tests/tst_sony_playback_session.qml', 'tests/test_pan*.py', 'tools/upgrade_session.py', 'tests/test_upgrade_session.py', 'tests/test_headphone_name.py', 'tests/test_cloud_quality.py', 'tests/test_cloud_stream.py', 'tests/test_stream_ranges.py', 'tests/test_range_http.py', 'tests/test_cloud_resume.py', 'tests/test_cloud_publish.py', 'tests/test_flac_stream.py', 'tests/test_quality_cache.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
+    paths: ['resources/sony-cloud/**', 'resources/astrapod/Sony*.qml',
+            'tools/build_sony_cloud_script.py', 'tools/test_sony_cloud_init.py',
+            'tests/sony_cloud_init.*', 'tests/test_sony_page_motion.py',
+            'tools/native-cloud/**', 'tools/music-plus/**', 'tools/zx300_launcher.c', 'tests/test_playback_runtime.py', 'tests/test_stream_power.py', 'tools/pan/**', 'tools/prepare_sony_session_bundle.py', 'tests/test_sony_session_bundle.py', 'tests/tst_sony_playback_session.qml', 'tests/test_pan*.py', 'tools/upgrade_session.py', 'tests/test_upgrade_session.py', 'tests/test_headphone_name.py', 'tests/test_cloud_quality.py', 'tests/test_cloud_artwork.py', 'tests/test_cloud_stream.py', 'tests/test_stream_ranges.py', 'tests/test_range_http.py', 'tests/test_cloud_resume.py', 'tests/test_cloud_publish.py', 'tests/test_flac_stream.py', 'tests/test_quality_cache.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
   pull_request:
-    paths: ['resources/sony-cloud/**', 'tools/native-cloud/**', 'tools/music-plus/**', 'tools/zx300_launcher.c', 'tests/test_playback_runtime.py', 'tests/test_stream_power.py', 'tools/pan/**', 'tools/prepare_sony_session_bundle.py', 'tests/test_sony_session_bundle.py', 'tests/tst_sony_playback_session.qml', 'tests/test_pan*.py', 'tools/upgrade_session.py', 'tests/test_upgrade_session.py', 'tests/test_headphone_name.py', 'tests/test_cloud_quality.py', 'tests/test_cloud_stream.py', 'tests/test_stream_ranges.py', 'tests/test_range_http.py', 'tests/test_cloud_resume.py', 'tests/test_cloud_publish.py', 'tests/test_flac_stream.py', 'tests/test_quality_cache.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
+    paths: ['resources/sony-cloud/**', 'resources/astrapod/Sony*.qml',
+            'tools/build_sony_cloud_script.py', 'tools/test_sony_cloud_init.py',
+            'tests/sony_cloud_init.*', 'tests/test_sony_page_motion.py',
+            'tools/native-cloud/**', 'tools/music-plus/**', 'tools/zx300_launcher.c', 'tests/test_playback_runtime.py', 'tests/test_stream_power.py', 'tools/pan/**', 'tools/prepare_sony_session_bundle.py', 'tests/test_sony_session_bundle.py', 'tests/tst_sony_playback_session.qml', 'tests/test_pan*.py', 'tools/upgrade_session.py', 'tests/test_upgrade_session.py', 'tests/test_headphone_name.py', 'tests/test_cloud_quality.py', 'tests/test_cloud_artwork.py', 'tests/test_cloud_stream.py', 'tests/test_stream_ranges.py', 'tests/test_range_http.py', 'tests/test_cloud_resume.py', 'tests/test_cloud_publish.py', 'tests/test_flac_stream.py', 'tests/test_quality_cache.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
 permissions:
   contents: read
 jobs:
@@ -26,6 +32,7 @@ jobs:
           python -m unittest discover -s tests -p test_pan_initialization.py -v
           python -m unittest discover -s tests -p test_upgrade_session.py -v
           python -m unittest discover -s tests -p test_cloud_quality.py -v
+          python -m unittest discover -s tests -p test_cloud_artwork.py -v
           python -m unittest discover -s tests -p test_quality_cache.py -v
           python -m unittest discover -s tests -p test_flac_stream.py -v
           python -m unittest discover -s tests -p test_stream_ranges.py -v
@@ -55,6 +62,13 @@ jobs:
           cc -std=c11 -O1 -UNDEBUG -Ibuild/audio-test-deps tools/native-cloud/test_music_library.c build/audio-test-deps/cJSON.c build/audio-test-deps/qrcodegen.c -lm -lrt -o build/test-music-library
           runner="$PWD/build/test-music-library"
           (cd "$(mktemp -d)" && "$runner")
+          cc -std=c11 -O1 -UNDEBUG -Ibuild/audio-test-deps tools/native-cloud/test_cache_batch.c build/audio-test-deps/cJSON.c -lm -o build/test-cache-batch
+          build/test-cache-batch
+          cc -std=c11 -O1 -UNDEBUG -Ibuild/audio-test-deps tools/native-cloud/test_cache_catalog.c build/audio-test-deps/cJSON.c -lm -o build/test-cache-catalog
+          runner="$PWD/build/test-cache-catalog"
+          (cd "$(mktemp -d)" && "$runner")
+          cc -std=c11 -O1 -UNDEBUG tools/native-cloud/test_cache_media_files.c -o build/test-cache-media-files
+          build/test-cache-media-files
           cc -std=c11 -O1 -Wall -Wextra -Wno-misleading-indentation -Ibuild/audio-test-deps tools/native-cloud/test_quality_service.c build/audio-test-deps/cJSON.c build/audio-test-deps/qrcodegen.c -lm -lrt -o build/test-quality-service
           build/test-quality-service
           cc -std=c11 -O1 -UNDEBUG -Wall -Wextra -Wno-misleading-indentation -Ibuild/audio-test-deps tools/native-cloud/test_playback_lifecycle.c build/audio-test-deps/cJSON.c build/audio-test-deps/qrcodegen.c -lm -lrt -o build/test-playback-lifecycle
@@ -63,6 +77,13 @@ jobs:
           cc -std=c11 -O1 -UNDEBUG -Ibuild/audio-test-deps tools/native-cloud/test_prefetch.c build/audio-test-deps/cJSON.c build/audio-test-deps/qrcodegen.c -lm -lrt -o build/test-prefetch
           build/test-prefetch
           cc -std=c11 -O2 -Wall -Wextra -Wno-misleading-indentation tools/native-cloud/player.c -lasound -lm -lpthread -lrt -o build/cloud-player
+      - name: Check generated Sony UI initialization and native page animations
+        run: |
+          export PATH="/usr/lib/qt5/bin:$PATH"
+          test -x /usr/lib/qt5/bin/qmltestrunner
+          python tools/build_sony_cloud_script.py --output build/sony-cloud-body.js
+          python tools/test_sony_cloud_init.py --require-node --bundle build/sony-cloud-body.js
+          python tests/test_sony_page_motion.py --bundle build/sony-cloud-body.js -v
       - name: Qt 5 interaction regression
         env:
           QT_QUICK_BACKEND: software

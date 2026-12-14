@@ -1,4 +1,7 @@
 import importlib.util
+import copy
+import fnmatch
+import json
 import os
 import io
 import sys
@@ -39,6 +42,47 @@ class OfficialPackage(unittest.TestCase):
             source.write_bytes(b'replaced after package admission')
             expected=hashlib.sha256(b'admitted payload').hexdigest()
             with self.assertRaises(ValueError):self.m.copy_bound_payload(source,target,expected)
+
+    def release_profile(self):
+        from test_native_recovery import NativeRecovery
+        fixture=NativeRecovery();fixture.setUp();profile=fixture.profile()
+        profile['release']={'from':'0.5.8','to':'0.5.9','prior':dict(id='1'*16,manifest='2'*64,
+            upg='3'*64,checks='4'*64,backups='5'*64,nonce='6'*64,policy='full')}
+        metadata={key:profile[key] for key in ('id','model_id','usb_serial_sha256')}
+        return profile,metadata
+
+    def test_predecessor_upg_and_receipts_are_bound_to_verified_release(self):
+        from remix_release import evidence,digest
+        profile,metadata=self.release_profile();defines=self.m.previous_defines(metadata,profile)
+        self.assertEqual(json.loads(defines['RX_SUPERSEDED_SHA']),profile['release']['prior']['upg'])
+        self.assertEqual(defines['RX_PREVIOUS'],'L"RX'+'1'*16+'"')
+        self.assertEqual(defines['RX_PREVIOUS_ARCHIVE'],'L"RemixDev-'+profile['id']+'"')
+        self.assertEqual(json.loads(defines['RX_PREV_STATE']),digest(evidence(profile)['state']))
+        self.assertEqual(json.loads(defines['RX_PREV_REQUEST']),digest(evidence(profile)['request.txt']))
+        self.assertEqual(json.loads(defines['RX_PREV_RESULT']),digest(evidence(profile)['result.txt']))
+        self.assertEqual(json.loads(defines['RX_PREV_POLICY']),digest(evidence(profile)['system-backup-policy']))
+
+    def test_legacy_hash_alone_does_not_enable_root_upg_handoff(self):
+        profile,metadata=self.release_profile();del profile['release']
+        metadata['superseded_upg_sha256']='3'*64
+        self.assertEqual(self.m.previous_defines(metadata,None),{})
+        self.assertEqual(self.m.previous_defines(metadata,profile),{})
+
+    def test_conflicting_package_device_or_upg_is_rejected(self):
+        profile,metadata=self.release_profile()
+        for key in ('id','model_id','usb_serial_sha256','superseded_upg_sha256'):
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                self.m.previous_defines({**metadata,key:'9'*64},profile)
+        malformed=copy.deepcopy(profile);malformed['release']['prior']['upg']='unknown'
+        with self.assertRaises(ValueError):self.m.previous_defines(metadata,malformed)
+
+    def test_handoff_archive_does_not_change_native_transaction_history(self):
+        from native_recovery import HISTORY_NATIVE
+        profile,metadata=self.release_profile()
+        name=json.loads(self.m.previous_defines(metadata,profile)['RX_PREVIOUS_ARCHIVE'][1:])
+        patterns=HISTORY_NATIVE.split('for d in ',1)[1].split('; do',1)[0].split()
+        self.assertFalse(any(fnmatch.fnmatchcase('/contents/'+name,pattern) for pattern in patterns))
+        self.assertTrue(any(fnmatch.fnmatchcase('/contents/RX'+profile['release']['prior']['id'],p) for p in patterns))
 
     @unittest.skipUnless(os.environ.get('SONY_ZX300_REFERENCE'),'Set SONY_ZX300_REFERENCE for local original-Sony roundtrip')
     def test_original_components_roundtrip_and_preview_has_no_firmware(self):

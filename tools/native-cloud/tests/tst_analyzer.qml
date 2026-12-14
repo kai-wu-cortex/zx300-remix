@@ -90,6 +90,8 @@ Item {
     var d=dataPoint(i);d.stamp=2000+125*i;d.water=[-15,-15];
     v.accept(d);wait(55);
    }
+   var water=findChild(v,"AnalyzerWaterfall");
+   tryCompare(water,"lastRow",5);tryCompare(water,"y",-2*water.offset);
    var image=grabImage(v);
    verify(image.red(120,376)>100);
    verify(image.red(120,385)>100,"first row should remain visible after five advances");
@@ -101,6 +103,70 @@ Item {
    compare(v.history.length,4);compare(v.advance,3);verify(!v.history[1]||!v.history[1].count);
    d=dataPoint(3);d.stamp=4410;v.accept(d);compare(v.history.length,4);
   }
+  function firstBand(node){
+   if(node.upper!==undefined&&node.lower!==undefined&&node.x===0)return node.children[0];
+   for(var i=0;i<node.children.length;i++){
+    var bar=firstBand(node.children[i]);if(bar)return bar;
+   }
+   return null;
+  }
+  function test_spectrum_interpolation_and_hold(){
+   app.openAnalyzer(null);var v=panel();v.gpuFailed=true;
+   var quiet=dataPoint(1),loud=dataPoint(2);
+   quiet.stamp=1000;quiet.left=[-76];loud.stamp=1180;loud.left=[0];
+   v.accept(quiet);wait(150);
+   var bar=firstBand(v);verify(!!bar);compare(bar.height,0);
+   v.accept(loud);wait(115);
+   verify(bar.height>0&&bar.height<98,"the spectrum must still move after 90 ms on a slow source");
+   compare(v.sample.left[0],0);compare(v.sample.seq,2);
+   v.hold=true;var h=bar.height;wait(130);compare(bar.height,h);
+   v.hold=false;tryCompare(bar,"height",98);
+  }
+  function test_gpu_retarget_uses_current_image(){
+   app.openAnalyzer(null);var v=panel(),a=[],b=[];
+   var low={left:[-76],right:[0]},high={left:[0],right:[-76]};
+   v.stageBands(a,b,low,1,false);
+   v.stageBands(a,b,high,1,true);
+   v.stageBands(a,b,low,.25,true);
+   compare(a[0],.25);compare(a[64],.75);compare(b[0],0);compare(b[64],1);
+   compare(a.length,128);compare(b.length,128);
+   v.stageBands(a,b,high,.5,false);
+   compare(a[0],1);compare(a[64],0);
+  }
+  function test_compact_cadence_and_duplicate_samples(){
+   app.openAnalyzer(null);var v=panel();v.gpuFailed=true;
+   v.healthReply(200,'{"pressure":1}');compare(v.cadence,125);
+   var water=findChild(v,"AnalyzerWaterfall");compare(water.width,109);
+   var d=dataPoint(4);d.stamp=1000;d.left=[-76];v.accept(d);wait(145);
+   d=dataPoint(5);d.stamp=1125;d.left=[0];v.accept(d);wait(50);
+   var bar=firstBand(v);verify(bar.height>0&&bar.height<98);
+   verify(-water.y>2*water.offset);var rev=v.revision;
+   var duplicate=dataPoint(5);duplicate.stamp=1250;duplicate.left=[-76];
+   v.accept(duplicate);compare(v.revision,rev);compare(v.sample.left[0],0);compare(v.historyRow,1);
+   v.reply(503,"");verify(!v.live);compare(bar.height,0);compare(water.y,-2*water.offset);
+  }
+  function test_waterfall_interpolates_without_inventing_rows(){
+   app.openAnalyzer(null);var v=panel(),water=findChild(v,"AnalyzerWaterfall");
+   var d=dataPoint(1);d.stamp=1000;v.accept(d);tryCompare(water,"lastRow",0);
+   d=dataPoint(2);d.stamp=1125;v.accept(d);wait(55);
+   var pending=-water.y-2*water.offset;
+   verify(pending>0&&pending<2,"the wrapped ring must scroll rather than jump");
+   v.hold=true;var frozen=water.y;wait(150);compare(water.y,frozen);
+   v.hold=false;tryCompare(water,"y",-2*water.offset);
+   compare(v.historyRow,1);compare(v.history.length,2);compare(v.sample.seq,2);
+   d=dataPoint(3);d.stamp=1500;v.accept(d);tryCompare(water,"lastRow",4);
+   compare(water.y,-2*water.offset);verify(!v.history[2]&&!v.history[3]);
+  }
+  function test_waterfall_noop_repaint_after_instant_sample(){
+   app.openAnalyzer(null);var v=panel(),water=findChild(v,"AnalyzerWaterfall");
+   var d=dataPoint(1);d.stamp=1000;v.accept(d);
+   tryCompare(water,"lastRow",0);tryCompare(water,"inFlight",false);
+   // The first exposure may cause another paint with no pending rows. Qt's
+   // software renderer can omit painted() for an empty command buffer.
+   water.requestPaint();wait(110);
+   compare(water.inFlight,false);
+   d=dataPoint(2);d.stamp=1125;v.accept(d);tryCompare(water,"lastRow",1,500);
+  }
   function test_waterfall_wrap_and_gap(){
    app.openAnalyzer(null);var v=panel(),d,i;
    function row(i){
@@ -108,36 +174,63 @@ Item {
    }
    v.accept(row(0));var slot=v.history[0],bins=slot.bins,gen=v.generation;
    for(i=1;i<=240;i++)v.accept(row(i));
-   wait(120);
+   checkRows(v,240,218);
    compare(v.history.length,80);compare(v.historyRow,240);verify(v.history[0]===slot&&slot.bins===bins);
-   var image=grabImage(v);verify(image.red(120,376)>100&&image.red(120,532)>100);
    v.accept({live:false,gap:true});verify(!v.live);compare(v.history.length,80);
    v.accept(row(243));wait(90);compare(v.generation,gen);compare(v.advance,3);
-   image=grabImage(v);verify(image.red(120,376)>100&&image.red(120,386)>100);
+   var image=grabImage(v);verify(image.red(120,376)>100&&image.red(120,386)>100);
    compare(v.history[1].count,0);compare(v.history[2].count,0);
    verify(image.red(120,378)<30&&image.red(120,380)<30,"missing rows "+image.red(120,378)+"/"+image.red(120,380));
    for(i=244;i<400;i++)v.accept(row(i));
-   wait(100);compare(v.history.length,80);
-   image=grabImage(v);verify(image.red(120,376)>100&&image.red(120,532)>100);
+   checkRows(v,399,218);compare(v.history.length,80);
    v.accept({live:false});compare(v.history.length,0);
   }
   function test_screen_sleep(){
-   app.openAnalyzer(null);var v=panel();v.accept(dataPoint(1));
+   app.openAnalyzer(null);var v=panel(),p=dataPoint(1);p.stamp=1000;v.accept(p);
    v.healthReply(200,'{"pressure":0,"dark":true}');wait(50);verify(v.suspended);
-   verify(!findChild(v,"AnalyzerMetric0"));v.accept(dataPoint(2));compare(v.sample.seq,1);
-   v.healthReply(200,'{"pressure":0}');v.accept(dataPoint(3));wait(60);
-   verify(!v.suspended);compare(v.sample.seq,3);
+   verify(!findChild(v,"AnalyzerMetric0"));verify(!findChild(v,"AnalyzerWaterfall"));
+   for(var i=1;i<=160;i++)v.reply(200,JSON.stringify({live:true,series:1,seq:i+1,stamp:1000+125*i,water:[-15,-15]}),0);
+   compare(v.historyRow,160);compare(v.history.length,80);compare(v.traces.length,0);
+   v.healthReply(200,'{"pressure":0}');p=dataPoint(162);p.stamp=21125;v.accept(p);
+   verify(!v.suspended);compare(v.sample.seq,162);
+   checkRows(v,161,218);
+  }
+  function checkRows(v,last,width){
+   var canvas=findChild(v,"AnalyzerWaterfall");
+   verify(!!canvas);compare(canvas.width,width);
+   tryCompare(canvas,"lastRow",last);tryCompare(canvas,"filled",80);
+   wait(60);var img=grabImage(v);
+   verify(img.red(120,376)>100&&img.red(120,532)>100,"both the latest and oldest visible rows must render");
   }
   function test_pressure_recovery(){
-   app.openAnalyzer(null);var v=panel();v.accept(dataPoint(1));
-   v.healthReply(200,'{"pressure":1}');compare(v.history.length,1);
-   for(var i=0;i<40;i++)v.accept(dataPoint(i));
-   compare(v.traces.length,1);compare(v.history.length,1);
-   v.healthReply(200,'{"pressure":2}');verify(v.suspended);verify(!v.live);
-   wait(50);verify(!findChild(v,"AnalyzerMetric0"));
-   v.accept(dataPoint(4));verify(!v.live);
-   v.healthReply(200,'{"pressure":0}');v.accept(dataPoint(5));wait(70);
-   verify(v.live);compare(v.history.length,1);verify(!!findChild(v,"AnalyzerMetric0"));
+   app.openAnalyzer(null);var v=panel();v.accept(dataPoint(0));
+   var first=v.history[0].bins,gen=v.generation;
+   v.healthReply(200,'{"pressure":1}');
+   for(var i=1;i<=160;i++)v.accept(dataPoint(i));
+   compare(v.traces.length,1);checkRows(v,160,109);
+   v.healthReply(200,'{"pressure":2}');verify(!v.suspended);verify(v.live);
+   wait(50);verify(!findChild(v,"AnalyzerMetric0"));compare(v.trend.length,0);
+   for(i=161;i<=400;i++)v.accept({live:true,seq:i,series:1,water:[-10]});
+   checkRows(v,400,109);
+   v.hold=true;v.accept(dataPoint(401));compare(v.historyRow,400);v.hold=false;
+   v.healthReply(200,'{"pressure":0}');v.accept(dataPoint(402));checkRows(v,401,218);
+   compare(v.history.length,80);verify(first===v.history[0].bins);
+   compare(v.generation,gen);verify(!!findChild(v,"AnalyzerMetric0"));
+  }
+  function test_pressure_full_width(){
+   app.openAnalyzer(null);var v=panel(),bins=[];
+   for(var i=0;i<218;i++)bins.push(i%2?-15:-100);
+   for(i=0;i<80;i++){
+    var d=dataPoint(i);d.water=bins;v.accept(d);
+   }
+   v.healthReply(200,'{"pressure":2}');checkRows(v,79,109);
+   var image=grabImage(v);
+   verify(image.red(121,376)>100&&image.red(123,376)>100,"narrow mode must keep the stronger bin");
+   v.healthReply(200,'{"pressure":0}');
+   var canvas=findChild(v,"AnalyzerWaterfall");
+   tryCompare(canvas,"paintWidth",218);tryCompare(canvas,"filled",80);wait(60);
+   image=grabImage(v);
+   verify(image.red(121,376)>100&&image.red(123,376)<30,"full-width history survives pressure "+image.red(121,376)+"/"+image.red(123,376));
   }
   function test_swipe_and_stale_replies(){
    app.openAnalyzer(null);var v=panel();v.switchTab(1);

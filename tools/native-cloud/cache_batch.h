@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT. Single background lane for NetEase only.
  * Pull one page at a time. Never replace the playback queue or job0's result. */
-enum cache_stage { CACHE_READY, CACHE_PAGE, CACHE_AUDIO, CACHE_PUBLISH };
+enum cache_stage { CACHE_READY, CACHE_PAGE, CACHE_AUDIO, CACHE_PUBLISH, CACHE_MEDIA };
 static struct {
     struct native_job job;
     enum cache_stage stage;
@@ -47,6 +47,7 @@ static void batch_cleanup(void){
     batch.stage=CACHE_READY;
 }
 static void batch_finish(const char *status){
+    media_stop(MEDIA_BATCH);
     batch_cleanup();
     cJSON_Delete(batch.page);batch.page=NULL;
     batch.running=batch.stopping=false;batch.status=status;
@@ -114,6 +115,15 @@ static bool batch_publish(void){
     batch.stage=CACHE_PUBLISH;batch.status="saving";batch.job.pid=child;
     return true;
 }
+/* Count audio only. Finish the playlist after the final companion attempts.
+ * Tracks already saved by playback take the same path without redownloading. */
+static void batch_companions(void){
+    cJSON *song=cJSON_GetArrayItem(batch.page,batch.at);
+    if(media_offer(nstr(song,"id"),MEDIA_BATCH)){
+        batch.stage=CACHE_MEDIA;batch.status="media";
+        snprintf(batch.title,sizeof(batch.title),"%s",nstr(song,"name"));
+    }else batch.at++;
+}
 static void batch_tick(void){
     if(!batch.running)return;
     playback_lease_update(&batch_lock,true,now());
@@ -125,11 +135,19 @@ static void batch_tick(void){
             native_cancel(&batch.job.pid);batch_cleanup();
         }
     }
+    if(batch.stage==CACHE_MEDIA){
+        const char *id=nstr(cJSON_GetArrayItem(batch.page,batch.at),"id");
+        if(media_waiting(id,MEDIA_ART|MEDIA_LRC)){
+            batch.status=yield?"waiting":"media";return;
+        }
+        batch.stage=CACHE_READY;batch.at++;
+    }
     if(batch.job.pid){
         int status=0;pid_t done=native_poll_child(batch.job.pid,&status);
         if(!done)return;
         batch.job.pid=0;
         int result=done>0&&WIFEXITED(status)?WEXITSTATUS(status):-1;
+        bool published=batch.stage==CACHE_PUBLISH;
         if(batch.stage==CACHE_PAGE){
             char data[12288];native_read(batch.job.out,data,sizeof(data));
             if(result||!cache_page_parse(data)){batch_finish("list-error");return;}
@@ -146,10 +164,14 @@ static void batch_tick(void){
             }else if(result==2)batch.skipped++;
             else if(result){batch_finish("storage");return;}
             else batch.saved++;
-            batch.at++;
+            if(!published)batch.at++;
         }
         batch_cleanup();
         if(batch.stopping){batch_finish("cancelled");return;}
+        if(published){
+            batch_companions();
+            if(batch.stage==CACHE_MEDIA)return;
+        }
     }
     if(batch.loaded&&batch.at>=(unsigned)cJSON_GetArraySize(batch.page)){
         cJSON_Delete(batch.page);batch.page=NULL;batch.loaded=false;
@@ -163,7 +185,7 @@ static void batch_tick(void){
     cJSON *song=cJSON_GetArrayItem(batch.page,batch.at);
     const char *id=nstr(song,"id");
     char path[512];
-    if(cache_ready(id,path,sizeof(path))){batch.skipped++;batch.at++;return;}
+    if(cache_ready(id,path,sizeof(path))){batch.skipped++;batch_companions();return;}
     snprintf(batch.title,sizeof(batch.title),"%s",nstr(song,"name"));
     if(!native_start_stream(&batch.job,batch.path,sizeof(batch.path),id,"batch")){
         batch_finish("network");return;

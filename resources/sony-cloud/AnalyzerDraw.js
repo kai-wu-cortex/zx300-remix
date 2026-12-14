@@ -45,20 +45,31 @@ function mask(c,mono){
 }
 // Two copies of the same ring let a clipped viewport scroll without
 // Canvas pixel readback (unreliable on older Qt software renderers).
-function history(c,frames,advance,offset,latest){
- var limit=Math.max(1,advance);
- for(var row=0;row<limit;row++){
+var shades=[null];
+function history(c,frames,first,end,offset,latest,width){
+ for(var row=first;row<end;row++){
   var y=(offset+row)%80;
-  c.clearRect(0,y,218,1);c.clearRect(0,y+80,218,1);
+  c.clearRect(0,y,width,1);c.clearRect(0,y+80,width,1);
   var data=latest>=row?frames[(latest-row)%80]:null;
   if(!data||!data.count)continue;
-  var w=218/data.count;
-  for(var j=0;j<data.count;j++){
-   var level=data.bins[j];
-   if(!level)continue;
-   c.fillStyle=level===255?red:"rgb("+level+","+level+","+level+")";
-   c.fillRect(Math.floor(j*w),y,Math.ceil(w),1);
-   c.fillRect(Math.floor(j*w),y+80,Math.ceil(w),1);
+  // Keep the loudest bin when shrinking. Merge runs and reuse colours to
+  // avoid creating two draw calls and a new string for every source bin.
+  var prev=0,start=0;
+  for(var x=0;x<=width;x++){
+   var level=0;
+   if(x<width){
+    var j=Math.floor(x*data.count/width);
+    level=data.bins[j];
+    var next=Math.floor((x+1)*data.count/width);
+    while(++j<next)if(data.bins[j]>level)level=data.bins[j];
+   }
+   if(level===prev)continue;
+   if(prev){
+    if(!shades[prev])shades[prev]=prev===255?red:"rgb("+prev+","+prev+","+prev+")";
+    c.fillStyle=shades[prev];
+    c.fillRect(start,y,x-start,1);c.fillRect(start,y+80,x-start,1);
+   }
+   prev=level;start=x;
   }
  }
 }

@@ -19,6 +19,9 @@
 #include <time.h>
 #include <unistd.h>
 #include "quality.h"
+#include "pcm_lowpower.h"
+#include "pcm_idle_restore.h"
+#include "pcm4_mode_lease.h"
 #define OFFLINE "/contents/.astrapod-zx300/cloud/offline"
 #define NETEASE_MUSIC_ROOT "/contents/MUSIC"
 #include "music_library.h"
@@ -43,6 +46,40 @@ static struct saved {const char *name;snd_ctl_elem_value_t *value;} saved[]={
  {"playback mute",NULL},{"digital playback mute",NULL},{"headphone mute",NULL}};
 static int volume;
 static bool mixer_snapshot,mixer_error;
+static struct pcm4_mode_lease lp_mode;
+static unsigned lp_generation;
+static uint64_t jack_due;
+static int jack_kind;
+static bool jack_changed;
+static int mixer_enum(const char *name){
+ snd_ctl_elem_value_t *value;snd_ctl_elem_value_alloca(&value);
+ snd_ctl_elem_value_set_interface(value,SND_CTL_ELEM_IFACE_MIXER);
+ snd_ctl_elem_value_set_name(value,name);
+ if(!ctl||snd_ctl_elem_read(ctl,value)<0)return -1;
+ return (int)snd_ctl_elem_value_get_enumerated(value,0);
+}
+static bool other_ports_free(void){
+ for(unsigned i=0;i<6;i++){
+  if(i==4)continue;
+  char path[64],state[16];
+  snprintf(path,sizeof(path),"/proc/asound/card0/pcm%up/sub0/status",i);
+  if(!lp_idle_load(path,state,sizeof(state))||strcmp(state,"closed\n"))return false;
+ }
+ return true;
+}
+static int selected_jack(void){
+ int se=mixer_enum("jack status se"),btl=mixer_enum("jack status btl");
+ return output_jack_ok(balanced,se,btl)?(balanced?btl:se):0;
+}
+static bool jack_current(void){
+ return jack_kind&&selected_jack()==jack_kind&&
+        mixer_enum("output device")==1&&mixer_enum("headphone amp")==(balanced?2:1);
+}
+static int jack_lost(void){
+ jack_changed=true;
+ puts("{\"jackLost\":true}");
+ return -1;
+}
 static long mixer_value(const snd_ctl_elem_value_t *v,snd_ctl_elem_type_t type){
  if(type==SND_CTL_ELEM_TYPE_ENUMERATED)return snd_ctl_elem_value_get_enumerated(v,0);
  if(type==SND_CTL_ELEM_TYPE_BOOLEAN)return snd_ctl_elem_value_get_boolean(v,0);
@@ -73,19 +110,28 @@ static int control(const char *name,long value,const char *item,bool maximum){
  return 0;
 }
 static void player_volume(int level){
+ if(ctl&&!jack_current()){jack_lost();mixer_error=true;stopping=1;return;}
  if(ctl&&control("master volume",level,NULL,false)<0){
   mixer_error=true;stopping=1;
  }else volume=level;
 }
+static bool jack_wait(unsigned milliseconds){
+ return !stopping&&usleep(milliseconds*1000)==0&&!stopping;
+}
 static int route(void){
  if(snd_ctl_open(&ctl,"hw:0",0)<0)return -1;
+ jack_kind=output_stable_jack(selected_jack,jack_wait);
+ if(stopping)return -1;
+ if(!jack_kind)return jack_lost();
  for(unsigned i=0;i<sizeof(saved)/sizeof(saved[0]);i++){
   if(snd_ctl_elem_value_malloc(&saved[i].value)<0)return -1;
   snd_ctl_elem_value_set_interface(saved[i].value,SND_CTL_ELEM_IFACE_MIXER);snd_ctl_elem_value_set_name(saved[i].value,saved[i].name);
   if(snd_ctl_elem_read(ctl,saved[i].value)<0){snd_ctl_elem_value_free(saved[i].value);saved[i].value=NULL;if(i>=7)continue;fprintf(stderr,"missing mixer: %s\n",saved[i].name);return -1;}
  }
+ if(stopping||!other_ports_free())return -1;
+ if(selected_jack()!=jack_kind)return jack_lost();
  mixer_snapshot=true;
- return output_apply(balanced,volume,saved[7].value!=NULL,saved[8].value!=NULL,control);
+ return output_stage(balanced,saved[7].value!=NULL,saved[8].value!=NULL,control);
 }
 static int restore_control(unsigned row){
  if(!saved[row].value)return 0;
@@ -95,17 +141,22 @@ static int restore_control(unsigned row){
  if(snd_ctl_elem_info(ctl,info)<0||snd_ctl_elem_info_get_count(info)!=1)return -1;
  snd_ctl_elem_type_t type=snd_ctl_elem_info_get_type(info);
  if(type!=SND_CTL_ELEM_TYPE_ENUMERATED&&type!=SND_CTL_ELEM_TYPE_INTEGER&&type!=SND_CTL_ELEM_TYPE_BOOLEAN)return -1;
+ /* Do not restore a nonzero level to a different headset or Sony session. */
+ if(row==0&&(selected_jack()!=jack_kind||!lp_idle_all_closed()))return -1;
  long expected=mixer_value(saved[row].value,type);
  if(snd_ctl_elem_write(ctl,saved[row].value)<0||snd_ctl_elem_read(ctl,saved[row].value)<0)return -1;
  return mixer_value(saved[row].value,type)==expected?0:-1;
 }
 /* Scope latency requests to the wired PCM lifetime. The kernel releases the
  * descriptor even if the decoder dies. No hotplug or governor writes. */
+static bool wired_active;
 static int wired_qos=-1;
+static void wired_report(void);
 static void wired_release(void){
  if(wired_qos>=0){close(wired_qos);wired_qos=-1;}
+ if(wired_active){wired_active=false;wired_report();}
 }
-static void wired_acquire(void){
+static void wired_request_latency(void){
  if(wired_qos>=0)return;
  int fd=open("/dev/cpu_dma_latency",O_WRONLY|O_CLOEXEC|O_NOFOLLOW);
  if(fd<0)return;
@@ -113,49 +164,112 @@ static void wired_acquire(void){
  if(fstat(fd,&st)||!S_ISCHR(st.st_mode)||write(fd,&usec,sizeof(usec))!=sizeof(usec)){close(fd);return;}
  wired_qos=fd;
 }
-static void wired_drop(void){
- if(pcm){snd_pcm_drop(pcm);wired_release();}
+static void wired_acquire(void){
+ if(wired_active)return;
+ wired_active=true;
+ wired_request_latency();
+ wired_report();
 }
-static void wired_report(void);
+static int restore(void);
+static void wired_drop(void){
+ if(pcm&&restore()<0){mixer_error=true;stopping=1;}
+}
+static void wired_guard_restart(void){pcm4_mode_restart(&lp_mode);}
+static bool wired_guard_check(void){
+ if(lp_mode.failed)return false;
+ if(!lp_mode.pending&&lp_mode.active&&lp_mode.ready)return true;
+ snd_pcm_state_t state=snd_pcm_state(pcm);
+ if(state==SND_PCM_STATE_DISCONNECTED||
+    !pcm4_mode_after_start(&lp_mode,state==SND_PCM_STATE_RUNNING||state==SND_PCM_STATE_DRAINING)){
+  lp_mode.failed=true;
+  fprintf(stderr,"player_failure=pcm4_mode_guard\n");
+  return false;
+ }
+ return true;
+}
 #include "wired_pcm.h"
 static void wired_report(void){
  printf("{\"pcmBufferMs\":%u,\"pcmXruns\":%u,\"pcmSuspends\":%u,\"pcmLatency\":%d}\n",
         wired.buffer_ms,wired.xruns,wired.suspends,wired_qos>=0);
 }
+static bool player_mode_announce(unsigned generation){
+ return printf("{\"pcm4PowerLease\":%u,\"modeBefore\":0,\"idleBefore\":1}\n",generation)>0&&fflush(stdout)==0;
+}
+static bool player_mode_released(unsigned generation){
+ return printf("{\"pcm4PowerReleased\":%u}\n",generation)>0&&fflush(stdout)==0;
+}
 static int restore(void){
- wired_release();
  int result=mixer_error?-1:0;
  bt_close();
- if(pcm){snd_pcm_drop(pcm);snd_pcm_close(pcm);pcm=NULL;}
+ bool same_jack=!jack_changed&&(!jack_kind||selected_jack()==jack_kind);
+ if(mixer_snapshot&&control("master volume",0,NULL,false)<0)result=-1;
+ if(pcm){
+  int dropped=snd_pcm_drop(pcm),closed=snd_pcm_close(pcm);pcm=NULL;
+  if(dropped<0||closed<0)result=-1;
+  if(dropped>=0&&closed>=0)puts("{\"pcm4Closed\":true}");
+ }
+ /* Acquisition can fail after changing power but before opening PCM. */
+ if(lp_mode.active&&!pcm4_mode_release(&lp_mode,player_mode_released)){
+  fprintf(stderr,"player_failure=pcm4_mode_restore\n");result=-1;
+ }
+ jack_due=0;
+ wired_release();
  if(ctl){
   unsigned count=sizeof(saved)/sizeof(saved[0]);
-  if(mixer_snapshot&&output_restore(count,control,restore_control)<0){
+  if(mixer_snapshot&&same_jack&&selected_jack()==jack_kind&&lp_idle_all_closed()&&
+     output_restore(count,control,restore_control)<0){
    fprintf(stderr,"player_failure=mixer_restore\n");result=-1;
   }
   mixer_snapshot=false;
   for(unsigned i=0;i<count;i++)if(saved[i].value){snd_ctl_elem_value_free(saved[i].value);saved[i].value=NULL;}
   snd_ctl_close(ctl);ctl=NULL;
  }
+ jack_kind=0;
  return result;
 }
-static int open_pcm_format(int rate,int channels,snd_pcm_format_t format){
- int opened=snd_pcm_open(&pcm,"hw:0,0",SND_PCM_STREAM_PLAYBACK,SND_PCM_NONBLOCK);if(opened<0){fprintf(stderr,"PCM open: %s\n",snd_strerror(opened));return -1;}
- /* Raw hardware, no external ALSA plugin or default-device dependency. */
- /* Give the PCM writer an extra scheduling margin when Sony parks a CPU.
-  * Preserve native sample format/rate and fall back on limited hardware. */
- int r=snd_pcm_set_params(pcm,format,SND_PCM_ACCESS_RW_INTERLEAVED,channels,rate,0,240000);
- if(r<0)r=snd_pcm_set_params(pcm,format,SND_PCM_ACCESS_RW_INTERLEAVED,channels,rate,0,120000);
- if(r>=0){
-  snd_pcm_uframes_t size=0,period=0;
-  wired.rate=rate;wired.channels=channels;wired.bytes=format==SND_PCM_FORMAT_S16_LE?2:4;
-  wired.fade=(unsigned)rate*6/1000;wired.progress=wired.fade;
-  if(snd_pcm_get_params(pcm,&size,&period)==0)wired.buffer_ms=(uint64_t)size*1000/rate;
-  /* CFS only, never FIFO. This process exits with its one track. */
-  errno=0;int priority=getpriority(PRIO_PROCESS,0);
-  if(!errno&&priority>-8)(void)setpriority(PRIO_PROCESS,0,-8);
-  wired_acquire();wired_report();
+static bool player_pause_confirm(const char *command,bool paused){
+ unsigned generation;char extra;
+ if(sscanf(command,"pause-confirm %u%c",&generation,&extra)!=1||!generation)return false;
+ printf("{\"pauseAck\":%u,\"pauseReady\":%s}\n",generation,
+        paused&&!pcm&&!ctl&&!lp_mode.active&&!mixer_error?"true":"false");
+ return true;
+}
+/* PCM0 and PCM4 share I2S1. Never reprogram the mixer under a Sony,
+ * USB DAC or DSD session, or fall back to PCM0 on a busy device. */
+static int open_pcm_format(int rate,snd_pcm_format_t format){
+ if(!lp_device_matches()||!lp_idle_all_closed())return -1;
+ if(lp_generation>=2147483647u||stopping||
+    !pcm4_mode_acquire(&lp_mode,++lp_generation,player_mode_announce))return -1;
+ if(stopping||!lp_idle_all_closed())return -1;
+ if(snd_pcm_open(&pcm,"hw:0,4",SND_PCM_STREAM_PLAYBACK,SND_PCM_NONBLOCK)<0)return -1;
+ if(!other_ports_free()||route()<0)return -1;
+ int r=lp_configure(pcm,(unsigned)rate,format);
+ if(r<0){fprintf(stderr,"PCM4 params: %s (%d Hz)\n",snd_strerror(r),rate);return -1;}
+ snd_pcm_uframes_t size=0,period=0;
+ if(snd_pcm_get_params(pcm,&size,&period)<0)return -1;
+ wired.rate=rate;wired.channels=2;wired.bytes=format==SND_PCM_FORMAT_S16_LE?2:4;
+ wired.fade=(unsigned)rate*6/1000;wired.progress=0;
+ wired.buffer_ms=(uint64_t)size*1000/rate;
+ /* The original jack must still be present after configuring the codec. */
+ if(!jack_current())return jack_lost();
+ if(!jack_wait(20)||!other_ports_free())return -1;
+ if(!jack_current())return jack_lost();
+ puts("{\"pcm4Open\":true,\"idleBefore\":1}");
+ if(control("master volume",volume,NULL,false)<0)return -1;
+ errno=0;int priority=getpriority(PRIO_PROCESS,0);
+ if(!errno&&priority>-8)(void)setpriority(PRIO_PROCESS,0,-8);
+ return 0;
+}
+static int wired_submit(void *data,unsigned frames){
+ uint64_t t=clock_ms();
+ if(t>=jack_due){
+  if(!jack_current()||!other_ports_free())return jack_lost();
+  jack_due=t+100;
  }
- if(r<0){fprintf(stderr,"PCM params: %s (%d Hz, %d channels)\n",snd_strerror(r),rate,channels);snd_pcm_close(pcm);pcm=NULL;}return r;
+ wired_acquire();
+ int rc=wired_write(data,frames);
+ if(rc==-ETIMEDOUT)puts("{\"pcm4Stalled\":true}");
+ return rc;
 }
 static int available(const char *path,unsigned long *bytes,unsigned long *total){
  char p[512];snprintf(p,sizeof(p),"%s.state",path);FILE *f=fopen(p,"r");int status=-1;
@@ -196,7 +310,17 @@ int main(int argc,char **argv){
    if(c=='\n'){
     command[commands]=0;commands=0;long n;
     if(!strcmp(command,"stop")){stopping=1;break;}
-    if(sscanf(command,"pause %ld",&n)==1){paused=n!=0;wired_drop();if(bluetooth)bt_close();}
+    if(sscanf(command,"pause %ld",&n)==1){
+     if(n&&!paused&&pcm&&rate>0&&!seek_pending){
+      uint64_t played=wired_played(samples);
+      if(played<samples){
+       seek_ms=played*1000/rate;seek_pending=true;buffered=0;kbps=0;refill=false;
+       mp3dec_init(&decoder);az_epoch++;
+      }
+     }
+     paused=n!=0;if(paused){wired_drop();if(bluetooth)bt_close();}
+    }
+    else if(player_pause_confirm(command,paused)){}
     else if(sscanf(command,"volume %ld",&n)==1 && n>=0&&n<=120)player_volume((int)n);
     else if(sscanf(command,"seek %ld",&n)==1&&n>=0&&n<=86400000){
      az_epoch++;
@@ -226,14 +350,15 @@ int main(int argc,char **argv){
   if(mapped&&offset+buffered<total&&(!lead_ready||readable<offset+buffered+16384)&&readable<total){
    if(!ranges_request(path,total,readable)){failed=1;break;}
   }
-  if(t-last>=250){printf("{\"elapsed\":%llu,\"paused\":%s,\"volume\":%d,\"received\":%lu,\"total\":%lu,\"rate\":%d,\"tailReady\":%s}\n",(unsigned long long)(seek_ms && (!rate || samples*1000/rate<seek_ms)?seek_ms:(rate?samples*1000/rate:0)),paused?"true":"false",volume,received,total,rate,readable==total?"true":"false");last=t;}
+  if(t-last>=250){uint64_t played_ms=rate?wired_played(samples)*1000/rate:0;
+   printf("{\"elapsed\":%llu,\"paused\":%s,\"volume\":%d,\"received\":%lu,\"total\":%lu,\"rate\":%d,\"tailReady\":%s}\n",(unsigned long long)(played_ms<seek_ms?seek_ms:played_ms),paused?"true":"false",volume,received,total,rate,readable==total?"true":"false");last=t;}
   if(paused){usleep(10000);continue;}
   if(offset+buffered<readable && buffered<16384){
    size_t want=(size_t)(readable-offset-buffered);if(want>sizeof(buffer)-buffered)want=sizeof(buffer)-buffered;
    ssize_t n=pread(fd,buffer+buffered,want,offset+buffered);if(n>0)buffered+=n;else if(n<0&&errno!=EINTR){failed=1;break;}
   }
   bool end_available=offset+buffered>=total;
-  if(status==0&&(!lead_ready||(buffered<8192&&!end_available)||(!buffered&&!fast_seek))){if(!buffering){puts("{\"buffering\":true}");buffering=true;}usleep(20000);continue;}
+  if(status==0&&(!lead_ready||(buffered<8192&&!end_available)||(!buffered&&!fast_seek))){if(!buffering){if(wired_refill()<0){failed=1;break;}puts("{\"buffering\":true}");buffering=true;}usleep(20000);continue;}
   refill=false;
   if(!buffered&&(status==1||(fast_seek&&end_available)))break;
   if(buffering){puts("{\"buffering\":false}");buffering=false;}
@@ -253,12 +378,12 @@ int main(int argc,char **argv){
    if(bt_fd<0&&(pan_bluetooth?pan_bt_open():bt_open(rate))<0){fprintf(stderr,"Bluetooth PCM unavailable (rate=%d)\n",rate);if(!stopping&&(pan_bluetooth||rate==44100||rate==48000))puts("{\"transportError\":true}");failed=1;break;}
    int n=pan_bluetooth?pan_bt_write(output,frames,channels,rate,volume):bt_write(output,frames,channels,rate,volume);if(n<0){if(!stopping)puts("{\"transportError\":true}");failed=!stopping;break;}samples+=n;continue;
   }
-  if(!pcm){if(route()<0||open_pcm_format(rate,channels,SND_PCM_FORMAT_S16_LE)<0){failed=1;break;}}
-  if(snd_pcm_state(pcm)==SND_PCM_STATE_SETUP)wired_acquire();
-  int written=wired_write(output,(unsigned)frames);
+  if(!pcm){if(open_pcm_format(rate,SND_PCM_FORMAT_S16_LE)<0){failed=1;break;}}
+  if(channels==1)for(int i=frames-1;i>=0;i--)output[2*i+1]=output[2*i]=output[i];
+  int written=wired_submit(output,(unsigned)frames);
   if(written<0){failed=1;break;}
   samples+=(unsigned)written;
  }
- if(pcm&&!stopping&&!failed){uint64_t deadline=clock_ms()+500;while(!stopping&&clock_ms()<deadline){int r=snd_pcm_drain(pcm);if(r!=-EAGAIN)break;usleep(10000);}}
+ if(!stopping&&!failed&&wired_finish()<0)failed=1;
  close(fd);if(restore()<0)failed=1;printf("{\"ended\":true,\"error\":%s}\n",failed?"true":"false");return failed?1:0;
 }

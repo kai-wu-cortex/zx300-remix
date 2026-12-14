@@ -4,8 +4,8 @@ static void native_stop_audio(void){
  native.download_recovering=false;native.download_retry_at=native.download_deadline=0;native.download_attempt=0;
  native.output_resume=false;native.start_seek=0;native.transport_lost=false;native.reconnect_deadline=native.reconnect_after=0;native.reconnect_attempt=0;
  native_save_audio(native.stream_path,native_song(),0);
- native_stop_decoder();native_cancel(&native.stream.pid);native_wake(false);
- native.announced=native.decoder_error=native.ended=false;
+ native_stop_decoder();native_cancel(&native.stream.pid);native_wake(decoder_power_hold());
+ native.announced=native.ended=false;native.decoder_error=decoder_mode_blocked;
  native.buffering=false;native.waiting=false;native.paused=false;native.received=native.total=0;native.stream_failed=false;
  if(native.offline)native.stream_path[0]=0;else native_remove_stream(native.stream_path);native.offline=false;
 }
@@ -15,7 +15,7 @@ static void native_suspend_output(void){
  native.transport_lost=false;native.reconnect_deadline=native.reconnect_after=0;native.reconnect_attempt=0;
  native.start_seek=native.elapsed;native.output_deadline=now()+60000;
  native_stop_decoder();native.waiting=false;native.ended=false;
- native_wake(native.output_resume&&!native.paused);
+ native_wake(decoder_power_pending()?decoder_power_hold():(native.output_resume&&!native.paused));
 }
 static bool native_output_ready(void){
  if(native_bluetooth())return !native_pan_owned();

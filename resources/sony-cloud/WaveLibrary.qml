@@ -17,12 +17,54 @@ Item {
  property bool checking:false
  property bool screenOff:false
  property int pressure:0
- // A Qt image cache key includes the requested dimensions. Match the list,
- // wall, strip and mini-player so one in-flight request serves all four.
- property int previewSize:pressure?80:host?host.artThumbnailSize:160
+ // A shared list thumbnail is sufficient for a normal wall, not a turned
+ // sleeve. Keep one texture per jacket at the largest displayed edge.
+ readonly property int previewSize:host?host.artThumbnailSize:160
+ property real orientation:0
+ property bool fading:false
+ readonly property bool turning:fading||(wide?orientation<1:orientation>0)
+ readonly property bool fullView:wide||orientation>0||fading
  property var stats:({})
  property var tracks:host?host.rows:[]
- property var chosen:tracks[selected]||({})
+ property var catalogProvider:host
+ readonly property bool indexed:!!tracks.catalog&&!Array.isArray(tracks)
+ readonly property var emptySong:({})
+ property bool positioned:false
+ // Capture the entry point once. Later selection belongs to the browser.
+ Component.onCompleted:{
+  var start=host?Number(host.waveStartIndex):0;
+  if(start>0&&start<tracks.length){
+   selected=Math.floor(start);
+   if(body.item&&section===0&&!showWall)body.item.position=selected;
+  }
+  positioned=true;
+ }
+ // The catalog is a count plus a generation. Read only the bound sleeves
+ // and focus row. A miss stays blank until the host publishes a revision.
+ function trackAt(i){
+  if(i<0||i>=tracks.length)return emptySong;
+  if(!indexed)return tracks[i]||emptySong;
+  if(!positioned||!visible||section!==0||screenOff||pressure===2||
+     !catalogProvider||typeof catalogProvider.catalogRow!=="function")return emptySong;
+  var revision=catalogProvider.catalogRevision;
+  return catalogProvider.catalogRow(i)||emptySong;
+ }
+ function coverUrl(row){
+  return row&&row.id?(host.cachedArt?host.cachedArt(row):host.art(row.id)):"";
+ }
+ function visibleArtIds(){
+  if(!body.item||section!==0||screenOff||turning||pressure===2||!visible)return [];
+  if(showWall)return body.item.visibleIds();
+  var ids=[],strip=body.item,len=tracks.length;
+  if(!len||strip.moving)return ids;
+  var order=[0,1,-1,2,-2,3,-3];
+  for(var i=0;i<Math.min(order.length,len);i++){
+   var song=strip.boundSong(Math.round(strip.position)+order[i]);
+   if(song&&song.id)ids.push(String(song.id));
+  }
+  return ids;
+ }
+ property var chosen:trackAt(selected)
  property var playing:host?host.player:({})
  property var current:host?host.song:({})
  property bool audible:!!playing.running&&!playing.paused&&!playing.waiting
@@ -33,7 +75,7 @@ Item {
  property color dim:"#b8b7ca"
  property color mint:"#b8f8de"
  function pick(i,column){
-  if(i<0||i>=tracks.length)return;
+  if(!trackAt(i).id)return;
   if(hasSelection&&selected===i)host.playFlow(i);
   else {selected=i;selectedColumn=column;hasSelection=true;}
  }
@@ -71,12 +113,44 @@ Item {
   return sec>=3600?Math.floor(sec/3600)+" 小时 "+Math.floor(sec%3600/60)+" 分":sec>=60?Math.floor(sec/60)+" 分 "+sec%60+" 秒":sec+" 秒";
  }
  onSectionChanged:{wide=false;flipped=false;refreshCard();}
+ // Stop explicitly if the art loader is suspended mid-turn. The exit must
+ // remain usable even when the next animation tick cannot be delivered.
+ function turn(animate){
+  rotateBody.stop();
+  wallFade.stop();
+  shade.opacity=0;
+  fading=false;
+  var end=wide?1:0;
+  if(!animate||orientation===end){orientation=end;return;}
+  if(showWall){fading=true;wallFade.start();return;}
+  rotateBody.from=orientation;rotateBody.to=end;rotateBody.start();
+ }
+ NumberAnimation {id:rotateBody;target:wave;property:"orientation";duration:380;easing.type:Easing.InOutCubic}
+ // The wall only changes layout once, while covered. No second scene,
+ // snapshot texture, per-tile opacity animation or intermediate clip transform.
+ Rectangle {id:shade;objectName:"WaveWallFade";anchors.fill:parent;z:10;color:"#090a0c";opacity:0;visible:opacity>0}
+ SequentialAnimation {
+  id:wallFade
+  NumberAnimation {target:shade;property:"opacity";to:1;duration:130;easing.type:Easing.InOutQuad}
+  // Let the two prewarmed lanes finish without exposing half-filled rows.
+  // Never block the return on the network or a missing cover.
+  PauseAnimation {duration:wave.wide?72:16}
+  ScriptAction {script:wave.orientation=wave.wide?1:0}
+  NumberAnimation {target:shade;property:"opacity";to:0;duration:160;easing.type:Easing.InOutQuad}
+  ScriptAction {script:wave.fading=false}
+ }
+ onWideChanged:turn(visible&&!screenOff&&pressure<2&&section===0)
+ onPressureChanged:if(pressure===2)turn(false)
+ onScreenOffChanged:{
+  if(screenOff)turn(false);
+  else if(showWall&&section===0&&body.item)body.item.startImages();
+ }
  Timer {running:wave.visible;repeat:true;triggeredOnStart:true;interval:1500;onTriggered:wave.health()}
  Timer {running:wave.visible&&wave.section===1;repeat:true;interval:5000;onTriggered:wave.refreshCard()}
- Rectangle {anchors.fill:parent;visible:wave.wide;color:"#090a0c"}
- Rectangle {anchors.fill:parent;visible:!wave.wide;gradient:Gradient {GradientStop {position:0;color:wave.section===0?"#131416":"#242333"} GradientStop {position:0.48;color:wave.section===0?"#030405":"#101018"} GradientStop {position:1;color:wave.section===0?"#141619":"#14151e"}}}
+ Rectangle {anchors.fill:parent;visible:wave.fullView;color:"#090a0c"}
+ Rectangle {anchors.fill:parent;visible:!wave.fullView;gradient:Gradient {GradientStop {position:0;color:wave.section===0?"#131416":"#242333"} GradientStop {position:0.48;color:wave.section===0?"#030405":"#101018"} GradientStop {position:1;color:wave.section===0?"#141619":"#14151e"}}}
  Row {
-  visible:!wave.wide;x:18;y:87;spacing:4
+  visible:!wave.fullView;x:18;y:87;spacing:4
   Repeater {
    model:["封面漫游","WAVE CARD"]
    Rectangle {
@@ -88,15 +162,20 @@ Item {
  }
  Loader {
   id:body;objectName:"WaveBody"
-  x:wave.wide?-160:6;y:wave.wide?160:152
-  width:wave.wide?800:468;height:wave.wide?480:wave.section===1?622:468
-  rotation:wave.wide?90:0
+  x:(wave.width-width)/2;y:152+8*wave.orientation
+  width:468+332*wave.orientation;height:wave.section===1?622:468+12*wave.orientation
+  rotation:wave.orientation*90
+  // Fit the moving rectangle inside the physical display. Animate the
+  // existing scene directly, without allocating a second full-screen layer.
+  property real radians:rotation*Math.PI/180
+  scale:wave.turning&&!wave.showWall?Math.min(1,wave.width/(width*Math.cos(radians)+height*Math.sin(radians))):1
+  enabled:!wave.turning
   active:wave.pressure!==2||wave.section===1
   sourceComponent:wave.section===0?(wave.showWall?wall:albumFlow):card
  }
  // Keep the return control available even when memory pressure unloads the art.
  Item {
-  visible:wave.wide;z:9;anchors.fill:body;rotation:body.rotation
+  visible:wave.wide&&!wave.turning&&body.rotation===90;z:9;anchors.fill:body;rotation:body.rotation
   Rectangle {
    anchors.right:parent.right;anchors.rightMargin:16;y:14;width:96;height:46;radius:23
    color:portraitHit.pressed?"#ee464952":"#d9212328";border.color:"#55ffffff"
@@ -125,11 +204,19 @@ Item {
    id:strip;objectName:"CloudCoverFlow";clip:true
    property int count:wave.tracks.length
    property real position:0
-   property real zoom:wave.wide?1.32:1
-   property real midY:wave.wide?270:238
+   property real zoom:1+.32*wave.orientation
+   property real midY:238+32*wave.orientation
    property int currentIndex:wave.selected
    property bool moving:gesture.dragging||snap.running
    function wrap(i){return count?(i%count+count)%count:0;}
+   // Artwork polling reads the jackets already on screen. It should never
+   // schedule a catalog request just to find out which covers are missing.
+   function boundSong(n){
+    var size=jackets.count;
+    if(!size)return null;
+    var jacket=jackets.itemAt((n%size+size)%size);
+    return jacket&&jacket.row===wrap(n)?jacket.song:null;
+   }
    function settle(to,seconds){
     snap.stop();
     if(!count)return;
@@ -138,29 +225,31 @@ Item {
     snap.duration=Math.max(240,Math.round(1000*(seconds||0)));
     snap.from=position;snap.to=to;snap.start();
    }
-   Component.onCompleted:position=wave.selected
+   property bool settledOnEntry:false
+   Component.onCompleted:{position=wave.selected;settledOnEntry=true;}
    NumberAnimation {id:snap;target:strip;property:"position";duration:280;easing.type:Easing.OutQuad}
    // Only recycle jackets outside the viewport. A drag never rebuilds the library.
    Repeater {
+    id:jackets
     model:strip.count===2?4:Math.min(7,strip.count)
     Item {
      id:jacket
      property int span:strip.count===2?4:Math.min(7,strip.count)
      property int logical:index+span*Math.round((strip.position-index)/Math.max(1,span))
      property int row:strip.wrap(logical)
-     property var song:wave.tracks[row]||({})
+     property var song:strip.settledOnEntry?wave.trackAt(row):wave.emptySong
      property real delta:logical-strip.position
      property real depth:Math.abs(delta)
      property real turn:Math.min(1,depth)
      property int side:delta<0?-1:1
      // Move the last jacket fully offscreen before recycling it without a vignette.
-     property real offset:turn*145+Math.max(0,depth-1)*68+(wave.wide?Math.max(0,depth-3)*76:0)
+     property real offset:turn*145+Math.max(0,depth-1)*68+(wave.fullView?Math.max(0,depth-3)*76:0)
      property real angle:side*-70*turn
      property real half:100*Math.cos(angle*Math.PI/180)
      objectName:"WaveJacket"+row
-     visible:depth<(wave.wide?3.5:3.2)&&(strip.count!==2||depth<1.5)
+     visible:depth<(wave.fullView?3.5:3.2)&&(strip.count!==2||depth<1.5)
      x:strip.width/2+side*offset*strip.zoom;y:strip.midY;scale:strip.zoom;z:5-depth
-     opacity:wave.wide&&strip.count!==2?1:Math.max(0,1-Math.max(0,depth-1)*(strip.count===2?2:.46))
+     opacity:wave.fullView&&strip.count!==2?1:Math.max(0,1-Math.max(0,depth-1)*(strip.count===2?2:.46))
      Item {
       x:-half;y:-183;width:Math.max(56,half*2-5);height:60
       opacity:Math.max(0,1-.28*jacket.turn-Math.max(0,jacket.depth-1)*.9)
@@ -173,18 +262,12 @@ Item {
       Text {visible:artwork.status!==Image.Ready;anchors.centerIn:parent;font.family:wave.face;font.pixelSize:60;color:"#9293a2";text:"♫"}
       Image {
        id:artwork;objectName:"WaveArt"+jacket.row;anchors.fill:parent;fillMode:Image.PreserveAspectCrop
-       source:wave.host.art(jacket.song.id);asynchronous:true;cache:!wave.pressure
-       sourceSize:Qt.size(wave.previewSize,wave.previewSize)
-      }
-      // Keep the preview on screen during decoding. Only the resting center
-      // sleeve needs the full landscape resolution, never all seven jackets.
-      Image {
-       objectName:"WaveDetail"+jacket.row;anchors.fill:parent;fillMode:Image.PreserveAspectCrop
-       source:!wave.pressure&&!strip.moving&&jacket.depth<.001&&artwork.status===Image.Ready?artwork.source:""
-       sourceSize:Qt.size(264,264);asynchronous:true;cache:false
+       source:wave.coverUrl(jacket.song);asynchronous:true;cache:!wave.pressure&&(!wave.indexed||strip.count<=20)
+       onStatusChanged:if(status===Image.Error&&wave.host&&wave.host.queueArtRetry)wave.host.queueArtRetry(jacket.song.id)
+       sourceSize:Qt.size(264,264);smooth:true
       }
       Rectangle {
-       anchors.fill:parent;visible:!wave.wide;opacity:jacket.turn;rotation:jacket.side*90
+       anchors.fill:parent;visible:!wave.fullView;opacity:jacket.turn;rotation:jacket.side*90
        gradient:Gradient {GradientStop {position:0;color:"#08ffffff"} GradientStop {position:.5;color:"#08000000"} GradientStop {position:1;color:"#b0000000"}}
       }
       Rectangle {anchors.fill:parent;color:"transparent";border.color:"#38ffffff"}
@@ -198,14 +281,14 @@ Item {
     }
    }
    Repeater {
-    model:wave.wide?0:2
+    model:wave.fullView?0:2
     Rectangle {
      objectName:"WaveEdgeShade"+index;z:6;width:strip.zoom*256;height:52*strip.zoom;x:(index?strip.width-height/2:height/2)-width/2;y:strip.midY-height/2;rotation:index?90:-90
      gradient:Gradient {GradientStop {position:0;color:"#ef050608"} GradientStop {position:1;color:"transparent"}}
     }
    }
    Row {
-    visible:!wave.wide;anchors.horizontalCenter:parent.horizontalCenter;y:402;spacing:6
+    visible:!wave.fullView;anchors.horizontalCenter:parent.horizontalCenter;y:402;spacing:6
     Repeater {
      model:Math.min(strip.count,9)
      Rectangle {
@@ -261,85 +344,156 @@ Item {
   Item {
    id:shelf;objectName:"WaveWall";clip:true
    property int count:wave.tracks.length
-   property int columns:Math.min(count,wave.wide?5:3)
-   property real pitch:count===1?Math.min(width,height):width/Math.max(1,columns)
+   // Keep the same lanes and row offsets during a turn. The viewport
+   // reveals the two outer lanes without rebuilding the visible ones.
+   property int laneCount:Math.min(count,5)
+   property int columns:Math.min(laneCount,wave.orientation===1?5:3)
+   property real portraitPitch:468/Math.max(1,Math.min(laneCount,3))
+   property real widePitch:count<2?480:800/laneCount
+   property real pitch:portraitPitch+(widePitch-portraitPitch)*wave.orientation
+   // Keep the same sourceSize in both orientations, including short lists.
+   property int artSize:Math.max(wave.previewSize,Math.ceil(widePitch))
+   // Bound outstanding HTTP/decoder requests even on a cold wall.
+   // Discover candidates on the live delegates, never retain a queue of
+   // song objects or delegates after a layout change.
+   function visibleIds(){
+    var result=[];
+    for(var i=0;i<lanes.count;i++){
+     var col=lanes.itemAt(i);
+     if(!col||!col.visible)continue;
+     for(var j=0;j<col.pool;j++){
+      var tile=col.tileAt(j);
+      if(tile&&tile.song.id&&tile.y<shelf.height&&tile.y+tile.height>0){
+       var id=String(tile.song.id);
+       if(result.indexOf(id)<0)result.push(id);
+      }
+     }
+    }
+    return result;
+   }
+   property bool ready:false
+   function startImages(){
+    if(ready&&!wave.screenOff&&shelf.visible&&!pump.running)pump.start();
+   }
+   Component.onCompleted:{ready=true;startImages();}
+   onVisibleChanged:if(visible)startImages()
+   Timer {id:pump;interval:1;onTriggered:shelf.advance()}
+   property bool dispatching:false
+   function advance(){
+     if(!ready||!shelf.visible||wave.screenOff||wave.pressure===2)return;
+     // A warm cache hit may complete synchronously. Defer it instead of
+     // growing the JS stack. Asynchronous completions can pass the slot on.
+     if(dispatching){startImages();return;}
+     var first=null,second=null,room=wave.pressure===1?1:2;
+     for(var i=0;i<lanes.count;i++){
+      var col=lanes.itemAt(i);
+      if(!col||!col.resident)continue;
+      for(var j=0;j<col.pool;j++){
+       var tile=col.tileAt(j);
+       if(!tile)continue;
+       if(tile.loading())room--;
+       else if(tile.pending()){if(!first)first=tile;else if(!second)second=tile;}
+      }
+     }
+     dispatching=true;
+     if(room>0&&first)first.loadCover();
+     if(room>1&&second)second.loadCover();
+     dispatching=false;
+   }
    // Ambient movement must not defer session updates, only actual touch/flicks.
    property int gestures:0
    property bool moving:gestures>0
    Timer {
-    running:shelf.visible&&shelf.count>1&&!wave.screenOff&&!wave.pressure&&!wave.host.sessionData.hold
-    interval:33;repeat:true
+    running:shelf.visible&&shelf.count>1&&!wave.screenOff&&wave.pressure<2&&!wave.turning&&!wave.host.sessionData.hold
+    interval:wave.pressure===1?50:33;repeat:true
     property real previous:0
+    onRunningChanged:previous=0
     onTriggered:{
-     var now=Date.now(),dt=Math.max(0,Math.min(70,now-previous));previous=now;
+     var now=Date.now(),dt=previous?Math.max(0,Math.min(100,now-previous)):interval;previous=now;
      for(var i=0;i<lanes.count;i++){
       var col=lanes.itemAt(i);
-      if(col&&!col.paused)col.offset+=col.speed*dt/1000;
+      if(col&&col.visible&&!col.paused)col.offset+=col.speed*col.units*dt/1000;
      }
     }
    }
    Repeater {
-    id:lanes;model:shelf.columns
+    id:lanes;model:shelf.laneCount
     Item {
-     id:lane;objectName:"WaveColumn"+index
-     property int column:index
-     property real speed:(column%2?-1:1)*[18,26,21,16,23][column]
+     id:lane;objectName:visible?"WaveColumn"+column:"WaveSpare"+slot
+     property int slot:index
+     property int column:slot-(shelf.laneCount===5&&shelf.columns===3?1:0)
+     visible:column>=0&&column<shelf.columns
+     // Start the outer lanes under the outgoing fade. Drop their images
+     // at the opaque midpoint when returning to the three-column layout.
+     property bool resident:visible||wave.wide
+     property real speed:visible?(column%2?-1:1)*[18,26,21,16,23][column]:0
+     property real units:shelf.portraitPitch/shelf.pitch
      property real offset:0
      property bool paused:touch.pressed||glide.running||resume.running
      property bool handling:touch.dragging||glide.running
      onHandlingChanged:shelf.gestures+=handling?1:-1
-     // Short libraries cycle across all tracks instead of repeating a single
-     // jacket down one column. For larger libraries each row has a fixed lane.
-     property bool shortList:shelf.count<3*shelf.columns
-     property int cycle:shortList?shelf.count:Math.ceil((shelf.count-column)/shelf.columns)
-     property int pool:shelf.count===1?1:Math.min(6,Math.ceil(shelf.height/Math.max(1,shelf.pitch))+1)
-     property real phase:offset/Math.max(1,shelf.pitch)
+     // Spread starting points across the library. Every lane can reach
+     // every song, including those initially beyond the portrait edges.
+     property int pool:shelf.count===1?1:shelf.count===2?3:4
+     property real phase:offset/shelf.portraitPitch
      function songAt(n){
-      var size=Math.max(1,cycle),i=(n%size+size)%size;
-      var first=Math.floor(column*shelf.count/Math.max(1,shelf.columns));
-      return shortList?(i+first)%Math.max(1,shelf.count):i*shelf.columns+column;
+      var size=Math.max(1,shelf.count);
+      var first=shelf.laneCount===5?Math.floor((slot-2)*size/5):slot;
+      return ((n+first)%size+size)%size;
      }
-     x:shelf.count===1?(shelf.width-width)/2:index*shelf.pitch;width:shelf.pitch;height:shelf.height
-     function recenter(){
-      if(shelf.count>1){
-       var focus=shortList?wave.selected:Math.floor(wave.selected/shelf.columns);
-       offset=(focus-1+[.21,.68,.06,.48,.28][column])*shelf.pitch;
-      }
+     // With four lanes only the right-hand one enters the viewport.
+     x:(shelf.width-(shelf.laneCount===4?3+wave.orientation:shelf.laneCount)*width)/2+slot*width
+     width:shelf.pitch;height:shelf.height
+     property bool settledOnEntry:false
+     Component.onCompleted:{
+      if(shelf.count>1)offset=(wave.selected-1+[.21,.68,.06,.48,.28][slot])*shelf.portraitPitch;
+      settledOnEntry=true;
      }
-     Component.onCompleted:recenter()
-     onShortListChanged:recenter()
      Timer {id:resume;interval:3200}
      NumberAnimation {id:glide;target:lane;property:"offset";easing.type:Easing.OutQuad}
+     function tileAt(i){return cells.itemAt(i);}
      Repeater {
-      model:lane.pool
+      id:cells;model:lane.resident?lane.pool:0
       Item {
        id:tile
        property int logical:index+lane.pool*Math.ceil((Math.floor(lane.phase)-index)/Math.max(1,lane.pool))
        property int row:lane.songAt(logical)
-       property var song:wave.tracks[row]||({})
-       property bool focusTile:wave.hasSelection&&wave.selected===row&&wave.selectedColumn===lane.column
+       property var song:lane.settledOnEntry?wave.trackAt(row):wave.emptySong
+       property string wanted:wave.coverUrl(song)
+       function loading(){return cover.status===Image.Loading;}
+       function pending(){return wanted!==""&&String(cover.source)==="";}
+       function loadCover(){if(pending())cover.source=wanted;}
+       onWantedChanged:{
+        if(String(cover.source)!=="")cover.source="";
+        if(wanted)shelf.startImages();
+       }
+       Component.onCompleted:shelf.startImages()
+       property bool focusTile:wave.hasSelection&&wave.selected===row&&wave.selectedColumn===lane.slot
        width:lane.width;height:width
        y:shelf.count===1?(lane.height-height)/2:(logical-lane.phase)*height
        Rectangle {
-        anchors.fill:parent;anchors.margins:2;radius:10;clip:true
-        color:["#514269","#2d5460","#60413f","#3c5266","#425748"][tile.row%5]
-        Text {anchors.centerIn:parent;font.family:wave.face;font.pixelSize:36;color:"#e0dcee";text:"♫"}
+        anchors.fill:parent;anchors.margins:2
+        color:cover.status===Image.Ready?"transparent":["#514269","#2d5460","#60413f","#3c5266","#425748"][tile.row%5]
+        Text {visible:cover.status!==Image.Ready;anchors.centerIn:parent;font.family:wave.face;font.pixelSize:36;color:"#e0dcee";text:"♫"}
         Image {
          id:cover;objectName:"WaveTileArt"+tile.row;anchors.fill:parent;fillMode:Image.PreserveAspectCrop
-         source:wave.host.art(tile.song.id);sourceSize:Qt.size(wave.previewSize,wave.previewSize)
-         asynchronous:true;cache:!wave.pressure
+         sourceSize:Qt.size(shelf.artSize,shelf.artSize)
+         onStatusChanged:{
+          if(status===Image.Ready||status===Image.Error)shelf.advance();
+          if(status===Image.Error&&wave.host&&wave.host.queueArtRetry)wave.host.queueArtRetry(tile.song.id);
+         }
+         // Share decoded covers when the library fits the 5 x 4 pool.
+         asynchronous:true;smooth:true;cache:shelf.count<=20
         }
         Rectangle {
          anchors.fill:parent;visible:tile.focusTile||cover.status!==Image.Ready
          gradient:Gradient {GradientStop {position:0.48;color:"transparent"} GradientStop {position:1;color:"#e6070812"}}
          Text {x:10;y:parent.height-35;width:parent.width-20;text:tile.song.name||"";textFormat:Text.PlainText;font.family:wave.face;font.bold:true;font.pixelSize:17;color:wave.bright;elide:Text.ElideRight}
         }
-        Repeater {
-         model:4
-         Item {
-          width:10;height:10;clip:true;x:index%2?parent.width-10:0;y:index>1?parent.height-10:0
-          Rectangle {width:40;height:40;radius:20;border.color:"#0a0b0c";border.width:10;color:"transparent";x:index%2?-20:-10;y:index>1?-20:-10}
-         }
+        // One shared 22px nine-slice replaces four clipped items per tile.
+        BorderImage {
+         anchors.fill:parent;border.left:10;border.right:10;border.top:10;border.bottom:10
+         source:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABYAAAAWCAYAAADEtGw7AAAAkUlEQVR4nO2VKRLAIAwAo5M8AMmj+gj+heSBiIrWhE65ZsqQuIo1HCtyAhJfAzISRyQ+kNgjMTR4uYvytnPA4DAhsRvIZjj5MxWfSBwWhC1BHJ14R/qWV+KkIC2kIs6LMf0S8wySWS1pIYKUjbb4gEmd7uK1hQ+/uBKbJc+s3MwaxKylzYaQ6dg0HfRmq0l1md5FkZPh9pQjAQAAAABJRU5ErkJggg=="
         }
         Rectangle {anchors.fill:parent;radius:10;color:"transparent";visible:tile.focusTile;border.width:2;border.color:wave.mint}
        }
@@ -361,16 +515,16 @@ Item {
        if(!pressed)return;
        wave.trackMotion(motion,mouseY);
        if(Math.abs(startY-mouseY)+Math.abs(startX-mouseX)>10)dragging=true;
-       if(dragging&&shelf.count>1)lane.offset=origin+startY-mouseY;
+       if(dragging&&shelf.count>1)lane.offset=origin+(startY-mouseY)*lane.units;
       }
       onReleased:{
        resume.restart();
        if(dragging&&shelf.count>1){
         var v=wave.velocity(motion),t=Math.min(.78,Math.abs(v)/3100);
-        if(t>.08){glide.from=lane.offset;glide.to=lane.offset+v*t*.5;glide.duration=Math.round(t*1000);glide.start();}
+        if(t>.08){glide.from=lane.offset;glide.to=lane.offset+v*t*.5*lane.units;glide.duration=Math.round(t*1000);glide.start();}
        }else if(!dragging&&!stopped&&mouseY>=0&&mouseY<height){
-        var n=shelf.count===1?0:Math.floor((lane.offset+mouseY)/lane.width);
-        wave.pick(lane.songAt(n),lane.column);
+        var n=shelf.count===1?0:Math.floor(lane.phase+mouseY/lane.width);
+        wave.pick(lane.songAt(n),lane.slot);
        }
        dragging=false;
       }
@@ -381,12 +535,12 @@ Item {
   }
  }
  Item {
-  visible:!wave.wide&&wave.section===0;x:20;y:637;width:440;height:149
+  visible:!wave.fullView&&wave.section===0;x:20;y:637;width:440;height:149
   Rectangle {x:-9;y:-12;width:458;height:88;radius:22;color:"#10ffffff";border.color:"#12ffffff"}
   Image {
    objectName:"WaveMiniArt";width:56;height:56;y:4
-   source:visible&&wave.pressure<2?wave.host.art(wave.displaySong.id):""
-   asynchronous:true;cache:!wave.pressure;sourceSize:Qt.size(wave.previewSize,wave.previewSize);fillMode:Image.PreserveAspectCrop
+   source:visible&&wave.pressure<2?wave.coverUrl(wave.displaySong):""
+   asynchronous:true;cache:!wave.pressure&&(!wave.indexed||wave.tracks.length<=20);sourceSize:Qt.size(wave.previewSize,wave.previewSize);fillMode:Image.PreserveAspectCrop
    Text {visible:parent.status!==Image.Ready;anchors.centerIn:parent;text:"♫";color:wave.dim;font.pixelSize:25}
   }
   Text {x:70;width:342-x;elide:Text.ElideRight;font.family:wave.face;font.bold:true;font.pixelSize:26;color:wave.bright;text:wave.displaySong.name||"暂无歌曲";textFormat:Text.PlainText}
@@ -425,7 +579,7 @@ Item {
     }
     border.width:1;border.color:"#65ffffff"
     transform:Rotation {id:turn;origin.x:196;origin.y:262;axis.x:0;axis.y:1;axis.z:0;angle:wave.flipped?180:0
-     Behavior on angle {enabled:wave.pressure===0;NumberAnimation {duration:460;easing.type:Easing.InOutCubic}}}
+     Behavior on angle {enabled:wave.pressure<2&&!wave.screenOff;NumberAnimation {duration:460;easing.type:Easing.InOutCubic}}}
     Item {
      anchors.fill:parent;visible:!plastic.backSide
      Text {x:30;y:29;text:"W A V E    /    C A R D";font.pixelSize:17;font.bold:true;color:wave.bright}

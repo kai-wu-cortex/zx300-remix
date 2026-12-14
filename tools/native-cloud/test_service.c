@@ -145,9 +145,11 @@ static void check_player_restore_deadline(void){
  if(!pid){close(fds[0]);signal(SIGTERM,SIG_IGN);assert(write(fds[1],"R",1)==1);usleep(500000);assert(write(fds[1],"D",1)==1);_exit(0);}
  close(fds[1]);char c;assert(read(fds[0],&c,1)==1&&c=='R');native_cancel_timeout(&pid,400);assert(pid==0);assert(read(fds[0],&c,1)==1&&c=='D');close(fds[0]);
 }
-static void check_thumbnails(void){
+static void check(int server,int port,const char*request,int status);
+static void check_thumbnails(int server,int port){
  char path[512];mkdir(NCACHE,0700);snprintf(path,sizeof(path),NCACHE "/456.jpg");
- int fd=open(path,O_WRONLY|O_CREAT|O_EXCL,0600);assert(fd>=0);assert(write(fd,"fixture",7)==7);close(fd);
+ int fd=open(path,O_WRONLY|O_CREAT|O_EXCL,0600);assert(fd>=0);assert(write(fd,"\xff\xd8\xff\xd9",4)==4);close(fd);
+ check(server,port,"GET /capability/art/456?v=0r1 HTTP/1.1\r\n\r\n",200);
  unsigned art=native.art_revision,revision=native.revision;bool ready=native.art_ready;
  assert(!native_thumbnail("../456"));assert(!native_thumbnail(""));
  native.waiting=true;assert(!native_thumbnail("456"));native.waiting=false;
@@ -155,13 +157,19 @@ static void check_thumbnails(void){
  assert(native_thumbnail("456"));assert(!strcmp(native.thumb_id,"456")&&native.thumb_revision==1);
  assert(native.art_revision==art&&native.revision==revision&&native.art_ready==ready&&native.index==0);
  assert(cJSON_GetArraySize(native.queue)==2);
+ fd=open(path,O_WRONLY|O_TRUNC);assert(fd>=0);assert(write(fd,"broken",6)==6);close(fd);
+ check(server,port,"GET /capability/art/456?v=1r0 HTTP/1.1\r\n\r\n",404);
+ native.stream.pid=12;assert(!native_thumbnail("456"));native.stream.pid=0;
+ assert(native.thumb_revision==1);
+ snprintf(path,sizeof(path),NCACHE "/789.jpg");
+ fd=open(path,O_WRONLY|O_CREAT|O_EXCL,0600);assert(fd>=0);assert(write(fd,"\xff\xd8\xff\xd9",4)==4);close(fd);
  pid_t p=fork();assert(p>=0);if(!p)_exit(0);
  native.jobs[4].pid=p;strcpy(native.jobs[4].arg,"789");native.thumb_started=native.heartbeat=now();
  for(int i=0;i<100&&native.jobs[4].pid;i++){usleep(1000);native_tick();}
  assert(!native.jobs[4].pid&&!strcmp(native.thumb_id,"789")&&native.thumb_revision==2);
  assert(native.art_revision==art&&native.revision==revision&&native.art_ready==ready);
  cJSON*s=native_state();assert(nint(s,"thumbnailRevision")==2&&!strcmp(nstr(s,"thumbnailId"),"789"));cJSON_Delete(s);
- unlink(path);rmdir(NCACHE);
+ unlink(path);unlink(NCACHE "/456.jpg");rmdir(NCACHE);
 }
 static void check(int server,int port,const char*request,int status){int c=socket(AF_INET,SOCK_STREAM,0);struct sockaddr_in a={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK),.sin_port=htons(port)};assert(!connect(c,(void*)&a,sizeof(a)));assert(write(c,request,strlen(request))==(ssize_t)strlen(request));cloud_accept(server,0);char out[8000]={0};assert(read(c,out,sizeof(out)-1)>0);int got=0;assert(sscanf(out,"HTTP/1.1 %d",&got)==1&&got==status);close(c);}
 int main(void){signal(SIGPIPE,SIG_IGN);int s=socket(AF_INET,SOCK_STREAM|SOCK_NONBLOCK,0);struct sockaddr_in a={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK)};assert(!bind(s,(void*)&a,sizeof(a)));assert(!listen(s,8));socklen_t n=sizeof(a);getsockname(s,(void*)&a,&n);int port=ntohs(a.sin_port);
@@ -190,4 +198,4 @@ int main(void){signal(SIGPIPE,SIG_IGN);int s=socket(AF_INET,SOCK_STREAM|SOCK_NON
  native.queue=cJSON_Parse("[{\"id\":\"123\",\"name\":\"中文\",\"artist\":\"test\",\"duration\":120000}]");
  j=cJSON_Parse("{\"command\":\"enqueue\",\"song\":{\"id\":\"456\",\"name\":\"下一首\",\"artist\":\"test\",\"duration\":180000}}");assert(native_action(j));assert(cJSON_GetArraySize(native.queue)==2);cJSON_Delete(j);
  native.volume=31;native_key(115,0x10000);native_key(115,0x10000);assert(native.volume==32);native_key(115,0);native_key(35,1);native_key(114,1);assert(native.volume==32);native_key(114,0);native_key(35,0);
- check_bluetooth_gate();check_output_resume();native.active=true;check_audio_reconnect();native.active=true;check_download_failure_keeps_track();native.active=true;check_download_recovery_policy();native.active=true;check_player_restore_deadline();check_thumbnails();native.heartbeat=now()-21000;native_tick();assert(!native.active);cJSON_Delete(native.queue);close(s);puts("native API: auth, framing, command validation, queue, isolated thumbnails and lease passed");return 0;}
+ check_bluetooth_gate();check_output_resume();native.active=true;check_audio_reconnect();native.active=true;check_download_failure_keeps_track();native.active=true;check_download_recovery_policy();native.active=true;check_player_restore_deadline();check_thumbnails(s,port);native.heartbeat=now()-21000;native_tick();assert(!native.active);cJSON_Delete(native.queue);close(s);puts("native API: auth, framing, command validation, queue, isolated thumbnails and lease passed");return 0;}

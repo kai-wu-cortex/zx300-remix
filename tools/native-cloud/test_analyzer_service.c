@@ -21,7 +21,8 @@ static uint64_t clock_value=2000,lease;
 static struct az_packet queued;
 static unsigned remaining;
 static uint64_t now(void){return clock_value;}
-static int native_wireless_audio(void){return 0;}
+static int wireless;
+static int native_wireless_audio(void){return wireless;}
 static const char *native_output(void){return "balanced";}
 static int native_song(void){return 0;}
 static int nint(int song,const char *key){(void)song;(void)key;return 240000;}
@@ -44,6 +45,125 @@ static cJSON *report(int live){
     assert(cJSON_IsTrue(cJSON_GetObjectItem(j,"live"))==live);
     return j;
 }
+static void restart(void){
+    az_generation++;
+    cJSON_Delete(report(0));
+    assert(!az.rate&&!az_q.count&&!az_q.used);
+    queued.sent_ms=clock_value;
+}
+static void test_pacing(void){
+    assert(sizeof(az_q)<=192*1024);
+    restart();
+    queued.frames=1152;queued.rate=44100;queued.bits=16;queued.flac=0;
+    for(unsigned i=0;i<queued.frames;i++){
+        queued.data[2*i]=(int32_t)(1073741824.*sin(2*AZ_PI*i/117));
+        queued.data[2*i+1]=(int32_t)(536870912.*cos(2*AZ_PI*i/163));
+    }
+    /* Cold first batch. No fabricated frame while priming; the longest
+     * measured inter-burst time must not exhaust the delivered samples. */
+    remaining=11;cJSON_Delete(report(0));
+    clock_value+=144;cJSON_Delete(report(0));assert(!az.ticks);
+    clock_value++;cJSON_Delete(report(1));
+    unsigned initial=az_display_seq;
+    for(int n=1;n<=4;n++){
+        clock_value+=50;cJSON_Delete(report(1));assert(az_display_seq==initial+(unsigned)n);
+    }
+    clock_value+=36;queued.sent_ms=clock_value;remaining=12;cJSON_Delete(report(1));
+    assert(az.ticks>=27&&az_q.count>0);
+    restart();
+    /* The same real frames in order must give the same K-weighted levels,
+     * FIR peaks, FFT, tempo and key as the unqueued DSP. Run through many
+     * ring wraps and the four-second tempo acquisition interval. */
+    struct az_meter reference;az_init(&reference,queued.rate);
+    unsigned input=0,consumed=0,carry=0;
+    for(unsigned i=0;i<100;i++){
+        if(!(i%2)){
+            carry+=5513;
+            remaining=carry/queued.frames;carry%=queued.frames;
+            queued.sent_ms=clock_value;input+=remaining*queued.frames;
+            if(!i){cJSON_Delete(report(0));clock_value+=145;}
+        }
+        unsigned before=az_display_seq;
+        cJSON *j=report(1);
+        assert(az_display_seq==before+1&&az_display_stamp==clock_value);
+        assert(az_q.count<=queued.rate*500/1000&&az_q.used<=AZ_CHUNKS);
+        cJSON_Delete(j);
+        unsigned end=input-az_q.count;
+        assert(end>consumed&&end-consumed<=AZ_WORK);
+        while(consumed<end){
+            const int32_t *p=queued.data+(consumed++%queued.frames)*2;
+            az_push(&reference,p[0]/2147483648.f,p[1]/2147483648.f,2);
+        }
+        az_snapshot(&reference);
+        assert(!memcmp(&reference,&az,sizeof(az)));
+        cJSON_Delete(report(1));assert(az_display_seq==before+1);
+        clock_value+=(i%2)?63:62;
+    }
+    /* A stall must not create repeated artificial frames or tempo ticks. */
+    clock_value+=90;cJSON_Delete(report(1));assert(!az_q.count);
+    unsigned current=az_display_seq,ticks=az.ticks;
+    uint64_t stamp=az_display_stamp;
+    clock_value+=50;cJSON_Delete(report(1));
+    assert(az_display_seq==current&&az_display_stamp==stamp&&az.ticks==ticks);
+    clock_value=queued.sent_ms+500;cJSON_Delete(report(1));
+    assert(az_display_seq==current&&az.ticks==ticks);
+    clock_value++;cJSON_Delete(report(0));assert(!az.rate&&!az_q.count);
+
+    /* Neither an old packet nor Bluetooth gets the longer internal window. */
+    restart();clock_value+=351;remaining=12;cJSON_Delete(report(0));assert(!az_q.count&&!az.rate);
+    wireless=1;restart();remaining=5;cJSON_Delete(report(1));
+    clock_value+=351;cJSON_Delete(report(0));assert(!az.rate&&!az_q.count);
+    wireless=0;
+
+    /* On prefill keep recent real audio only. A single call cannot process
+     * an entire 1 s burst. Neither that nor a gap is an audio DROP. */
+    restart();remaining=39;cJSON_Delete(report(1));
+    assert(!az_last.drops&&az_q.count==15435&&az.ticks==15);
+    queued.seq+=3;remaining=1;cJSON_Delete(report(0));
+    assert(!az.ticks&&az_q.count==1152);
+    queued.drops++;remaining=1;cJSON_Delete(report(0));assert(az_q.count==1152);
+    queued.epoch++;remaining=1;cJSON_Delete(report(0));assert(az_q.count==1152);
+    queued.rate=48000;remaining=1;cJSON_Delete(report(0));assert(az_q.count==1152);
+    remaining=17;cJSON_Delete(report(1));
+    native.buffering=1;az_drain();native.buffering=0;assert(!az_q.count&&!az_until);
+    restart();remaining=17;cJSON_Delete(report(1));
+    native.session.pending=1u<<PB_SEEK;az_drain();native.session.pending=0;
+    assert(!az_q.count&&!az_until&&!az.ticks);
+    restart();remaining=17;cJSON_Delete(report(1));native.paused=1;
+    cJSON_Delete(report(0));assert(!az_q.count&&!az_until);native.paused=0;
+    remaining=5;cJSON_Delete(report(0));assert(!remaining&&!az_q.count);
+    remaining=17;cJSON_Delete(report(1));clock_value--;
+    cJSON_Delete(report(0));assert(!az_q.count&&!az.ticks);
+    restart();remaining=17;cJSON_Delete(report(1));
+    clock_value+=551;az_drain();assert(!az.rate&&!az_until&&!az_q.count);
+    restart();remaining=17;cJSON_Delete(report(1));
+    az_generation++;az_drain();assert(!az.rate&&!az_until&&!az_q.count);
+    restart();queued.frames=1;remaining=193;
+    for(int i=0;i<4;i++)az_drain();
+    assert(!remaining&&az_q.count==AZ_CHUNKS&&az_q.used==AZ_CHUNKS);
+    restart();queued.rate=192000;queued.frames=512;queued.flac=1;
+    remaining=64;cJSON_Delete(report(1));
+    assert(az_q.count==AZ_FIFO_FRAMES-AZ_WORK&&az.ticks<40);
+    clock_value+=300;queued.sent_ms=clock_value;remaining=2;
+    cJSON_Delete(report(1));
+    assert(!az_q.count);
+
+    /* Foreground compact spectrum clients poll at 125 ms. The normal
+     * launcher also drains twice between reports without extending the lease. */
+    restart();queued.rate=44100;queued.frames=1152;queued.flac=0;
+    remaining=5;cJSON_Delete(report(0));clock_value+=145;
+    for(unsigned i=0;i<16;i++){
+        queued.sent_ms=clock_value;remaining=5;
+        uint64_t tick=clock_value;
+        char *s=az_view_report(AZ_SPECTRUM);cJSON *row=cJSON_Parse(s);free(s);
+        assert(cJSON_IsTrue(cJSON_GetObjectItem(row,"live")));
+        assert(cJSON_GetArraySize(cJSON_GetObjectItem(row,"water"))==218);
+        assert(az_until==tick+550&&az_display_stamp==tick);
+        cJSON_Delete(row);
+        clock_value+=50;az_drain();clock_value+=50;az_drain();
+        assert(az_until==tick+550);clock_value+=25;
+    }
+}
 int main(void){
     native.active=native.player=1;native.total=100;native.received=50;native.elapsed=10000;
     queued.frames=480;queued.rate=48000;queued.channels=2;queued.bits=24;queued.flac=1;
@@ -53,7 +173,11 @@ int main(void){
     cJSON_Delete(report(0));assert(lease==2550&&!remaining);
     queued.sent_ms=clock_value-400;remaining=10;cJSON_Delete(report(0));
     assert(!az.rate);
-    queued.sent_ms=clock_value;remaining=40;cJSON *j=report(1);
+    queued.sent_ms=clock_value;remaining=5;cJSON_Delete(report(1));
+    for(unsigned k=0;k<8;k++){
+        clock_value+=50;queued.sent_ms=clock_value;remaining=5;cJSON_Delete(report(1));
+    }
+    cJSON *j=report(1);
     assert(cJSON_GetArraySize(cJSON_GetObjectItem(j,"left"))==64);
     assert(cJSON_GetArraySize(cJSON_GetObjectItem(j,"water"))==218);
     assert(cJSON_GetArraySize(cJSON_GetObjectItem(j,"trace"))==320);
@@ -77,13 +201,32 @@ int main(void){
     fseek(mem,0,SEEK_END);fputs("MemAvailable: 18000 kB\n",mem);rewind(mem);
     assert(az_available(mem)==18000);fclose(mem);
     char *health=az_health();assert(health&&strstr(health,"pressure"));free(health);
+    az_dark=az_critical=false; /* Do not depend on the test host's spare RAM. */
     unsigned series=az_series;
     queued.seq+=4;remaining=1;j=report(0);
     assert(cJSON_IsTrue(cJSON_GetObjectItem(j,"gap")));cJSON_Delete(j);
     remaining=5;j=report(1);
     assert(az_series==series&&!cJSON_GetObjectItem(j,"lufs"));cJSON_Delete(j);
-    az_dark=true;az_drain();assert(!az.rate&&!az_until);cJSON_Delete(report(0));assert(!az_until);
-    az_dark=false;cJSON_Delete(report(0));remaining=5;cJSON_Delete(report(1));assert(az_series==series);
+    /* The dark spectrum page keeps a bounded FFT window only. Other
+     * clients cannot silently renew an expensive meter in the background. */
+    az_dark=true;
+    for(int i=0;i<2;i++){
+        uint64_t before=lease;
+        clock_value+=10;cJSON_Delete(report(0));assert(lease==before);
+        char *lite=az_view_report(AZ_SPECTRUM);free(lite);
+        clock_value+=125;queued.sent_ms=clock_value;remaining=12;
+        lite=az_view_report(AZ_SPECTRUM);j=cJSON_Parse(lite);free(lite);assert(j);
+        assert(cJSON_IsTrue(cJSON_GetObjectItem(j,"live"))&&az_series==series);
+        assert(cJSON_GetArraySize(cJSON_GetObjectItem(j,"water"))==218);
+        /* Compare the same sample window, not a different phase of the tone. */
+        struct az_meter full=az;az_fft(&full,0,0);az_fft(&full,1,0);
+        assert(!memcmp(az.water,full.water,sizeof(az.water)));
+        assert(!cJSON_GetObjectItem(j,"left")&&!cJSON_GetObjectItem(j,"trace"));
+        assert(az.filled==AZ_N&&az.ticks==0&&az.sub==0&&az_until==clock_value+550);
+        cJSON_Delete(j);az_dark=false;az_critical=true;
+    }
+    az_critical=false;
+    cJSON_Delete(report(0));remaining=5;cJSON_Delete(report(1));assert(az_series==series);
     queued.epoch++;remaining=5;j=report(1);
     assert(az_series!=series&&!cJSON_GetObjectItem(j,"lufs"));cJSON_Delete(j);
     series=az_series;
@@ -93,7 +236,8 @@ int main(void){
     queued.sent_ms=clock_value;remaining=5;cJSON_Delete(report(1));
     assert(az_series==series);
     az_generation++;az_drain();assert(!az.rate);cJSON_Delete(report(0));remaining=5;cJSON_Delete(report(1));assert(az_series!=series);
+    test_pacing();
     native.active=0;cJSON_Delete(report(0));
-    puts("Analyzer lease, packet age, JSON levels, seek, pause and decoder reset passed.");
+    puts("Analyzer lease, packet age, FFT-only waterfall, pressure, seek, pause and decoder reset passed.");
     return 0;
 }

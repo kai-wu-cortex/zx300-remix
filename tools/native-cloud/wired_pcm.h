@@ -11,6 +11,35 @@ struct wired_state {
     uint64_t since;
 };
 static struct wired_state wired;
+enum { WIRED_STALL_MS=1000 };
+
+/* ALSA reports frames still queued in the output device. Do not charge
+ * these to the listener's position or lose them when dropping on pause. */
+static uint64_t wired_played(uint64_t submitted){
+ snd_pcm_sframes_t queued=0;
+ if(!pcm||snd_pcm_delay(pcm,&queued)<0||queued<=0)return submitted;
+ return submitted>(uint64_t)queued?submitted-(uint64_t)queued:0;
+}
+static int wired_finish(void){
+ if(!pcm)return 0;
+ uint64_t deadline=clock_ms()+wired.buffer_ms+300;
+ while(!stopping&&clock_ms()<deadline){
+  if(!jack_current())return jack_lost();
+  int rc=snd_pcm_drain(pcm);
+  /* A short track may start for the first time inside drain(). */
+  if(!wired_guard_check())return -EIO;
+  if(rc!=-EAGAIN&&rc!=-EINTR)return rc;
+  usleep(10000);
+ }
+ return stopping?0:-ETIMEDOUT;
+}
+/* A network stall or delayed final checksum must not discard the tail. */
+static int wired_refill(void){
+ if(!pcm)return 0;
+ int rc=wired_finish();
+ wired_drop();
+ return rc;
+}
 
 static void wired_fade(void *samples,unsigned frames){
     if(wired.progress>=wired.fade)return;
@@ -30,7 +59,20 @@ static void wired_fade(void *samples,unsigned frames){
     }
     wired.progress+=length;
 }
-static int wired_fault(int err){
+/* The legacy snd_pcm_recover suspend path can sleep for a second and
+ * retry forever. Resume in short, cancellable intervals and preserve
+ * queued frames whenever the driver can resume in place. */
+static int wired_resume(uint64_t progress_at){
+    while(!stopping){
+        if(clock_ms()-progress_at>=WIRED_STALL_MS)return -1;
+        int rc=snd_pcm_resume(pcm);
+        if(rc>=0||stopping)return 0;
+        if(rc!=-EAGAIN&&rc!=-EINTR)return snd_pcm_prepare(pcm);
+        usleep(20000);
+    }
+    return 0;
+}
+static int wired_fault(int err,uint64_t progress_at){
     if(err==-EINTR)return 0;
     if(err!=-EPIPE&&err!=-ESTRPIPE)return -1;
     if(err==-EPIPE)wired.xruns++;else wired.suspends++;
@@ -39,29 +81,42 @@ static int wired_fault(int err){
     if(!wired.burst||tick-wired.since>=2000){wired.since=tick;wired.burst=0;}
     wired_report();
     /* Do not keep restarting a flapping output. The launcher retains position. */
-    if(++wired.burst>3||snd_pcm_recover(pcm,err,1)<0)return -1;
+    if(++wired.burst>3)return -1;
+    wired_guard_restart();
+    if((err==-ESTRPIPE?wired_resume(progress_at):snd_pcm_recover(pcm,err,1))<0)return -1;
+    if(!wired_guard_check())return -EIO;
     wired.progress=0;
     return 0;
 }
 static int wired_write(void *samples,unsigned frames){
     if(snd_pcm_state(pcm)==SND_PCM_STATE_SETUP){
+        wired_guard_restart();
         if(snd_pcm_prepare(pcm)<0)return -1;
         wired.progress=0;
     }
     unsigned sent=0;
-    int apply=1;
+    uint64_t progress_at=0;
+    int apply=1,retrying=0;
     while(sent<frames&&!stopping){
+        /* Only accepted frames reset the budget. A ready indication or
+         * a successful recovery does not mean the hardware consumed PCM. */
+        if(retrying&&clock_ms()-progress_at>=WIRED_STALL_MS)return -ETIMEDOUT;
         unsigned char *p=(unsigned char*)samples+sent*wired.bytes*wired.channels;
         /* A short write or EAGAIN must not attenuate the same block twice. */
         if(apply){wired_fade(p,frames-sent);apply=0;}
         snd_pcm_sframes_t n=snd_pcm_writei(pcm,p,frames-sent);
-        if(n>0){sent+=(unsigned)n;continue;}
+        /* The threshold-crossing write can execute START synchronously.
+         * Once guarded, this check performs no sysfs or ALSA queries. */
+        if(!wired_guard_check())return -EIO;
+        if(n>0){sent+=(unsigned)n;retrying=0;continue;}
+        if(stopping)break;
+        if(!retrying){progress_at=clock_ms();retrying=1;}
         if(n==-EAGAIN||n==0){
             n=snd_pcm_wait(pcm,20);
             if(n>=0||n==-EAGAIN)continue;
         }
         if(n==-EINTR)continue;
-        if(wired_fault((int)n)<0)return -1;
+        if(wired_fault((int)n,progress_at)<0)return -1;
         apply=1;
     }
     return (int)sent;

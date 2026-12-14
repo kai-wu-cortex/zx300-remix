@@ -17,7 +17,8 @@ class PlaybackRuntime(unittest.TestCase):
             exe = Path(td) / (name + (".exe" if os.name == "nt" else ""))
             cmd = shlex.split(os.environ.get("CC", "cc"))
             cmd += ["-std=c11", "-D_DEFAULT_SOURCE", "-O1", "-UNDEBUG", "-Wall", "-Wextra",
-                    "-Werror", str(SRC / ("test_" + name + ".c"))]
+                    "-Werror", str((SRC.parent if name == "zx300_launcher_keys" else SRC) /
+                                   ("test_" + name + ".c"))]
             if cjson:
                 deps = Path(os.environ.get("CJSON_DIR", ROOT / "build/audio-test-deps"))
                 cmd += ["-I" + str(deps), str(deps / "cJSON.c"), "-lm"]
@@ -35,8 +36,26 @@ class PlaybackRuntime(unittest.TestCase):
     def test_engine(self):
         self.run_native("playback_engine", cjson=True)
 
+    def test_launcher_key_ownership(self):
+        self.run_native("zx300_launcher_keys")
+
+    def test_pcm_lowpower(self):
+        self.run_native("pcm_lowpower")
+
+    def test_pcm_idle_restore(self):
+        self.run_native("pcm_idle_restore")
+
+    def test_pcm4_idle_guard(self):
+        self.run_native("pcm4_idle_guard")
+
+    def test_pcm4_mode_lease(self):
+        self.run_native("pcm4_mode_lease")
+
     def test_wired_pcm(self):
         self.run_native("wired_pcm")
+
+    def test_wired_pcm_ulp(self):
+        self.run_native("wired_pcm_ulp")
 
     def test_analyzer_transport(self):
         self.run_native("analyzer_service", cjson=True)

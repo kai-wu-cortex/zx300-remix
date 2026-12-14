@@ -26,13 +26,6 @@ jobs:
       - run: python3 -m unittest discover -s installer/tests -v
       - run: python3 scripts/audit_public.py
       - run: python3 -m compileall -q installer scripts
-      - name: Build and verify offline CLI release
-        run: python3 scripts/package_installer_tools.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: portable-cli-installer
-          path: dist/0.5.7/
-          if-no-files-found: error
   windows-bootstrap:
     runs-on: windows-latest
     steps:
@@ -56,19 +49,23 @@ jobs:
         run: |
           $env:PATH = "C:\Program Files\Git\usr\bin;$env:PATH"
           python -m unittest discover -s installer/tests -p test_wampy_quiescence.py -v
-      - name: Build bundled Windows release
-        run: python scripts/package_windows.py
-      - name: Test shipped entry point without system Python or ADB
+      - name: Set up pinned compiler for Sony-window fixtures
         shell: powershell
-        run: scripts/test_windows_bundle.ps1 -Archive dist/0.5.7/zx300-remix-windows-x64-0.5.7.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-portable-installer
-          path: dist/0.5.7/
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: windows-gui-preview
-          path: ${{ runner.temp }}/zx300-windows-gui.png
-          if-no-files-found: warn
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'zig-0.14.1.zip'
+          $toolRoot = Join-Path $env:RUNNER_TEMP 'zx300-zig'
+          Invoke-WebRequest -Uri 'https://ziglang.org/download/0.14.1/zig-x86_64-windows-0.14.1.zip' -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c') { throw 'Compiler archive SHA256 mismatch' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $toolRoot
+          "ZX300_TEST_CC=$toolRoot\zig-x86_64-windows-0.14.1\zig.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Sony-window bridge and package regression without USB
+        run: |
+          python -m unittest discover -s tests -p test_sony_bridge.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_package_sony_windows.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_unified_windows.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # The retired 0.5.7 GUI remains covered by its maintenance tests above.
+      # Releases are assembled from the Sony-window route and reviewed locally;
+      # this job must not publish old GUI installers or screenshots as assets.

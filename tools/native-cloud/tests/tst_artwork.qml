@@ -30,6 +30,16 @@ Item {
    app.artRequestedAt=0;app.sessionData={active:true,network:"connected",artState:"ready",player:{song:{id:"123",name:"Fixture",artist:"Test",duration:180000}},queue:[]};app.ensureArt(true);compare(app.requests.length,1);
    app.api="";
   }
+  function test_missing_cached_cover_retries_once_after_reconnect(){
+   app.api="http://fixture/";
+   var player={offlineOnly:true,song:{id:"123",name:"Fixture",artist:"Test",duration:180000}};
+   app.sessionData={active:true,network:"disconnected",artState:"failed",player:player,queue:[]};
+   app.ensureArt(true);compare(app.requests.length,0);
+   app.sessionData={active:true,network:"connected",artState:"failed",player:player,queue:[]};
+   app.ensureArt();app.ensureArt();app.ensureArt(true);compare(app.requests.length,1);
+   compare(app.requests[0].command,"art");compare(app.requests[0].arg,"123");
+   app.api="";
+  }
   function test_capsule_transition_and_cancellation(){
    app.chooseTab(0);var cover=findChild(app,"CloudCoverFade");var source=cover.artwork;
    mouseClick(findChild(app,"CloudMiniPlayer"),150,32);verify(app.capsuleAnimating);verify(app.playerReveal<1);

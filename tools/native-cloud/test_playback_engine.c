@@ -40,7 +40,6 @@ static bool native_pan_owned(void){return pan;}
 static bool native_pan_audio(void){return pan;}
 static bool native_wireless_audio(void){return pan;}
 static bool power_write(bool hold,const char *key){(void)hold;(void)key;return true;}
-static void native_trace_tick(void){}
 static void native_cancel_timeout(pid_t *p,int n){(void)n;*p=0;}
 static void native_cancel(pid_t *p){*p=0;}
 static void native_save_audio(const char *p,const cJSON *j,int n){(void)p;(void)j;(void)n;}
@@ -77,9 +76,11 @@ static int fake_pipe(int *pair){
     pair[0]=2*pipes+4;pair[1]=pair[0]+1;descriptors+=2;
     return 0;
 }
-static int fake_close(int fd){assert(fd>=6&&descriptors);descriptors--;return 0;}
+enum { TRACE_FD=999 };
+static char trace[256];
+static int fake_close(int fd){if(fd==TRACE_FD)return 0;assert(fd>=6&&descriptors);descriptors--;return 0;}
 static int fake_write(int fd,const void *data,size_t n){
-    (void)fd;
+    if(fd==TRACE_FD){assert(n<sizeof(trace));memcpy(trace,data,n);trace[n]=0;return (int)n;}
     if(sink_blocked){errno=EAGAIN;return -1;}
     if(fault==4){errno=EPIPE;return -1;}
     assert(n<sizeof(command));memcpy(command,data,n);command[n]=0;return (int)n;
@@ -91,6 +92,9 @@ static int fake_read(int fd,void *data,size_t n){
     memcpy(data,incoming,count);incoming+=count;return (int)count;
 }
 static int fake_stat(struct stat *st){st->st_mode=S_IFREG;st->st_size=100000;return 0;}
+static int fake_trace_stat(struct stat *st){
+    memset(st,0,sizeof(*st));st->st_mode=S_IFREG|0600;st->st_nlink=1;return 0;
+}
 #define pipe2(p,flags) fake_pipe(p)
 #define fork() (fault==5?-1:43)
 #define fcntl(fd,...) ((void)(fd),fault==3?-1:0)
@@ -100,6 +104,34 @@ static int fake_stat(struct stat *st){st->st_mode=S_IFREG;st->st_size=100000;ret
 #define write fake_write
 #define lstat(p,st) fake_stat(st)
 #include "playback_power.h"
+#define open(path,flags) TRACE_FD
+#define fstat(fd,st) fake_trace_stat(st)
+#define geteuid() 0
+#include "stream_trace.h"
+#undef geteuid
+#undef fstat
+#undef open
+static unsigned restores;
+static bool lp_idle_restore(int before){assert(before==1);restores++;return true;}
+static int power_mode_value,power_idle_value=1,power_writes,power_inventory_reads;
+static bool power_ports_closed=true,power_reject;
+static bool lp_idle_load(const char *path,char *text,size_t cap){
+    assert(!strcmp(path,"/sys/power/dpidle_state"));
+    return snprintf(text,cap,"dpidle_mode=%d\n",power_mode_value)>0;
+}
+static int lp_idle_read(void){return power_idle_value;}
+static bool lp_idle_all_closed(void){power_inventory_reads++;return power_ports_closed;}
+static bool pcm4_mode_write(const char *text){
+    assert(power_ports_closed);power_writes++;
+    if(power_reject)return false;
+    if(!strcmp(text,"mode 0\n"))power_mode_value=0;
+    else if(!strcmp(text,"mode 1\n"))power_mode_value=1;
+    else if(!strcmp(text,"0\n"))power_idle_value=0;
+    else if(!strcmp(text,"1\n"))power_idle_value=1;
+    else assert(!"invalid power write");
+    return true;
+}
+#define ZX_PCM4_MODE_TEST
 #include "decoder_transport.h"
 #include "playback_recovery.h"
 #include "playback_engine.h"
@@ -113,8 +145,167 @@ static void prepare(void){
     strcpy(native.stream_path,NCACHE "/stream-7-42.mp3");
     strcpy(native.stream.out,"current");native.stream.pid=42;
 }
+static void check_pcm_power(void){
+    const char *report="{\"pcmBufferMs\":240,\"pcmXruns\":2,\"pcmSuspends\":1,\"pcmLatency\":1}\n";
+    prepare();native_trace_after=0;incoming=report;native_playback_tick();
+    assert(native_pcm_live()&&native.pcm_latency);
+    char expected[256];
+    snprintf(expected,sizeof(expected),"%llu balanced 42000 65536 0 0 1 0 -1 -1 -1 -1 -1 240 2 1 1 -1 -1\n",
+             (unsigned long long)tick);
+    assert(!strcmp(trace,expected));
+    incoming="{\"pcmBufferMs\":240,\"pcmLatency\":1.5}\n";
+    native_playback_tick();assert(!native.pcm_latency);
+    incoming=report;native_playback_tick();
+    native.paused=true;decoder_control(PB_PAUSE,1);incoming=report;tick+=1000;native_playback_tick();
+    assert(!native_pcm_live()&&!native.pcm_latency);
+    assert(strstr(trace," 240 2 1 0 -1 -1\n"));
+    native.paused=false;decoder_control(PB_PAUSE,0);native_playback_tick();
+    assert(native_pcm_live()&&!native.pcm_latency);
+    incoming=report;native_playback_tick();
+    assert(native.pcm_latency);
+    decoder_control(PB_SEEK,4000);incoming=report;native_playback_tick();
+    assert(!native.pcm_latency);
+    incoming=report;native_playback_tick();native_suspend_output();
+    assert(!native_pcm_live()&&!native.pcm_latency);
+    assert(native.pcm_xruns==2&&native.pcm_suspends==1);
+    prepare();native_playback_tick();
+    assert(!native.pcm_latency&&!native.pcm_xruns);
+    incoming=report;native_playback_tick();
+    incoming="{\"pcmBufferMs\":240}\n";native_playback_tick();
+    assert(!native.pcm_latency);
+}
+static void check_pause_confirmation(void){
+    /* Pause can be queued before the first PCM-open record arrives. */
+    prepare();native_playback_tick();
+    native.paused=true;decoder_control(PB_PAUSE,1);native_playback_tick();
+    assert(!strcmp(command,"pause 1\npause-confirm 1\n")&&native_playback_wake);
+    assert(!native.session.pending&&native.pause_deadline);
+    incoming="{\"pcm4Open\":true,\"idleBefore\":1}\n";native_playback_tick();
+    assert(native_playback_wake&&native.pcm4_open);
+    incoming="{\"pcm4Closed\":true}\n";native_playback_tick();
+    assert(native_playback_wake&&!native.pcm4_open);
+    incoming="{\"paused\":true}\n{\"pauseAck\":2,\"pauseReady\":true}\n";
+    native_playback_tick();assert(native_playback_wake&&native.pause_deadline);
+    incoming="{\"pauseAck\":1,\"pauseReady\":false}\n";
+    native_playback_tick();assert(native_playback_wake);
+    incoming="{\"pauseAck\":1,\"pauseReady\":true}\n";native_playback_tick();
+    assert(!native_playback_wake&&!native_stream_wake&&!native.pause_deadline);
+    /* Resume then pause again cannot consume a stale first-pause receipt. */
+    native.paused=false;decoder_control(PB_PAUSE,0);native_playback_tick();
+    native.paused=true;decoder_control(PB_PAUSE,1);native_playback_tick();
+    incoming="{\"pauseAck\":1,\"pauseReady\":true}\n";native_playback_tick();
+    assert(native_playback_wake&&native.pause_generation==3);
+    incoming="{\"pauseAck\":3,\"pauseReady\":true}\n";native_playback_tick();
+    assert(!native_playback_wake&&!native.pause_deadline);
+    /* A child launched paused never needs to open PCM to acknowledge. */
+    prepare();native.paused=true;native_playback_tick();
+    assert(native_playback_wake&&strstr(command,"pause 1\npause-confirm 1\n"));
+    incoming="{\"pauseAck\":1,\"pauseReady\":true}\n";native_playback_tick();
+    assert(!native_playback_wake&&!native.pcm4_open);
+    /* Missing acknowledgement has a bounded, owner-reaped failure path. */
+    prepare();native_playback_tick();native.paused=true;decoder_control(PB_PAUSE,1);
+    incoming="{\"pcm4Open\":true,\"idleBefore\":1}\n";native_playback_tick();
+    incoming="{\"pauseAck\":1,\"pauseReady\":true}\n";native_playback_tick();
+    assert(native_playback_wake&&native.pause_deadline&&native.pcm4_open);
+    tick+=PB_CONTROL_TIMEOUT;native_playback_tick();
+    assert(!native.player&&!native.pause_deadline&&!native_playback_wake&&native.decoder_error);
+    assert(!descriptors&&native.start_seek==42000);
+    prepare();native_playback_tick();native.paused=true;decoder_control(PB_PAUSE,1);
+    native_playback_tick();finished=1;native_playback_tick();
+    assert(!native.player&&!native.pause_deadline&&!native_playback_wake);
+}
+static void check_mode_lease(void){
+    const char *claim="{\"pcm4PowerLease\":1,\"modeBefore\":0,\"idleBefore\":1}\n";
+    prepare();native_playback_tick();incoming=claim;native_playback_tick();
+    assert(decoder_mode_lease.active&&decoder_mode_lease.generation==1);
+    native.paused=true;decoder_control(PB_PAUSE,1);
+    incoming="{\"pcm4Open\":true,\"idleBefore\":1}\n";native_playback_tick();
+    assert(!native.pcm4_restore_idle);
+    incoming="{\"pcm4Closed\":true}\n{\"pauseAck\":1,\"pauseReady\":true}\n";
+    native_playback_tick();assert(native_playback_wake&&native.pause_deadline&&decoder_mode_lease.active);
+    incoming="{\"pcm4PowerReleased\":2}\n";native_playback_tick();assert(decoder_mode_lease.active);
+    incoming="{\"pcm4PowerReleased\":1}\n{\"pauseAck\":1,\"pauseReady\":true}\n";
+    native_playback_tick();assert(!decoder_mode_lease.active&&!native_playback_wake);
+    native.paused=false;decoder_control(PB_PAUSE,0);
+    incoming="{\"pcm4PowerLease\":2,\"modeBefore\":0,\"idleBefore\":1}\n{\"pcm4PowerReleased\":1}\n";
+    native_playback_tick();assert(decoder_mode_lease.active&&decoder_mode_lease.generation==2);
+    native_stop_decoder();assert(!decoder_mode_lease.active);
+    /* Reap a child killed between mode mutation and PCM-open. */
+    prepare();native_playback_tick();incoming=claim;native_playback_tick();
+    power_mode_value=1;power_idle_value=0;power_writes=0;finished=1;native_playback_tick();
+    assert(!decoder_mode_lease.active&&power_writes==2&&power_mode_value==0&&power_idle_value==1);
+    /* A competing Sony PCM forbids cleanup, including on a full stop. */
+    prepare();native_playback_tick();incoming=claim;native_playback_tick();
+    power_mode_value=1;power_idle_value=0;power_writes=0;power_ports_closed=false;
+    finished=1;native_playback_tick();
+    assert(decoder_mode_lease.active&&decoder_mode_blocked&&native.decoder_error&&!power_writes);
+    assert(!decoder_launch()&&native_playback_wake);
+    native_stop_audio();assert(decoder_mode_lease.active&&native_playback_wake&&!power_writes);
+    power_ports_closed=true;tick+=DECODER_POWER_RETRY_MS;native_playback_tick();
+    assert(!decoder_mode_lease.active&&!decoder_mode_blocked&&power_writes==2);
+    /* A failed mode restore remains owned; a later successful reconcile clears it. */
+    prepare();native_playback_tick();incoming=claim;native_playback_tick();
+    power_mode_value=1;power_idle_value=0;power_reject=true;finished=1;native_playback_tick();
+    assert(decoder_mode_lease.active&&decoder_mode_blocked&&!decoder_launch());
+    power_reject=false;assert(decoder_power_retry());assert(!decoder_mode_lease.active&&!decoder_mode_blocked);
+    /* Closing the UI cannot indefinitely renew a wake lock. Automatic checks
+     * are rate limited, stop at the deadline, and retain ownership on failure. */
+    prepare();native_playback_tick();incoming=claim;native_playback_tick();
+    power_mode_value=1;power_idle_value=0;power_ports_closed=false;power_writes=0;
+    finished=1;native_playback_tick();native.active=false;
+    int reads=power_inventory_reads;
+    for(int i=0;i<99;i++){tick+=10;native_playback_tick();}
+    assert(power_inventory_reads==reads&&native_playback_wake&&!power_writes);
+    tick+=10;native_playback_tick();assert(power_inventory_reads==reads+1);
+    tick=decoder_power_deadline;native_playback_tick();
+    assert(decoder_mode_lease.active&&decoder_mode_blocked&&!native_playback_wake);
+    reads=power_inventory_reads;
+    tick+=60000;native_playback_tick();native_stop_audio();
+    assert(decoder_mode_lease.active&&!native_playback_wake&&power_inventory_reads==reads);
+    assert(!decoder_launch()&&!power_writes);
+    /* A user retry opens one new finite recovery window and attempts now. */
+    assert(!decoder_power_retry()&&decoder_power_hold());
+    assert(strstr(native.message,"Sony"));
+    power_ports_closed=true;assert(decoder_power_retry());
+    assert(!decoder_mode_lease.active&&!decoder_mode_blocked&&power_writes==2);
+    native_wake(native_should_wake());assert(!native_playback_wake);
+    /* An unleased legacy Open must never restore switch=1 in ULP mode. */
+    prepare();native_playback_tick();incoming="{\"pcm4Open\":true,\"idleBefore\":1}\n";
+    native_playback_tick();power_mode_value=1;power_idle_value=0;
+    unsigned old_restores=restores;finished=1;native_playback_tick();
+    assert(native.pcm4_restore_idle&&decoder_mode_blocked&&restores==old_restores);
+    tick=decoder_power_deadline;native_playback_tick();
+    assert(!native_playback_wake&&!decoder_launch());
+    power_mode_value=0;power_idle_value=1;assert(decoder_power_retry());
+    assert(!native.pcm4_restore_idle&&!decoder_mode_blocked&&restores==old_restores+1);
+}
 int main(void){
     native.queue=cJSON_Parse("[{\"id\":\"7\"},{\"id\":\"8\"}]");assert(native.queue);
+    check_pcm_power();
+    prepare();native_playback_tick();
+    incoming="{\"pcm4Open\":true,\"idleBefore\":1}\n";native_playback_tick();
+    assert(native.pcm4_open&&native.pcm4_restore_idle);
+    incoming="{\"pcm4Closed\":true}\n";native_playback_tick();
+    assert(!native.pcm4_open&&!native.pcm4_restore_idle);
+    incoming="{\"pcm4Open\":true,\"idleBefore\":0}\n";native_playback_tick();
+    native_stop_decoder();assert(!restores&&!native.pcm4_open);
+    prepare();native_playback_tick();
+    incoming="{\"pcm4Open\":true,\"idleBefore\":1}\n{\"jackLost\":true}\n{\"ended\":true,\"error\":true}\n";
+    finished=1;native_playback_tick();
+    assert(restores==1&&!native.pcm4_open&&!advances&&native.start_seek==42000);
+    assert(native.decoder_error&&!strcmp(native.message,"请插入耳机"));
+    prepare();native_playback_tick();assert(!native.jack_lost);
+    incoming="{\"pcm4Open\":true,\"idleBefore\":1}\n{\"pcm4Stalled\":true}\n{\"pcm4Closed\":true}\n{\"ended\":true,\"error\":true}\n";
+    finished=1;native_playback_tick();
+    assert(native.decoder_error&&!advances&&native.start_seek==42000&&!native.pcm4_open);
+    assert(strstr(native.message,"有线音频")&&restores==1);
+    prepare();native_playback_tick();assert(!native.pcm4_stalled);
+    incoming="{\"pcm4Open\":true,\"idleBefore\":1}\n";native_playback_tick();
+    incoming="{\"pcm4Closed\":true}\n{\"elapsed\":666,\"ended\":true}\n";
+    native_stop_decoder();assert(restores==1&&native.elapsed==42000&&!native.ended);
+    prepare();native_playback_tick();
+    incoming="{\"pcm4Open\":true,\"idleBefore\":1}\n";
+    native_stop_decoder();assert(restores==2&&!native.pcm4_open);
     for(int i=1;i<=5;i++){
         prepare();fault=i;native_playback_tick();
         assert(!descriptors&&!native.player&&native.player_in==-1&&native.player_out==-1);
@@ -156,17 +347,21 @@ int main(void){
     assert(!native.pipe_error_at);
     prepare();native_playback_tick();decoder_control(PB_PAUSE,1);native.paused=true;
     sink_blocked=1;native_playback_tick();assert(native_playback_wake);
-    sink_blocked=0;native_playback_tick();assert(!native_playback_wake&&!native_stream_wake);
+    sink_blocked=0;native_playback_tick();assert(native_playback_wake);
+    incoming="{\"pauseAck\":1,\"pauseReady\":true}\n";native_playback_tick();
+    assert(!native_playback_wake&&!native_stream_wake);
     prepare();native_playback_tick();native_suspend_output();
     native.jobs[0].pid=45;tick+=60001;native_playback_tick();
     assert(!native.output_resume&&!native_playback_wake&&native_phase()==PB_FAILED);
     native.jobs[0].pid=0;
+    check_pause_confirmation();
+    check_mode_lease();
     for(int i=0;i<10000;i++){
         prepare();native_playback_tick();assert(descriptors==2);
         native_suspend_output();assert(!descriptors&&native.output_resume);
     }
     native_stop_audio();assert(!strcmp(native_phase_name(),"idle")&&!descriptors);
     cJSON_Delete(native.queue);
-    puts("PASS: allocation failures, malformed path, retry, handoff, EOF race, deadlines, 10000 switches");
+    puts("PASS: PCM power and trace, allocation failures, malformed path, retry, handoff, EOF race, deadlines, 10000 switches");
     return 0;
 }

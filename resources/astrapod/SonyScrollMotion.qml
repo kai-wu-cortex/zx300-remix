@@ -21,6 +21,7 @@ Item {
     property var pending: []
     property bool settling: false
     property bool pageMotionEnabled: false
+    property bool preserveNativePageMotion: false
     property int transformSyncs: 0
     property bool restoring: false
     // Compiled once with this addon; no QML parser work on page discovery.
@@ -28,8 +29,11 @@ Item {
     // Qt 5.3 Animator may retain its render-node endpoint after Sony's
     // finishedAnimation handler re-centres the logical grid. In the next
     // event turn invalidate the transform, keeping the exact coordinates.
+    function requestTransformSync() {
+        if(!preserveNativePageMotion && !pageMotionEnabled)syncTransformLater.restart();
+    }
     function syncTransform() {
-        if(!pageGrid)return;
+        if(!pageGrid || preserveNativePageMotion)return;
         var px=pageGrid.x,py=pageGrid.y;
         restoring=true;
         pageGrid.x=px+0.01;pageGrid.y=py+0.01;
@@ -40,8 +44,8 @@ Item {
     property int scanCount: 0
     property int maxSliceMs: 0
     function defer() { if(restoring)return;settling=true; quiet.restart(); }
-    Connections { target: motion.pageGrid; onXChanged: motion.defer(); onYChanged: motion.defer(); onHeightChanged: {motion.defer();if(!motion.pageMotionEnabled)syncTransformLater.restart();} onChildrenChanged: motion.refresh(); }
-    Connections { target: motion.touchGrid; onPressedChanged: motion.defer(); onFinishedAnimation: {motion.defer();if(!motion.pageMotionEnabled)syncTransformLater.restart();} }
+    Connections { target: motion.pageGrid; onXChanged: motion.defer(); onYChanged: motion.defer(); onHeightChanged: {motion.defer();motion.requestTransformSync();} onChildrenChanged: motion.refresh(); }
+    Connections { target: motion.touchGrid; onPressedChanged: motion.defer(); onFinishedAnimation: {motion.defer();motion.requestTransformSync();} }
     Timer {id:quiet; interval:250; onTriggered:{motion.settling=false;motion.resume();}}
     Component {
         id: pageWatcher
@@ -210,7 +214,7 @@ Item {
     }
     function refresh(){
         if(!pageGrid)return;
-        if(!watchers.length)syncTransformLater.restart();
+        if(!watchers.length)requestTransformSync();
         var children=pageGrid.children;
         for(var i=0;i<children.length;i++){
             var loader=children[i];

@@ -1,0 +1,194 @@
+/* SPDX-License-Identifier: MIT. Run in a fresh temp directory. */
+#define _GNU_SOURCE
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <dirent.h>
+#include "cJSON.h"
+#ifdef _WIN32
+#include <windows.h>
+#define O_NOFOLLOW 0
+#define O_CLOEXEC 0
+#define rename(x,y) (!MoveFileExA((x),(y),MOVEFILE_REPLACE_EXISTING))
+#else
+#define O_BINARY 0
+#endif
+#define OFFLINE "."
+#define NROOT "."
+static unsigned reads;
+static char long_title[2401];
+static bool fail_reader;
+static uint64_t now(void){static unsigned t=123456;return ++t;}
+static bool cache_id(const char*s){size_t n=strlen(s);return n&&n<=18&&strspn(s,"0123456789")==n;}
+static bool cache_filename(const char*name,const char*suffix,char*id){size_t n=strlen(name),z=strlen(suffix);if(n<=z||n-z>18||strcmp(name+n-z,suffix))return false;memcpy(id,name,n-z);id[n-z]=0;return cache_id(id);}
+static const char*nstr(const cJSON*j,const char*k){cJSON*v=cJSON_GetObjectItemCaseSensitive(j,k);return cJSON_IsString(v)?v->valuestring:"";}
+static int nint(cJSON*j,const char*k){cJSON*v=cJSON_GetObjectItemCaseSensitive(j,k);return cJSON_IsNumber(v)?v->valueint:0;}
+static bool media_cover(const char *id){return !!(atoi(id)%2);}
+static cJSON *cache_metadata(const char*id){
+ reads++;
+ if(fail_reader&&reads==300){errno=ENOMEM;return NULL;}
+ if(!strcmp(id,"999999"))return NULL;
+ cJSON *j=cJSON_CreateObject();
+ cJSON_AddStringToObject(j,"id",id);
+ cJSON_AddStringToObject(j,"name",*long_title?long_title:"Long title / 长歌名");
+ cJSON_AddStringToObject(j,"artist","Artist");
+ cJSON_AddNumberToObject(j,"duration",54321);
+ cJSON_AddNumberToObject(j,"bytes",123);
+ cJSON *q=cJSON_AddObjectToObject(j,"quality");
+ cJSON_AddStringToObject(q,"level","lossless");
+ cJSON_AddStringToObject(q,"format","flac");
+ return j;
+}
+static void touch_id(unsigned i){
+ char p[32];snprintf(p,sizeof(p),"%06u.json",i);
+ FILE *f=fopen(p,"w");assert(f);assert(!fclose(f));
+}
+/* A minimal playback owner checks that catalog windows never own the full list. */
+static struct {cJSON *queue;int index;} native;
+static void native_stop_audio(void){}
+static void native_drop_prefetch(void){}
+#include "cache_catalog.h"
+int main(void){
+ cJSON *empty=catalog_build();assert(empty&&nint(empty,"total")==0&&!reads);
+ char start[72];snprintf(start,sizeof(start),"%s/0/8",nstr(empty,"catalog"));
+ assert(!catalog_get(start));cJSON_Delete(empty);
+ for(int i=236;i>=0;i--)touch_id(i);
+ touch_id(999999);
+ cJSON *r=catalog_build();assert(r&&nint(r,"total")==237&&reads==238);
+ assert(!cJSON_GetObjectItem(r,"items")&&nint(r,"bytes")==237*123);
+ char token[40],path[70];
+ snprintf(token,sizeof(token),"%s",nstr(r,"catalog"));assert(*token);
+ char *summary=cJSON_PrintUnformatted(r);assert(summary&&strlen(summary)<128);
+ size_t resident=strlen(summary);free(summary);
+ unsigned received=0,chunks=0;
+ while(received<237){
+  snprintf(path,sizeof(path),"%s/%u",token,received);
+  char *data=catalog_get(path);assert(data&&strlen(data)<33000);
+  cJSON *page=cJSON_Parse(data);free(data);assert(page&&(unsigned)nint(page,"offset")==received);
+  cJSON *items=cJSON_GetObjectItem(page,"items"),*song;
+  assert(cJSON_GetArraySize(items)>0&&cJSON_GetArraySize(items)<=32);
+  cJSON_ArrayForEach(song,items){
+   char id[32];snprintf(id,sizeof(id),"%06u",received);
+   assert(!strcmp(nstr(song,"id"),id)&&!strcmp(nstr(song,"artist"),"Artist"));
+   assert(cJSON_IsTrue(cJSON_GetObjectItem(song,"artLocal"))==(received%2));
+   assert(!strcmp(nstr(cJSON_GetObjectItem(song,"quality"),"level"),"lossless"));
+   received++;
+  }
+  cJSON_Delete(page);chunks++;
+ }
+ assert(received==237&&reads==238);
+ snprintf(path,sizeof(path),"%s/237",token);assert(!catalog_get(path));
+ assert(!catalog_get("0/0")&&!catalog_get("../foo/0")&&!catalog_get("/0"));
+ /* Legacy clients omit count. A viewport can instead ask for 1..32 rows. */
+ const char *bad[]={"0/","0/0","0/33","0/9999999999","0//1","0/1/2","0/01",
+                    "0/-1","0/+1","0/8x","0/8/","0/ 2","/3","2x/8","237/1"};
+ for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++){
+  snprintf(path,sizeof(path),"%s/%s",token,bad[i]);assert(!catalog_get(path));
+ }
+ for(unsigned i=1;i<=32;i++){
+  snprintf(path,sizeof(path),"%s/109/%u",token,i);
+  char *raw=catalog_get(path);assert(raw);
+  cJSON *part=cJSON_Parse(raw);free(raw);
+  cJSON *list=cJSON_GetObjectItem(part,"items");
+  assert(nint(part,"offset")==109&&nint(part,"total")==237);
+  assert(cJSON_GetArraySize(list)==(int)i);
+  assert(!strcmp(nstr(cJSON_GetArrayItem(list,0),"id"),"000109"));cJSON_Delete(part);
+ }
+ snprintf(path,sizeof(path),"%s/236/8",token);
+ char *tail=catalog_get(path);assert(tail);
+ cJSON *last=cJSON_Parse(tail);free(tail);
+ assert(cJSON_GetArraySize(cJSON_GetObjectItem(last,"items"))==1);cJSON_Delete(last);
+ assert(reads==238);
+ snprintf(path,sizeof(path),"%s/-1",token);assert(!catalog_get(path));
+ assert(!catalog_bind(token,28,"000027"));
+ assert(!catalog_bind(token,238,"000238"));
+ assert(catalog_bind(token,0,"000000"));
+ for(int i=0;i<237;i++){
+  if(i){assert(native.index+1<cJSON_GetArraySize(native.queue));native.index++;catalog_slide();}
+  assert(catalog.base+native.index==i&&cJSON_GetArraySize(native.queue)<=7);
+  assert(atoi(nstr(cJSON_GetArrayItem(native.queue,native.index),"id"))==i);
+ }
+ assert(native.index+1==cJSON_GetArraySize(native.queue));
+ for(int i=235;i>=0;i--){
+  assert(native.index>0);native.index--;catalog_slide();
+  assert(catalog.base+native.index==i);
+ }
+ assert(catalog_bind(token,120,"000120")&&reads==238);
+ assert(!unlink("000010.json"));
+ cJSON *next=catalog_build();assert(next&&nint(next,"total")==236);
+ snprintf(path,sizeof(path),"%s/0",token);assert(!catalog_get(path));
+ assert(!catalog_bind(token,120,"000120"));
+ catalog_refresh(nstr(next,"catalog"));
+ assert(catalog.base+native.index==119);
+ assert(!strcmp(nstr(cJSON_GetArrayItem(native.queue,native.index),"id"),"000120"));
+ assert(reads==475);
+ /* A worker can publish before the parent reaps it. Reaching the last
+  * queue item in this interval must keep the same song and future rows. */
+ assert(!unlink("000011.json"));
+ memset(long_title,'a',sizeof(long_title)-1);
+ cJSON *fresh=catalog_build();assert(fresh&&nint(fresh,"total")==235);
+ native.index+=3;
+ catalog_slide();
+ assert(catalog.file.count==235&&catalog.base+native.index==121);
+ assert(!strcmp(nstr(cJSON_GetArrayItem(native.queue,native.index),"id"),"000123"));
+ assert(native.index+1<cJSON_GetArraySize(native.queue));
+ assert(!catalog_bind(nstr(next,"catalog"),122,"000123"));
+ /* An unusually long title can hit the byte limit before the row limit. */
+ snprintf(path,sizeof(path),"%s/0",nstr(fresh,"catalog"));
+ char *data=catalog_get(path);assert(data&&strlen(data)<33000);
+ cJSON *page=cJSON_Parse(data);free(data);assert(page);
+ int count=cJSON_GetArraySize(cJSON_GetObjectItem(page,"items"));assert(count>0&&count<32);
+ cJSON_Delete(page);
+ snprintf(path,sizeof(path),"%s/%d",nstr(fresh,"catalog"),count);
+ data=catalog_get(path);assert(data);
+ page=cJSON_Parse(data);free(data);assert(page&&nint(page,"offset")==count);
+ cJSON_Delete(page);
+ /* More than two sorted runs, an incomplete final run and an invalid record.
+  * A failed refresh must leave the currently playing snapshot readable. */
+ long_title[0]=0;
+ touch_id(10);touch_id(11);
+ for(unsigned i=237;i<3121;i++)touch_id(i);
+ reads=0;fail_reader=true;
+ assert(!catalog_build()&&reads==300);
+ assert(access(CATALOG_PATH ".part",F_OK)&&access(CATALOG_PATH ".sort",F_OK));
+ snprintf(path,sizeof(path),"%s/234/8",nstr(fresh,"catalog"));
+ data=catalog_get(path);assert(data);free(data);
+ reads=0;fail_reader=false;
+ /* An interrupted writer may leave stale scratch data. */
+ FILE *aborted=fopen(CATALOG_PATH ".part","wb");assert(aborted);
+ assert(fputs("interrupted",aborted)>=0&&!fclose(aborted));
+ cJSON *large=catalog_build();assert(large&&nint(large,"total")==3121&&reads==3122);
+ assert(access(CATALOG_PATH ".part",F_OK)&&access(CATALOG_PATH ".sort",F_OK));
+ const char *generation=nstr(large,"catalog");
+ catalog_refresh(generation);
+ assert(catalog.file.count==3121&&catalog.base+native.index==123);
+ assert(catalog_bind(generation,3120,"003120")&&cJSON_GetArraySize(native.queue)<=7);
+ for(unsigned i=0;i<3121;i+=8){
+  snprintf(path,sizeof(path),"%s/%u/8",generation,i);
+  data=catalog_get(path);assert(data);page=cJSON_Parse(data);free(data);
+  assert(page&&nint(page,"offset")==(int)i&&nint(page,"total")==3121);
+  cJSON *items=cJSON_GetObjectItem(page,"items");
+  int take=i+8>3121?(int)(3121-i):8;
+  assert(cJSON_GetArraySize(items)==take);
+  for(int j=0;j<take;j++){
+   char want[24];snprintf(want,sizeof(want),"%06u",i+j);
+   assert(!strcmp(nstr(cJSON_GetArrayItem(items,j),"id"),want));
+  }
+  cJSON_Delete(page);
+ }
+ assert(reads==3122);cJSON_Delete(large);cJSON_Delete(fresh);
+ puts("3121 rows in 8-row windows, ordered merge, late playback and failed refresh passed.");
+ cJSON_Delete(next);cJSON_Delete(r);cJSON_Delete(native.queue);native.queue=NULL;
+ printf("237 cached songs loaded once in %u chunks. Compact status %zu bytes. Forward, reverse, stale requests and deletion passed.\n",chunks,resident);
+ return 0;
+}

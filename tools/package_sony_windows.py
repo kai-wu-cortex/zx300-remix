@@ -40,6 +40,31 @@ def check_route(metadata,*,bridge_protocol=None):
     if metadata.get('schema')!=1 or metadata.get('route')!='self-contained-native' or metadata.get('completion')!='RXR1' or metadata.get('stock_first_install') is not False:
         raise ValueError('Unsupported official-shell firmware route')
 
+def previous_defines(metadata,profile):
+    """A retained UPG is admissible only through a verified release handoff.
+
+    The legacy superseded field alone is not proof of a completed predecessor.
+    RemixDev is the existing host staging namespace, outside HISTORY_NATIVE;
+    do not create or modify an RX transaction to make the history check pass.
+    """
+    if not profile or profile.get('release') is None:return {}
+    from remix_release import request_name,evidence,digest,transition
+    transition(profile)
+    if any(profile.get(k)!=metadata.get(k) for k in ('id','model_id','usb_serial_sha256')):
+        raise ValueError('Previous handoff is not bound to this package/device')
+    prior=profile['release']['prior']
+    if metadata.get('superseded_upg_sha256') not in (None,'',prior['upg']):
+        raise ValueError('Conflicting superseded UPG binding')
+    proof=evidence(profile)
+    result={'RX_REQUEST_FILE':'L'+json.dumps(request_name(profile)),
+            'RX_PREVIOUS':'L"RX'+prior['id']+'"',
+            'RX_PREVIOUS_ARCHIVE':'L"RemixDev-'+profile['id']+'"',
+            'RX_SUPERSEDED_SHA':json.dumps(prior['upg'])}
+    for key,item in [('RX_PREV_RESULT','result.txt'),('RX_PREV_REQUEST','request.txt'),
+                     ('RX_PREV_STATE','state'),('RX_PREV_POLICY','system-backup-policy')]:
+        result[key]=json.dumps(digest(proof[item]))
+    return result
+
 def build_bridge(zig,output,metadata,scsi,hashes,*,system_exports,skip_system=False,retry_request_sha=None,profile=None):
     from package_native_windows import SCSI_SHA
     from native_pe import check
@@ -58,14 +83,10 @@ def build_bridge(zig,output,metadata,scsi,hashes,*,system_exports,skip_system=Fa
                  'RX_NEED_FULL':str(metadata['space_full_bytes'])+'ULL',
                  'RX_SONY_SKIP':'1' if skip_system else '0',
                  'RX_SONY_FILES':','.join('{L'+json.dumps(n.replace('/','\\'))+','+json.dumps(h)+'}' for n,h in sorted(hashes.items()))}
-        if profile and profile.get('release'):
-            from remix_release import request_name,evidence,digest
+        previous=previous_defines(metadata,profile)
+        if previous:
             if retry_request_sha:raise ValueError('A chained release cannot reuse a legacy retry request')
-            defines['RX_REQUEST_FILE']='L'+json.dumps(request_name(profile))
-            previous=profile['release']['prior']['id']
-            defines['RX_PREVIOUS']='L"RX'+previous+'"'
-            for key,item in [('RX_PREV_RESULT','result.txt'),('RX_PREV_REQUEST','request.txt')]:
-                defines[key]=json.dumps(digest(evidence(profile)[item]))
+            defines.update(previous)
         if retry_request_sha:
             if not isinstance(retry_request_sha,str) or len(retry_request_sha)!=64 or any(c not in '0123456789abcdef' for c in retry_request_sha):raise ValueError('Invalid retained request SHA256')
             defines['RX_RETRY_BEFORE_TRANSFER']='1'

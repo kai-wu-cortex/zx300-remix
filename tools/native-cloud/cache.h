@@ -140,6 +140,8 @@ static void cache_import_legacy(void){
    cache_commit(fd,j,st.st_size);cJSON_Delete(j);}close(fd);
  }closedir(d);
 }
+#ifndef NETEASE_KEEP_SONGS
+/* The independent Music+ client still speaks the original paged protocol. */
 static int cache_sort(const void*a,const void*b){return strcmp(*(const char*const*)a,*(const char*const*)b);}
 static cJSON*cache_catalog(unsigned offset){
  cJSON*result=cJSON_CreateObject(),*rows=cJSON_AddArrayToObject(result,"items");unsigned count=0,total=0;double bytes=0;char**ids=NULL;
@@ -149,6 +151,7 @@ static cJSON*cache_catalog(unsigned offset){
   if(total>=offset&&total<offset+20)cJSON_AddItemToArray(rows,j);else cJSON_Delete(j);total++;
  }free(ids);cJSON_AddNumberToObject(result,"offset",offset);cJSON_AddNumberToObject(result,"total",total);cJSON_AddNumberToObject(result,"bytes",bytes);return result;
 }
+#endif
 static bool cache_owned_name(const char*n,bool offline){
  char id[24];if(cache_filename(n,".mp3",id)||cache_filename(n,".mp3.state",id)||cache_filename(n,".mp3.state.next",id)||cache_filename(n,".md5",id))return true;
  if(offline){if(cache_filename(n,".json",id))return true;const char*p=strstr(n,".part.");if(p&&p>n&&(size_t)(p-n)<=24){char base[32];memcpy(base,n,p-n);base[p-n]=0;if(cache_id(base)||cache_filename(base,".json",id)||cache_filename(base,".state",id))return p[6]&&strspn(p+6,"0123456789")==strlen(p+6);}return false;}

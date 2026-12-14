@@ -262,7 +262,9 @@ static int emit(cJSON *j) {
 static int save_text(const char *id,const char *ext,const char *text) {
     char path[256],tmp[256];snprintf(path,sizeof(path),CACHE "/%s.%s",id,ext);
     snprintf(tmp,sizeof(tmp),CACHE "/%s.%s.new",id,ext);
-    FILE *f=fopen(tmp,"wb");if(!f)return 0;
+    int fd=open(tmp,O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_NONBLOCK,0600);
+    if(fd<0)return 0;
+    FILE *f=fdopen(fd,"wb");if(!f){close(fd);return 0;}
     int ok=fwrite(text,1,strlen(text),f)==strlen(text);
     if(fflush(f)||fsync(fileno(f)))ok=0;
     if(fclose(f))ok=0;
@@ -303,25 +305,19 @@ static int search_rows(cJSON *j) {
     return song_rows(cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(j,"result"),"songs"));
 }
 #include "cloud_account.inc"
-static int cover_bytes(const unsigned char *data,size_t n) {
-    return (n>=4 && data[0]==0xff && data[1]==0xd8 && data[n-2]==0xff && data[n-1]==0xd9) ||
-        (n>=24 && !memcmp(data,"\211PNG\r\n\032\n",8) && !memcmp(data+n-8,"IEND",4));
-}
+#include "../native-cloud/artwork_file.h"
 static const char *cover_url(cJSON *song) {
     const char *s=str(cJSON_GetObjectItemCaseSensitive(song,"al"),"picUrl");
     return s&&*s?s:str(cJSON_GetObjectItemCaseSensitive(song,"album"),"picUrl");
 }
 static int artwork(const char *id) {
     char path[256],buf[16384];snprintf(path,sizeof(path),CACHE "/%s.jpg",id);
-    int fd=open(path,O_RDONLY|O_NOFOLLOW);struct stat st;
-    if(fd>=0){
-        if(!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_size>=4&&st.st_size<=1048576){
-            unsigned char *data=malloc(st.st_size);
-            int valid=data&&read(fd,data,st.st_size)==st.st_size&&cover_bytes(data,st.st_size);
-            free(data);if(valid){close(fd);puts(path);return 1;}
-        }close(fd);
-    }
-    snprintf(path,sizeof(path),CACHE "/%s.json",id);FILE *f=fopen(path,"rb");size_t n=0;
+    int fd=artwork_open(path,NULL,NULL);
+    if(fd>=0){close(fd);puts(path);return 1;}
+    snprintf(path,sizeof(path),CACHE "/%s.json",id);
+    fd=open(path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    FILE *f=fd>=0?fdopen(fd,"rb"):NULL;size_t n=0;
+    if(!f&&fd>=0)close(fd);
     if(f){n=fread(buf,1,sizeof(buf)-1,f);fclose(f);}buf[n]=0;
     cJSON *j=cJSON_Parse(buf),*detail=NULL;
     const char *src=cover_url(j);
@@ -332,13 +328,19 @@ static int artwork(const char *id) {
     if(!src||!u||curl_url_set(u,CURLUPART_URL,src,0)||curl_url_get(u,CURLUPART_HOST,&host,0))goto done;
     size_t hn=strlen(host);if(hn<=14||strcmp(host+hn-14,".music.126.net"))goto done;
     if(curl_url_set(u,CURLUPART_SCHEME,"https",0)||curl_url_set(u,CURLUPART_QUERY,"param=480y480",0)||curl_url_get(u,CURLUPART_URL,&url,0))goto done;
-    struct sink s={.max=1024*1024};
-    if(fetch(url,&s,20)&&cover_bytes((unsigned char*)s.data,s.size)){
-        char tmp[256];snprintf(path,sizeof(path),CACHE "/%s.jpg",id);snprintf(tmp,sizeof(tmp),CACHE "/%s.jpg.new",id);
-        int out=open(tmp,O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW,0600);
-        f=out>=0?fdopen(out,"wb"):NULL;if(!f&&out>=0)close(out);
-        if(f){ok=fwrite(s.data,1,s.size,f)==s.size;if(fclose(f))ok=0;if(ok&&rename(tmp,path))ok=0;if(!ok)unlink(tmp);}
-    }free(s.data);
+    /* Stream the response directly to scratch. Reject partial files before
+     * publishing, without growing a second whole-image buffer in the worker. */
+    char tmp[256];snprintf(path,sizeof(path),CACHE "/%s.jpg",id);snprintf(tmp,sizeof(tmp),CACHE "/%s.jpg.new",id);
+    int out=open(tmp,O_RDWR|O_CREAT|O_TRUNC|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0600);
+    if(out<0)goto done;
+    f=fdopen(out,"w+b");
+    if(!f){close(out);unlink(tmp);goto done;}
+    struct sink s={.max=CLOUD_ART_MAX,.file=f};
+    size_t stored=0;
+    ok=fetch(url,&s,20)&&!fflush(f)&&artwork_info(out,&stored,NULL)&&stored==s.size;
+    if(fclose(f))ok=0;
+    if(ok&&rename(tmp,path))ok=0;
+    if(!ok)unlink(tmp);
 done:
     curl_free(host);curl_free(url);curl_url_cleanup(u);cJSON_Delete(detail);cJSON_Delete(j);return ok;
 }
@@ -476,7 +478,7 @@ int main(int argc,char **argv) {
         char url[256];snprintf(url,sizeof(url),"https://music.163.com/api/song/lyric?id=%s&lv=-1&kv=-1&tv=-1",argv[2]);
         cJSON *j=json_get(url);if(j){
             if(ui_mode){const char *lrc=str(cJSON_GetObjectItemCaseSensitive(j,"lrc"),"lyric");
-                if(lrc&&strlen(lrc)<64000){ok=save_text(argv[2],"lrc",lrc);if(ok)puts(lrc);}else {err="no_lyrics";ok=0;}}
+                if(lrc&&strlen(lrc)<64000&&lrc[strspn(lrc," \r\n\t")]){ok=save_text(argv[2],"lrc",lrc);if(ok)puts(lrc);}else {err="no_lyrics";ok=0;}}
             else ok=emit(j);
             cJSON_Delete(j);
         }

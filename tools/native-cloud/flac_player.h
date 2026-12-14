@@ -22,20 +22,36 @@ static void flac_filter_init(struct flac_filter*f,unsigned rate){
 static void flac_filter_frame(struct flac_filter*f,int32_t*stereo){
  for(int ch=0;ch<2;ch++){f->samples[ch][f->at]=stereo[ch];double v=0;for(unsigned j=0;j<32;j++)v+=f->coeff[j]*f->samples[ch][(f->at+32-j)%32];stereo[ch]=flac_clip(v);}f->at=(f->at+1)%32;
 }
-struct flac_controls {bool paused,seek_pending,opening;long seek_ms;char line[256];size_t used;};
+struct flac_controls {bool paused,seek_pending,opening,resume_pending;uint64_t submitted,resume_frame;unsigned rate;long seek_ms;char line[256];size_t used;};
 static int flac_commands(void*opaque){
  struct flac_controls*c=opaque;char ch;
  while(read(0,&ch,1)==1){
   if(ch=='\n'){c->line[c->used]=0;c->used=0;long n;
    if(!strcmp(c->line,"stop")){stopping=1;break;}
-   if(sscanf(c->line,"pause %ld",&n)==1){c->paused=n!=0;wired_drop();if(bluetooth)bt_close();}
+   if(sscanf(c->line,"pause %ld",&n)==1){
+    if(n&&!c->paused&&pcm&&c->rate&&!c->seek_pending){
+     c->resume_frame=wired_played(c->submitted);
+     c->resume_pending=c->resume_frame<c->submitted;
+    }
+    c->paused=n!=0;
+    if(c->paused){wired_drop();if(bluetooth)bt_close();}
+    else if(c->resume_pending){
+     c->seek_ms=(long)(c->resume_frame*1000/c->rate);
+     c->seek_pending=true;c->resume_pending=false;
+    }
+   }
+   else if(player_pause_confirm(c->line,c->paused)){}
    else if(sscanf(c->line,"volume %ld",&n)==1&&n>=0&&n<=120)player_volume((int)n);
-   else if(sscanf(c->line,"seek %ld",&n)==1&&n>=0&&n<=86400000){c->seek_ms=n;c->seek_pending=true;wired_drop();if(bluetooth)bt_close();}
+   else if(sscanf(c->line,"seek %ld",&n)==1&&n>=0&&n<=86400000){c->resume_pending=false;c->seek_ms=n;c->seek_pending=true;wired_drop();if(bluetooth)bt_close();}
   }else if(c->used<sizeof(c->line)-1)c->line[c->used++]=ch;else{stopping=1;break;}
  }
  return !stopping&&(!c->seek_pending||c->opening);
 }
-static void flac_buffer_event(void*context,bool buffering){(void)context;printf("{\"buffering\":%s}\n",buffering?"true":"false");}
+static void flac_buffer_event(void*context,bool buffering){
+ (void)context;
+ if(buffering&&wired_refill()<0){mixer_error=true;stopping=1;return;}
+ printf("{\"buffering\":%s}\n",buffering?"true":"false");
+}
 static int play_flac(int fd,const char*path){
  unsigned long bytes=0,total=0;if(available(path,&bytes,&total)<0)return 1;
  struct flac_controls controls={0};
@@ -55,9 +71,10 @@ static int play_flac(int fd,const char*path){
  }
  input.refill=lead;
  if(initial_seek&&!controls.seek_pending){controls.seek_ms=initial_seek;controls.seek_pending=true;}
- bool ranged_seek=false;
+ bool ranged_seek=false;controls.rate=rate;
  int32_t decoded[512*8],stereo[512*2];int16_t wire[3072*2];struct pcm_resampler rs={0};struct flac_filter filter;flac_filter_init(&filter,rate);
  while(!stopping){
+  controls.submitted=samples;
   flac_commands(&controls);
   if(controls.seek_pending){
    az_epoch++;
@@ -77,7 +94,8 @@ static int play_flac(int fd,const char*path){
    input.refill=lead;memset(&rs,0,sizeof(rs));flac_filter_init(&filter,rate);
   }
   if(stopping)break;uint64_t t=clock_ms();
-  if(t-last>=250){printf("{\"elapsed\":%llu,\"paused\":%s,\"volume\":%d,\"rate\":%u,\"sourceRate\":%u,\"sourceBits\":%u,\"sourceChannels\":%u,\"outputBits\":%u}\n",(unsigned long long)((seek_frame>samples?seek_frame:samples)*1000/rate),controls.paused?"true":"false",volume,bluetooth?48000:rate,rate,bits,channels,bluetooth?16:32);
+  if(t-last>=250){uint64_t played=controls.resume_pending?controls.resume_frame:wired_played(samples);
+   printf("{\"elapsed\":%llu,\"paused\":%s,\"volume\":%d,\"rate\":%u,\"sourceRate\":%u,\"sourceBits\":%u,\"sourceChannels\":%u,\"outputBits\":%u}\n",(unsigned long long)((seek_frame>played?seek_frame:played)*1000/rate),controls.paused?"true":"false",volume,bluetooth?48000:rate,rate,bits,channels,bluetooth?16:32);
    struct stream_ranges map;bool tail=ranges_load(path,total,&map)==1&&ranges_end(&map,input.pos)==total;printf("{\"tailReady\":%s}\n",tail?"true":"false");last=t;}
   if(controls.paused){usleep(10000);continue;}
   unsigned frames=(unsigned)drflac_read_pcm_frames_s32(f,512,decoded);
@@ -96,12 +114,11 @@ static int play_flac(int fd,const char*path){
    if(bt_fd<0&&(pan_bluetooth?pan_bt_open():bt_open(48000))<0){puts("{\"transportError\":true}");failed=1;break;}
    for(unsigned i=0;i<count/2;){unsigned n=count/2-i;if(n>512)n=512;int done=pan_bluetooth?pan_bt_write(wire+i*2,n,2,48000,volume):bt_write(wire+i*2,n,2,48000,volume);if(done<0){puts("{\"transportError\":true}");failed=1;break;}i+=done;}if(failed)break;
   }else{
-   if(!pcm){if(route()<0||open_pcm_format(rate,2,SND_PCM_FORMAT_S32_LE)<0){puts("{\"formatError\":true}");failed=1;break;}}
-   if(snd_pcm_state(pcm)==SND_PCM_STATE_SETUP)wired_acquire();
-   if(wired_write(stereo,frames)<0){failed=1;break;}
+   if(!pcm){if(open_pcm_format(rate,SND_PCM_FORMAT_S32_LE)<0){puts("{\"formatError\":true}");failed=1;break;}}
+   if(wired_submit(stereo,frames)<0){failed=1;break;}
   }
   samples+=frames;
  }
- if(pcm&&!stopping&&!failed){uint64_t deadline=clock_ms()+500;while(!stopping&&clock_ms()<deadline){int r=snd_pcm_drain(pcm);if(r!=-EAGAIN)break;usleep(10000);}}
+ if(!stopping&&!failed&&wired_finish()<0)failed=1;
  flac_buffering(&input,false);drflac_close(f);return failed;
 }

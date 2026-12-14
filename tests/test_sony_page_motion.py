@@ -1,0 +1,104 @@
+"""Exercise the generated script or a trusted local --bundle in a Qt scene."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# Use the reported Y distance and a representative 96 ms native duration.
+# The old bridge redirected the target and imposed round(90 + 0.35 * 373.1357) = 221 ms.
+SCENE = """
+import QtQuick 2.3
+import QtTest 1.0
+Item {
+ id:scene;width:480;height:800
+ Item {id:swipeItem;Item {Item {
+  id:grid;width:480;height:800
+  property int writes:0
+  onXChanged:writes++
+  onYChanged:writes++
+ }}}
+ Item {
+  Item {id:touch;objectName:"SwipeGrid";property bool pressed:false;signal finishedAnimation()}
+  XAnimator {id:ax;target:grid;from:-480;to:0;duration:123}
+  YAnimator {id:ay;target:grid;from:-373.1357098;to:0;duration:96}
+ }
+ function deliver(){
+  var tag="fixture",viewstyle=null,launchUrl="",wiliUrl="";
+  /* inject */
+ }
+ TestCase {
+  name:"NativePageMotion";when:windowShown
+  function checkStock(){
+   compare(ay.duration,96,"Y target: "+ay.target.objectName+", X target: "+ax.target.objectName);
+   compare(ax.duration,123);
+   compare(ay.target,grid);compare(ax.target,grid);
+   compare(grid.writes,0);
+  }
+  function test_native_animators(){
+   compare(scene.deliver(),"ZX300_CLOUD_READY_fixture");
+   var motion=findChild(scene,"ZX300SonyScrollMotion");
+   verify(!!motion);compare(motion.pageGrid,grid);compare(motion.touchGrid,touch);
+   wait(40);checkStock();
+   grid.height++;touch.finishedAnimation();wait(40);checkStock();
+   ay.start();wait(30);ay.stop();wait(50);
+   grid.writes=0;touch.finishedAnimation();wait(50);checkStock();
+   motion.destroy();wait(40);checkStock();
+  }
+ }
+}
+"""
+
+
+class NativePageMotion(unittest.TestCase):
+    bundle = None
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.directory = Path(folder.name)
+        body = self.bundle or self.directory / "sony-cloud-body.js"
+        if not self.bundle:
+            subprocess.run([sys.executable, "-X", "utf8", ROOT / "tools/build_sony_cloud_script.py",
+                            "--output", body], check=True)
+        self.body = body.read_text(encoding="utf-8")
+
+    def test_no_animator_bridge_in_bundle(self):
+        for marker in ("ZX300AnimatorProxy", "SonyPageMotion.qml", "pageMotion.install("):
+            self.assertFalse(marker in self.body, marker)
+
+    def test_injected_qt_scene(self):
+        runner = shutil.which("qmltestrunner")
+        if runner:
+            command = [runner]
+        else:
+            try:
+                import PySide6.QtQuickTest
+            except ImportError:
+                self.skipTest("requires qmltestrunner or PySide6.QtQuickTest")
+            command = [sys.executable, "-c",
+                       "import sys; from PySide6.QtGui import QGuiApplication; "
+                       "from PySide6.QtQuickTest import QUICK_TEST_MAIN; "
+                       "app=QGuiApplication([]); sys.exit(QUICK_TEST_MAIN('motion',sys.argv))"]
+        fixture = self.directory / "tst_native_motion.qml"
+        fixture.write_text(SCENE.replace("/* inject */", self.body), encoding="utf-8")
+        env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+        report = self.directory / "motion.txt"
+        result = subprocess.run([*command, "-input", fixture, "-o", f"{report},txt"],
+                                timeout=30, env=env)
+        output = report.read_text(encoding="utf-8") if report.exists() else ""
+        self.assertEqual(result.returncode, 0, output[-1800:])
+        self.assertIn("::test_native_animators()", output)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--bundle", type=Path)
+    options, other = parser.parse_known_args()
+    NativePageMotion.bundle = options.bundle
+    unittest.main(argv=[sys.argv[0], *other])

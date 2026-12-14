@@ -115,7 +115,7 @@ static int az_tonality(const float *chroma){
     return best>.45*sum&&best-second>.015*sum?key:-1;
 }
 static float az_db(float v){return 20.f*log10f(fmaxf(v,1e-6f));}
-static void az_fft(struct az_meter *a,int c){
+static void az_fft(struct az_meter *a,int c,int water_only){
     float *r=a->re,*im=a->im;
     for(unsigned i=0,j=0;i<AZ_N;i++){
         r[j]=a->wave[c][(a->head+i)%AZ_N]*a->win[i];im[j]=0;
@@ -135,6 +135,12 @@ static void az_fft(struct az_meter *a,int c){
         }
     }
     for(int i=0;i<=AZ_N/2;i++)r[i]=sqrtf(r[i]*r[i]+im[i]*im[i])*(4.f/AZ_N);
+    for(int j=0;j<218;j++){
+        int binIndex=a->bins[j];
+        int db=binIndex>=AZ_N/2?-120:(int)az_db(r[binIndex]);
+        if(!c||db>a->water[j])a->water[j]=db;
+    }
+    if(water_only)return;
     double bin=(double)a->rate/AZ_N;
     for(int i=2;i<AZ_N/2&&i*bin<2000;i++){
         if(r[i]<.001f||r[i]<r[i-1]||r[i]<=r[i+1])continue;
@@ -142,11 +148,6 @@ static void az_fft(struct az_meter *a,int c){
         double hz=(i+shift)*bin;if(hz<65)continue;
         int midi=(int)floor(69.5+12*log(hz/440)/log(2.));
         a->chroma[midi%12]+=r[i];
-    }
-    for(int j=0;j<218;j++){
-        int binIndex=a->bins[j];
-        int db=binIndex>=AZ_N/2?-120:(int)az_db(r[binIndex]);
-        if(!c||db>a->water[j])a->water[j]=db;
     }
     for(int j=0;j<AZ_BANDS;j++){
         int from=a->first[j],to=a->end[j];
@@ -175,7 +176,7 @@ static void az_snapshot(struct az_meter *a){
         a->trace[2*i]=(int8_t)((y-x)*gain);a->trace[2*i+1]=(int8_t)((x+y)*gain);
     }
     for(int i=0;i<12;i++)a->chroma[i]*=.96f;
-    for(int c=0;c<2;c++){a->level[c]=az_db(pk[c]);az_fft(a,c);}
+    for(int c=0;c<2;c++){a->level[c]=az_db(pk[c]);az_fft(a,c,0);}
     a->key=a->ticks>=200?az_tonality(a->chroma):-1;
     a->bpm=az_tempo(a);
 }

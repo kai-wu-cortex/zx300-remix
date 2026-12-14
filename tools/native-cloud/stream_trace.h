@@ -20,14 +20,18 @@ static void native_trace_tick(void){
  if(fstat(fd,&st)==0&&S_ISREG(st.st_mode)&&st.st_nlink==1&&st.st_uid==geteuid()&&
     !(st.st_mode&0077)&&st.st_size<=65536-256){
   char line[256];
-  int n=snprintf(line,sizeof(line),"%llu %s %u %u %d %d %d %d %lld %lld %lld %lld %lld\n",
+  bool pcm_live=native_pcm_live();
+  int n=snprintf(line,sizeof(line),"%llu %s %u %u %d %d %d %d %lld %lld %lld %lld %lld %u %u %u %d %lld %lld\n",
    (unsigned long long)t,native_output(),native.elapsed,native.received,native.buffering,
    native.paused,native_stream_wake,native.download_recovering,
    native_trace_number("/sys/class/leds/lcd-backlight/brightness"),
    native_trace_number("/sys/devices/system/cpu/cpufreq/hotplug/cpu_num_base"),
    native_trace_number("/sys/devices/system/cpu/cpufreq/hotplug/cpu_num_limit"),
    native_trace_number("/sys/devices/system/cpu/cpu1/online"),
-   native_trace_number("/sys/class/net/bnep0/statistics/rx_bytes"));
+   native_trace_number("/sys/class/net/bnep0/statistics/rx_bytes"),
+   native.pcm_buffer_ms,native.pcm_xruns,native.pcm_suspends,pcm_live&&native.pcm_latency,
+   native_trace_number("/sys/class/power_supply/usb/online"),
+   native_trace_number("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"));
   if(n>0&&(size_t)n<sizeof(line))(void)write(fd,line,(size_t)n);
  }
  close(fd);

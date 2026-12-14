@@ -1,5 +1,7 @@
 # Remix EXE for Windows：预览版安装与续验
 
+> 历史文档：这里的旧安装入口不用于新的 Windows 发布。0.5.7 自制向导已作废为新安装入口；请使用 [Sony 原版窗口路线](UNIFIED_WINDOWS.md)，并核对实际包的适用设备和状态。保留本文用于旧事务核对及恢复。
+
 对应 [v0.5.6-windows-exe-preview.1](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.5.6-windows-exe-preview.1)。包内版本为 `0.5.6-stock-first-seek-local`。这是绑定**单台测试 NW-ZX300A、指定 Sony 2.02 状态和既有事务历史**的实验包；不是通用安装器，也不是 Sony 签名或认证的官方升级程序。
 
 其他用户请使用 [v0.5.7 通用安装器](ONE_CLICK.md)。仅型号相同不能使用本包，**原测试设备完成安装后也不能重放本包作为升级**。未来升级须重新核对当前文件和历史事务，不能修改设备身份、接口哈希或删除旧记录来放行。

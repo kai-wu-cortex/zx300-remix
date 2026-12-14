@@ -82,7 +82,11 @@ static int native_stream_progress(const char*path,unsigned*received,unsigned*tot
  *received=a;*total=t;return status;
 }
 static cJSON*native_song(void);
-static struct {pid_t pid;char path[512];} cache_saves[2];
+#ifdef NETEASE_KEEP_SONGS
+#include "cache_media_files.h"
+#include "cache_media.h"
+#endif
+static struct {pid_t pid;char path[512],id[20];} cache_saves[2];
 static void native_save_audio(const char*path,const cJSON*song,int slot){
  if(native.clearing||!song||!*path||cache_saves[slot].pid||!strcmp(cache_saves[slot].path,path)||strncmp(path,NCACHE "/stream-",strlen(NCACHE "/stream-")))return;
  unsigned received=0,total=0;if(native_stream_progress(path,&received,&total)!=1||received!=total)return;
@@ -101,10 +105,21 @@ static void native_save_audio(const char*path,const cJSON*song,int slot){
   cJSON_Delete(copy);close(fd);_exit(ok?0:1);
  }
  cJSON_Delete(q);close(fd);
- if(p>0){cache_saves[slot].pid=p;snprintf(cache_saves[slot].path,sizeof(cache_saves[slot].path),"%s",path);}
+ if(p>0){
+  cache_saves[slot].pid=p;snprintf(cache_saves[slot].path,sizeof(cache_saves[slot].path),"%s",path);
+  snprintf(cache_saves[slot].id,sizeof(cache_saves[slot].id),"%s",nstr(song,"id"));
+ }
 }
 static void native_save_tick(void){
- for(int i=0;i<2;i++)if(cache_saves[i].pid){int s;pid_t p=native_poll_child(cache_saves[i].pid,&s);if(p){cache_saves[i].pid=0;if(p<0||!WIFEXITED(s)||WEXITSTATUS(s))snprintf(native.message,sizeof(native.message),"离线缓存未保存，请检查存储空间");}}
+ for(int i=0;i<2;i++)if(cache_saves[i].pid){
+  int s;pid_t p=native_poll_child(cache_saves[i].pid,&s);
+  if(!p)continue;
+  cache_saves[i].pid=0;
+  if(p<0||!WIFEXITED(s)||WEXITSTATUS(s))snprintf(native.message,sizeof(native.message),"离线缓存未保存，请检查存储空间");
+#ifdef NETEASE_KEEP_SONGS
+  else media_offer(cache_saves[i].id,MEDIA_PLAY);
+#endif
+ }
  native_save_audio(native.stream_path,native_song(),0);
  cJSON*next=cJSON_GetArrayItem(native.queue,native.index+1);if(!strcmp(nstr(next,"id"),native.prefetch_id))native_save_audio(native.prefetch_path,next,1);
 }
@@ -129,12 +144,20 @@ static bool power_write(bool hold,const char *key){
 }
 #include "playback_power.h"
 #include "stream_trace.h"
+#include "pcm_idle_restore.h"
 #include "decoder_transport.h"
 #include "playback_recovery.h"
 static cJSON*native_song(void){return cJSON_GetArrayItem(native.queue,native.index);}
 static bool native_art_start(void){
  const char*id=nstr(native_song(),"id");
  if(!native.active||!native_id(id)||native.jobs[1].pid||native.art_attempts>=3||native.art_ready)return false;
+#ifdef NETEASE_KEEP_SONGS
+ if(native_bluetooth()||media_writing(id,MEDIA_ART))return false;
+ if(native.offline_only){
+  char net[64];native_line("/tmp/zx300-pan-r22/status",net,sizeof(net));
+  if(strcmp(net,"connected"))return false;
+ }
+#endif
  if(native.art_retry_at && now()<native.art_retry_at)return false;
  native.art_attempts++;native.art_retry_at=0;native.art_last_attempt=now();
  bool ok=native_job_start(1,"art","ui-art",id,false);
@@ -145,11 +168,17 @@ static bool native_art_start(void){
  * song's art job, metadata result, lyric revision or playback queue. */
 static bool native_thumbnail(const char*id){
  if(!native_id(id)||native.jobs[4].pid||native.waiting||native.clearing)return false;
+#ifdef NETEASE_KEEP_SONGS
+ if(media_thumbnail_busy())return false;
+ if(media_cover(id)){media_notify(id,MEDIA_ART);return true;}
+ if(native_bluetooth())return false;
+#else
  char file[160];snprintf(file,sizeof(file),NCACHE "/%s.jpg",id);
  struct stat st;
  if(lstat(file,&st)==0&&S_ISREG(st.st_mode)&&st.st_size>0&&st.st_size<=1048576){
   snprintf(native.thumb_id,sizeof(native.thumb_id),"%s",id);native.thumb_revision++;return true;
  }
+#endif
  char net[64];native_line("/tmp/zx300-pan-r22/status",net,sizeof(net));
  if(strcmp(net,"connected"))return false;
  bool ok=native_job_start(4,"thumbnail","ui-art",id,false);
@@ -158,8 +187,12 @@ static bool native_thumbnail(const char*id){
 static bool native_forgetting_phone(void){
  return native.jobs[0].pid&&!strcmp(native.jobs[0].kind,"forget-phone");
 }
+#ifdef NETEASE_KEEP_SONGS
+#include "cache_catalog.h"
+#endif
 static void native_play(int index){
  if(native_forgetting_phone())return;
+ if(!native.player&&!decoder_power_retry())return;
  if(native.output_resume||(native.jobs[0].pid&&!strcmp(native.jobs[0].kind,"audio-output"))||(native_bluetooth()&&native_pan_owned())){snprintf(native.message,sizeof(native.message),"正在交还蓝牙控制器，请稍后播放");return;}
  if(native_pan_audio()){
   char state[80];native_line("/tmp/zx300-pan-r22/audio-status",state,sizeof(state));state[strcspn(state," ")]=0;
@@ -187,9 +220,25 @@ static void native_play(int index){
  native_cancel(&native.jobs[1].pid);native_cancel(&native.jobs[2].pid);
  native.art_attempts=0;native.art_ready=false;native.art_retry_at=0;
  native_cancel(&native.jobs[3].pid);
+#ifdef NETEASE_KEEP_SONGS
+ native.art_ready=media_cover(id);native.art_revision++;
+ if(media_lyrics(id,native.lrc,sizeof(native.lrc)))native.lyric_revision++;
+ if(native.offline||native.offline_only||native_bluetooth()){
+  native.art_attempts=3;
+  if(native.offline&&(!native.art_ready||!*native.lrc))media_offer(id,MEDIA_PLAY);
+ }else{
+  if(!native.art_ready)native_art_start();
+  if(!*native.lrc&&!media_writing(id,MEDIA_LRC))native_job_start(2,"lyrics","ui-lyrics",id,false);
+  native_lookup_like(id);
+ }
+#else
  if(native.offline||native.offline_only||native_bluetooth()){char file[512];snprintf(file,sizeof(file),NCACHE "/%s.jpg",id);native.art_ready=access(file,R_OK)==0;native.art_attempts=3;native.art_revision++;snprintf(file,sizeof(file),NCACHE "/%s.lrc",id);native_read(file,native.lrc,sizeof(native.lrc));native.lyric_revision++;}
  else {native_art_start();native_job_start(2,"lyrics","ui-lyrics",id,false);native_lookup_like(id);}
+#endif
  if(!native.waiting){native.stream_failed=true;snprintf(native.message,sizeof(native.message),native_bluetooth()?"蓝牙耳机模式仅播放已缓存音乐；请先切回有线模式缓存歌曲":native.offline_only?"该歌曲缓存不完整，请联网重新播放后再试":"无法连接音源，请重试");}
+#ifdef NETEASE_KEEP_SONGS
+ catalog_slide();
+#endif
 }
 #ifdef NETEASE_KEEP_SONGS
 #include "cache_batch.h"
@@ -198,6 +247,7 @@ static void cache_prune_queue(void);
 static void native_close(void){
 #ifdef NETEASE_KEEP_SONGS
  batch_stop();
+ media_stop(MEDIA_PLAY|MEDIA_BATCH);
 #endif
  native_stop_audio();native_drop_prefetch();
  for(int i=0;i<5;i++){
@@ -208,6 +258,7 @@ static void native_close(void){
 }
 static void native_toggle(void){
  if(native_forgetting_phone())return;
+ if(!native.player&&!decoder_power_retry())return;
  if(native.download_recovering){native.paused=!native.paused;if(!native.paused)native.download_deadline=now()+180000;return;}
  if(native.output_resume){native.paused=!native.paused;return;}
  if(!native.player){if(native.start_seek&&!native.waiting&&*native.stream_path){native.paused=false;native.download_attempt=0;native.download_deadline=0;native.output_resume=true;native.reconnect_deadline=native.reconnect_after=0;native.reconnect_attempt=0;native.output_deadline=now()+60000;return;}if(native.waiting){native.paused=!native.paused;return;}if(native.queue)native_play(native.index);return;}
@@ -296,7 +347,14 @@ static void native_tick(void){
  for(int i=0;i<5;i++){
   struct native_job*j=&native.jobs[i];if(!j->pid)continue;int status;pid_t p=native_poll_child(j->pid,&status);if(!p)continue;j->pid=0;
   bool ok=p>0&&WIFEXITED(status)&&WEXITSTATUS(status)==0;
-  if(i==4){if(ok){snprintf(native.thumb_id,sizeof(native.thumb_id),"%.18s",j->arg);native.thumb_revision++;}continue;}
+  if(i==4){
+#ifdef NETEASE_KEEP_SONGS
+   if(ok&&media_cover(j->arg))media_notify(j->arg,MEDIA_ART);
+#else
+   if(ok){snprintf(native.thumb_id,sizeof(native.thumb_id),"%.18s",j->arg);native.thumb_revision++;}
+#endif
+   continue;
+  }
   if(i==3){char liked[32];native_line(j->out,liked,sizeof(liked));native.liked=ok&&!strcmp(liked,"liked");continue;}
   if(i==1){native.art_ready=ok;if(ok)native.art_revision++;else native.art_retry_at=native.art_attempts<3?now()+(native.art_attempts==1?1500:5000):0;continue;}
   if(i==2){native_read(j->out,native.lrc,sizeof(native.lrc));if(!ok)native.lrc[0]=0;native.lyric_revision++;continue;}
@@ -306,6 +364,10 @@ static void native_tick(void){
    account_result(&cloud_login,j->kind,true,native.result,"");
    restore_blocked=false;
    if(!strcmp(j->kind,"delete-cache"))cache_prune_queue();
+   if(catalog.file.count&&(!strcmp(j->kind,"cached")||!strcmp(j->kind,"delete-cache"))){
+    cJSON *summary=cJSON_Parse(native.result);
+    catalog_refresh(nstr(summary,"catalog"));cJSON_Delete(summary);
+   }
 #endif
    if(!strcmp(j->kind,"audio-output"))native_load_volume();
    if(!strcmp(j->kind,"login")||!strcmp(j->kind,"verify")){
@@ -325,6 +387,9 @@ static void native_tick(void){
  }
  if(native.art_retry_at&&now()>=native.art_retry_at)native_art_start();
  native_playback_tick();
+#ifdef NETEASE_KEEP_SONGS
+ media_tick();
+#endif
 }
 static bool native_prefetch_due(unsigned elapsed,int duration){
  if(duration<=0||elapsed>=(unsigned)duration)return false;
@@ -356,7 +421,13 @@ static void native_prefetch_tick(void){
  if(!native.active||!native.player||native.paused||!native_id(id)||!native_prefetch_due(native.elapsed,nint(native_song(),"duration")))return;
  int stream_status=native_stream_progress(native.stream_path,&native.received,&native.total);
  if(stream_status<0||(!native.tail_ready&&!native_prefetch_buffered(stream_status,native.received,native.total,native.elapsed,nint(native_song(),"duration"))))return;
- char cached_next[512];if(cache_matches(id,native_quality())&&cache_ready(id,cached_next,sizeof(cached_next))){snprintf(native.prefetch_cached_id,sizeof(native.prefetch_cached_id),"%s",id);return;}
+ char cached_next[512];if(cache_matches(id,native_quality())&&cache_ready(id,cached_next,sizeof(cached_next))){
+  snprintf(native.prefetch_cached_id,sizeof(native.prefetch_cached_id),"%s",id);
+#ifdef NETEASE_KEEP_SONGS
+  media_offer(id,MEDIA_PLAY);
+#endif
+  return;
+ }
  snprintf(native.prefetch_id,sizeof(native.prefetch_id),"%s",id);native.prefetch_status=-2;
  native.prefetch_failed=!native_start_stream(&native.prefetch,native.prefetch_path,sizeof(native.prefetch_path),id,"prefetch");
 }

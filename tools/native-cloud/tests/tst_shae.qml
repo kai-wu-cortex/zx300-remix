@@ -13,7 +13,8 @@ Item {
   function test_flow_entry_and_orientation(){app.openFlow();compare(app.page,"flow");mouseClick(findChild(app,"CloudFlowOrientation"),80,25);verify(app.waveWide);app.back();verify(!app.waveWide);compare(app.page,"flow");compare(command,"");}
   function test_horizontal_drag_no_play(){app.openFlow();wait(300);var flow=findChild(app,"CloudCoverFlow");var before=flow.currentIndex;mousePress(flow,290,268);for(var i=1;i<=8;i++)mouseMove(flow,290-i*28,268,25);mouseRelease(flow,66,268);tryVerify(function(){return flow.currentIndex!==before;},1500);compare(command,"");}
   function test_landscape_drag_no_play(){
-   app.openFlow();wait(300);mouseClick(findChild(app,"CloudFlowOrientation"));wait(50);
+   app.openFlow();wait(300);mouseClick(findChild(app,"CloudFlowOrientation"));
+   tryVerify(function(){return findChild(app,"WavePortrait").visible;},850);
    var flow=findChild(app,"CloudCoverFlow"),before=flow.currentIndex;
    mousePress(app,210,528);for(var i=1;i<=8;i++)mouseMove(app,210,528-i*28,25);
    mouseRelease(app,210,304);tryVerify(function(){return flow.currentIndex!==before;},1500);compare(command,"");
