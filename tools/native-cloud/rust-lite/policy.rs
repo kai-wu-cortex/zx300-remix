@@ -15,12 +15,13 @@ mod catalog;
 
 const MIB: u32 = 1024;
 const LOW: u32 = 1;
-const LARGE: u32 = 2;
 const BUSY: u32 = 4;
 const INCOMPLETE: u32 = 8;
 const NOT_DUE: u32 = 16;
 const UNKNOWN: u32 = 32;
 const BACKOFF: u32 = 64;
+const WRITE_BUSY: u32 = 128;
+const LATCHES: u32 = LOW | BACKOFF | WRITE_BUSY;
 
 #[derive(Default, Debug)]
 struct Mem {
@@ -66,40 +67,48 @@ fn parse(data: &[u8]) -> Mem {
 // fallback on old kernels without MemAvailable. Hysteresis avoids thrashing.
 fn pressure(m: &Mem, prev: u32) -> u32 {
     // A failed sample blocks work but cannot by itself latch low memory.
-    let Some(free) = m.free else { return UNKNOWN | (prev & (LOW | BACKOFF)); };
+    let Some(free) = m.free else { return UNKNOWN | (prev & LATCHES); };
     let clean = m.cached
         .saturating_add(m.reclaim)
         .saturating_sub(m.shmem)
         .saturating_sub(m.dirty)
         .saturating_sub(m.writeback);
     let avail = m.available.unwrap_or(free.saturating_add(clean / 2));
+    let write_busy = if prev & WRITE_BUSY != 0 {
+        m.dirty >= 8 * MIB || m.writeback >= 4 * MIB
+    } else {
+        m.dirty >= 16 * MIB || m.writeback >= 8 * MIB
+    };
     let low = if prev & LOW != 0 {
         avail < 64 * MIB || free < 24 * MIB || m.dirty >= 8 * MIB || m.writeback >= 4 * MIB
     } else {
-        avail < 48 * MIB || free < 16 * MIB || m.dirty >= 16 * MIB || m.writeback >= 8 * MIB
+        avail < 48 * MIB || free < 16 * MIB || write_busy
     };
     // The ZX300A can sit below 48 MiB at idle. Reserve the higher tier for
-    // speculative work. Let one requested download or companion make progress
+    // periodic copies. Let one download or companion make progress
     // above the analyzer's severe pressure band and the 8 MiB kernel reserve.
     let backoff = if prev & BACKOFF != 0 {
         avail < 32 * MIB || free < 12 * MIB
     } else {
         avail < 22 * MIB || free < 10 * MIB
     };
-    if backoff { LOW | BACKOFF } else if low { LOW } else { 0 }
+    let mut flags = if backoff { LOW | BACKOFF } else if low { LOW } else { 0 };
+    if write_busy { flags |= WRITE_BUSY; }
+    flags
 }
 
 /// # Safety
 /// A non-null input of 1..=4096 bytes must be readable for this call.
 #[no_mangle]
 pub unsafe extern "C" fn zx_rust_pressure(data: *const u8, len: usize, prev: u32) -> u32 {
-    if data.is_null() || len == 0 || len > 4096 { return UNKNOWN | (prev & (LOW | BACKOFF)); }
+    if data.is_null() || len == 0 || len > 4096 { return UNKNOWN | (prev & LATCHES); }
     pressure(&parse(unsafe { core::slice::from_raw_parts(data, len) }), prev)
 }
 
-// Keep original last-quarter/max-30s prefetch scheduling, with a stricter
-// policy: require the current file fully verified, no cache copy in flight,
-// and avoid prefetch for large current tracks (>=48 MiB).
+// A disk-backed FLAC does not occupy its file size in RAM. Allow one next
+// download at normal ZX300 idle pressure, but respect writeback and backoff.
+// The common C gate also checks producer lifetime and the playable reserve
+// (including discontiguous ranges after a seek) before calling this function.
 #[no_mangle]
 pub extern "C" fn zx_rust_prefetch(
     pressure: u32,
@@ -110,13 +119,15 @@ pub extern "C" fn zx_rust_prefetch(
     duration: i32,
     saves: u32
 ) -> u32 {
-    let mut why = pressure & (LOW | UNKNOWN);
-    if total >= 48 * 1024 * 1024 { why |= LARGE; }
+    let mut why = pressure & (WRITE_BUSY | BACKOFF | UNKNOWN);
     if saves != 0 { why |= BUSY; }
-    if status != 1 || total == 0 || total != received { why |= INCOMPLETE; }
-    if duration <= 0 || elapsed >= duration as u32
-        || (duration as u32).saturating_sub(elapsed) > core::cmp::min(duration as u32 / 4, 30000)
-    {
+    if total == 0 || received > total || !matches!(status, 0 | 1) || (status == 1 && total != received) {
+        why |= INCOMPLETE;
+    }
+    if duration > 0 && elapsed >= duration as u32 {
+        why |= NOT_DUE;
+    } else if status != 1 && (duration <= 0
+        || (duration as u32).saturating_sub(elapsed) > core::cmp::min(duration as u32 / 4, 30000)) {
         why |= NOT_DUE;
     }
     why
@@ -163,7 +174,12 @@ mod tests {
 
     #[test]
     fn dirty_and_unknown() {
-        assert_eq!(pressure(&parse(b"MemFree: 80000 kB\nDirty: 17000 kB\n"), 0), LOW);
+        let busy = LOW | WRITE_BUSY;
+        assert_eq!(pressure(&parse(b"MemFree: 80000 kB\nDirty: 17000 kB\n"), 0), busy);
+        assert_eq!(pressure(&parse(b"MemFree: 80000 kB\nWriteback: 9000 kB\n"), 0), busy);
+        assert_eq!(pressure(&parse(b"bad"), busy), busy | UNKNOWN);
+        assert_eq!(pressure(&parse(b"MemFree: 80000 kB\nDirty: 10000 kB\n"), busy | UNKNOWN), busy);
+        assert_eq!(pressure(&parse(b"MemFree: 80000 kB\nDirty: 4000 kB\n"), busy), 0);
         assert_eq!(pressure(&parse(b"bad"), 0), UNKNOWN);
         assert_eq!(pressure(&parse(b"bad"), LOW), LOW | UNKNOWN);
     }
@@ -171,9 +187,19 @@ mod tests {
     #[test]
     fn admission() {
         assert_eq!(zx_rust_prefetch(0, 20_000_000, 20_000_000, 1, 190000, 200000, 0), 0);
-        assert_eq!(zx_rust_prefetch(0, 50_331_648, 50_331_648, 1, 190000, 200000, 0), LARGE);
-        assert_eq!(zx_rust_prefetch(0, 20_000_000, 19_000_000, 0, 190000, 200000, 1), BUSY | INCOMPLETE);
-        assert_eq!(zx_rust_prefetch(LOW, 20_000_000, 20_000_000, 1, 0, 200000, 0), LOW | NOT_DUE);
+        let idle = pressure(&parse(b"MemFree: 35156 kB\nCached: 26508 kB\n"), LOW);
+        let flac = 50_507_983;
+        assert_eq!(zx_rust_prefetch(idle, flac, flac, 1, 12000, 257909, 0), 0);
+        assert_eq!(zx_rust_prefetch(idle, flac, flac, 1, 12000, 0, 0), 0);
+        assert_eq!(zx_rust_prefetch(idle, flac, flac, 0, 12000, 257909, 0), NOT_DUE);
+        assert_eq!(zx_rust_prefetch(idle, flac, 49_500_000, 0, 227908, 257909, 0), NOT_DUE);
+        assert_eq!(zx_rust_prefetch(idle, flac, 49_500_000, 0, 227909, 257909, 0), 0);
+        assert_eq!(zx_rust_prefetch(idle, flac, 49_500_000, 0, 227909, 257909, 1), BUSY);
+        for bit in [BACKOFF, UNKNOWN, WRITE_BUSY] {
+            assert_eq!(zx_rust_prefetch(idle | bit, flac, flac, 1, 12000, 257909, 0), bit);
+        }
+        assert_eq!(zx_rust_prefetch(0, flac, flac, -1, 235000, 257909, 0), INCOMPLETE);
+        assert_eq!(zx_rust_prefetch(0, flac, flac - 1, 1, 235000, 257909, 0), INCOMPLETE);
     }
 
     #[test]

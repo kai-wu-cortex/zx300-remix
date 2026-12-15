@@ -23,6 +23,9 @@ static void native_lookup_like(const char *id);
 #ifndef PAN_LOCK
 #define PAN_LOCK "/tmp/zx300-pan-r22/lock"
 #endif
+#ifndef PAN_STATUS_FILE
+#define PAN_STATUS_FILE "/tmp/zx300-pan-r22/status"
+#endif
 static bool native_bluetooth(void){return access(AUDIO_HOLD,F_OK)==0;}
 #ifndef PAN_AUDIO_MODE
 #define PAN_AUDIO_MODE "/data/rockbox-zx300/network/pan-audio"
@@ -154,8 +157,14 @@ static void native_drop_prefetch(void){
  cJSON*next=cJSON_GetArrayItem(native.queue,native.index+1);if(!strcmp(nstr(next,"id"),native.prefetch_id))native_save_audio(native.prefetch_path,next,1);
  native_cancel(&native.prefetch.pid);native_remove_stream(native.prefetch_path);
  native.prefetch_id[0]=native.prefetch_cached_id[0]=0;native.prefetch_received=native.prefetch_total=0;native.prefetch_status=-2;native.prefetch_failed=false;
+ native.prefetch_retries=0;native.prefetch_retry_at=0;
 }
 static bool native_start_stream(struct native_job*j,char*path,size_t size,const char*id,const char*slot){
+ /* Next can promote a still-running prefetch without renaming its pipes.
+  * Reserve the other slot in BOTH directions, including download retries:
+  * even a reaped prefetch needs its announcement when it becomes current. */
+ if(j==&native.prefetch&&!strcmp(native.stream.out,NROOT "/prefetch.out"))slot="stream";
+ if(j==&native.stream&&*native.prefetch_id&&!strcmp(native.prefetch.out,NROOT "/stream.out"))slot="prefetch";
  snprintf(j->out,sizeof(j->out),NROOT "/%s.out",slot);snprintf(j->err,sizeof(j->err),NROOT "/%s.err",slot);
  unlink(j->out);unlink(j->err);snprintf(j->arg,sizeof(j->arg),"%s",id);
  if(j==&native.stream){native.announced=false;native.start=(struct stream_start){0};}
@@ -230,6 +239,7 @@ static void native_play(int index){
   native.received=native.prefetch_received;native.total=native.prefetch_total;native.waiting=true;
   memset(&native.prefetch,0,sizeof(native.prefetch));native.prefetch_path[0]=native.prefetch_id[0]=0;
   native.prefetch_received=native.prefetch_total=0;native.prefetch_failed=false;
+  native.prefetch_retries=0;native.prefetch_retry_at=0;
  }else{
   native_drop_prefetch();native.waiting=native_start_stream(&native.stream,native.stream_path,sizeof(native.stream_path),id,"stream");
  }
@@ -420,33 +430,27 @@ static void native_tick(void){
  if(media.pid||(!native.jobs[1].pid&&!native.jobs[2].pid&&!native.jobs[3].pid))media_tick();
 #endif
 }
-static bool native_prefetch_due(unsigned elapsed,int duration){
- if(duration<=0||elapsed>=(unsigned)duration)return false;
- unsigned lead=(unsigned)duration/4;if(lead>30000)lead=30000;
- return (unsigned)duration-elapsed<=lead;
-}
-/* Reserve at least the final 10 seconds (or the whole shorter tail) for
- * current playback before sharing bandwidth with the next source. */
-static inline bool native_prefetch_buffered(int status,unsigned received,unsigned total,unsigned elapsed,int duration){
- if(status==1)return true;if(status!=0||!total||duration<=0||elapsed>=(unsigned)duration)return false;
- unsigned reserve=(unsigned)duration-elapsed;if(reserve>10000)reserve=10000;
- uint64_t horizon=(uint64_t)received*(unsigned)duration/total;
- uint64_t consumed=(uint64_t)total*elapsed/(unsigned)duration;
- return received>consumed&&received-consumed>=256u*1024u&&horizon>=elapsed+reserve;
-}
 static void native_prefetch_tick(void){
  bool stalled=native.buffering||native.download_recovering||native.stream_failed;
  cJSON*next=cJSON_GetArrayItem(native.queue,native.index+1);const char*id=nstr(next,"id");
  if(*native.prefetch_id && strcmp(native.prefetch_id,id))native_drop_prefetch();
+ if(native.prefetch_retry_at&&now()<native.prefetch_retry_at)return;
+ if(native.prefetch_failed&&!native.prefetch.pid){
+  if(!native.prefetch_retry_at)return;
+  unsigned retries=native.prefetch_retries;
+  native_drop_prefetch();native.prefetch_retries=retries;
+ }
  if(*native.prefetch_id){
   native_refresh_prefetch(stalled);
   /* Yield bandwidth immediately, but keep verified audio for Next. Dropping
    * it would start a cache copy during a stall and lose the direct handoff. */
-  if(stalled&&native.prefetch_status!=1){native_drop_prefetch();return;}
+  bool low_reserve=native.stream.pid&&!native.tail_ready&&native.received<native.total&&
+      !native_prefix_reserve(native.received,native.total,native.elapsed,nint(native_song(),"duration"),4000,96u*1024u);
+  if((stalled||low_reserve)&&native.prefetch_status!=1){native_drop_prefetch();return;}
 #ifdef ZX300_RUST_LITE
   /* A completed sidecar can precede producer exit. Preserve it for handoff. */
   if(native.prefetch.pid&&native.prefetch_status!=1&&
-     (native.total>=ZX_LARGE_TRACK_BYTES||rust_pressure_sample())){
+     (rust_pressure_sample()&(ZX_PRESSURE_BACKOFF|ZX_PRESSURE_UNKNOWN))){
    fprintf(stderr,"RUST_LITE_PREFETCH_CANCEL pressure=%u current_bytes=%u\n",rust_mem_state,native.total);
    native_drop_prefetch();return;
   }
@@ -454,23 +458,39 @@ static void native_prefetch_tick(void){
   if(native.prefetch.pid){int status;pid_t p=native_poll_child(native.prefetch.pid,&status);if(p){native.prefetch.pid=0;
    native_refresh_prefetch(true);
    native.prefetch_failed=p<0||!WIFEXITED(status)||WEXITSTATUS(status)!=0||native.prefetch_status!=1;
+   if(native.prefetch_failed&&native.prefetch_retries<2){
+    char reason[2048];native_read(native.prefetch.err,reason,sizeof(reason));
+    if(strstr(reason,"download_retryable=1")){
+     native.prefetch_retry_at=now()+(native.prefetch_retries?10000:3000);
+     native.prefetch_retries++;
+    }
+   }
   }}return;
  }
  if(stalled||native.offline_only||native_bluetooth()||(*native.prefetch_cached_id&&!strcmp(id,native.prefetch_cached_id)))return;
- if(!native.active||!native.player||native.paused||!native_id(id)||!native_prefetch_due(native.elapsed,nint(native_song(),"duration")))return;
+ if(!native.active||!native.player||native.paused||native.waiting||native.output_resume||native.clearing||!native_id(id))return;
+ int duration=nint(native_song(),"duration");
+ /* A live producer outside the tail cannot qualify yet. Avoid opening its
+  * sidecar at the launcher polling rate for the entire track. */
+ if(native.stream.pid&&!native_prefetch_due(native.elapsed,duration))return;
+ for(int i=0;i<5;i++)if(native.jobs[i].pid)return;
+#ifdef NETEASE_KEEP_SONGS
+ if(batch.job.pid||media.pid)return;
+ if((companion.art||companion.lyrics)&&native_companion_ready())return;
+#endif
+ bool saving=cache_saves[0].pid||cache_saves[1].pid;
+ if(saving)return;
  int stream_status=native_stream_progress(native.stream_path,&native.received,&native.total);
+ if(!native_prefetch_ready(stream_status,native.received,native.total,native.elapsed,duration,
+                           native.stream.pid>0,native.tail_ready))return;
 #ifdef ZX300_RUST_LITE
- if(zx_rust_prefetch(rust_pressure_sample(),native.total,native.received,stream_status,
-                     native.elapsed,nint(native_song(),"duration"),
-                     cache_saves[0].pid||cache_saves[1].pid||native.stream.pid))return;
+ if(zx_rust_prefetch(rust_pressure_sample(),native.total,native.received,stream_status,native.elapsed,duration,saving))return;
+#endif
  /* The launcher calls this before native_save_tick(). If the last block
   * arrived in the prefetch window, commit it first. Otherwise a slow next
   * download could defer the current copy until stop or queue handoff. */
- native_save_audio(native.stream_path,native_song(),0);
+ if(stream_status==1)native_save_audio(native.stream_path,native_song(),0);
  if(cache_saves[0].pid)return;
-#else
- if(stream_status<0||(!native.tail_ready&&!native_prefetch_buffered(stream_status,native.received,native.total,native.elapsed,nint(native_song(),"duration"))))return;
-#endif
  char cached_next[512];if(cache_matches(id,native_quality())&&cache_ready(id,cached_next,sizeof(cached_next))){
   snprintf(native.prefetch_cached_id,sizeof(native.prefetch_cached_id),"%s",id);
 #ifdef NETEASE_KEEP_SONGS
@@ -478,6 +498,11 @@ static void native_prefetch_tick(void){
 #endif
   return;
  }
+ /* A cached song can start before the phone is connected. Do not spend
+  * the retry budget on a missing hotspot or poll disk every UI tick. */
+ char net[64];native_line(PAN_STATUS_FILE,net,sizeof(net));
+ if(strcmp(net,"connected")){native.prefetch_retry_at=now()+1000;return;}
+ native.prefetch_retry_at=0;
  snprintf(native.prefetch_id,sizeof(native.prefetch_id),"%s",id);native.prefetch_status=-2;
  native.prefetch_failed=!native_start_stream(&native.prefetch,native.prefetch_path,sizeof(native.prefetch_path),id,"prefetch");
 }
@@ -506,7 +531,9 @@ static bool native_player_value(cJSON *request,bool seek){
  if(!native_playback_pending())return false;
  int duration=nint(native_song(),"duration");
  if(duration>0&&value>duration)value=duration;
- native_drop_prefetch();
+ /* Seeking inside a verified local file does not consume PAN bandwidth. */
+ unsigned received=0,total=0;
+ if(!native.offline&&native_stream_progress(native.stream_path,&received,&total)!=1)native_drop_prefetch();
  native.tail_ready=false;native.elapsed=(unsigned)value;
  if(native.output_resume||native.download_recovering||!native.player)native.start_seek=(unsigned)value;
  else decoder_control(PB_SEEK,(unsigned)value);

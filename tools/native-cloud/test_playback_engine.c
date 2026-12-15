@@ -150,6 +150,28 @@ static void prepare(void){
     strcpy(native.stream_path,NCACHE "/stream-7-42.mp3");
     strcpy(native.stream.out,"current");native.stream.pid=42;
 }
+static void check_prefetch_policy(void){
+    const unsigned flac=50507983, duration=257909;
+    /* A published success may precede worker exit. Reap it before starting
+     * early, and never infer completion from a sparse file or byte count. */
+    assert(native_prefetch_ready(1,flac,flac,12000,duration,false,false));
+    assert(native_prefetch_ready(1,flac,flac,12000,0,false,false));
+    assert(!native_prefetch_ready(1,flac,flac,12000,duration,true,true));
+    assert(!native_prefetch_ready(1,flac-1,flac,12000,duration,false,false));
+    assert(!native_prefetch_ready(0,flac,flac,12000,duration,true,true));
+    assert(!native_prefetch_ready(1,flac,flac,duration,duration,false,false));
+    assert(!native_prefetch_ready(-1,flac,flac,232000,duration,true,true));
+    assert(!native_prefetch_ready(-2,flac,flac,232000,duration,true,true));
+    assert(!native_prefetch_ready(0,49500000,flac,227908,duration,true,false));
+    assert(native_prefetch_ready(0,49500000,flac,227909,duration,true,false));
+    assert(!native_prefetch_ready(0,49500000,flac,227909,duration,false,false));
+    assert(!native_prefetch_ready(0,45000000,flac,227909,duration,true,false));
+    assert(!native_prefetch_ready(0,65536,flac,227909,duration,true,false));
+    assert(native_prefetch_ready(0,65536,flac,227909,duration,true,true));
+    assert(!native_prefetch_ready(0,980000,1000000,100000,120000,true,false));
+    assert(native_prefix_reserve(46000000,flac,227909,duration,4000,96u*1024u));
+    assert(!native_prefix_reserve(44800000,flac,227909,duration,4000,96u*1024u));
+}
 static void check_progress_reads(void){
     prepare();
     /* A producer still owns .state even when the last byte has arrived. */
@@ -355,6 +377,7 @@ static void check_mode_lease(void){
 int main(void){
     native.queue=cJSON_Parse("[{\"id\":\"7\"},{\"id\":\"8\"}]");assert(native.queue);
     check_slow_start();
+    check_prefetch_policy();
     check_progress_reads();
     check_pcm_power();
     prepare();native_playback_tick();

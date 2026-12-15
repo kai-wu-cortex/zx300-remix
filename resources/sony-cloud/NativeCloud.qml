@@ -567,8 +567,8 @@ Rectangle {
  // ambient art behind it instead of loading another size of the first jacket.
  property string backgroundId:page==="flow"&&!waveActive?flowSong.id:song.id
  property int artThumbnailSize:128
- readonly property color playerBase:"#171717"
- property color mediaTint:playerBase
+ readonly property color playerBase:"#202020"
+ property color mediaTint:"#454545"
  property int waveStartIndex:0
  function openFlow(){
   if(catalogJob)return;
@@ -1018,7 +1018,7 @@ Rectangle {
 
  Item {anchors.fill:parent;clip:true
   Image {id:atmosphere;anchors.fill:parent;source:visible&&!app.boundedArtwork?art(backgroundId):"";sourceSize.width:16;sourceSize.height:16;fillMode:Image.PreserveAspectCrop;smooth:true;asynchronous:true;opacity:0.7;onStatusChanged:if(status===Image.Error&&backgroundId===song.id)artDecodeError()}
-  Rectangle {anchors.fill:parent;color:mediaPage?"#50000000":"#a015131f"}
+  Rectangle {anchors.fill:parent;color:mediaPage?"#30191919":"#a015131f"}
   Rectangle {anchors.fill:parent;color:app.boundedArtwork?app.playerBase:mediaTint;opacity:mediaPage?(app.boundedArtwork?1:0.72):0}
  }
  Item {id:coverPosition;objectName:"CloudCoverPosition";width:480;height:800;visible:mediaPage
@@ -1048,23 +1048,55 @@ Rectangle {
   source:pressure<2?targetArt:""
   onStatusChanged:if(status===Image.Error&&targetArt)app.artDecodeError()
  }
- // Reuse the single pressure-checked cover as a tiny, smoothly interpolated
- // palette. No second JPEG request, full-size canvas or GPU readback. Keep
- // the wash outside the sampled Image so it cannot feed back into itself.
+ // Keep the same y=300..480 crossfade as the original Canvas below. Sample
+ // the one pressure-checked cover, without loading a second JPEG, allocating
+ // a full-size Canvas or reading pixels back into the UI thread.
  Loader {objectName:"CloudAlbumWash";active:catalogCover.visible&&catalogCover.status===Image.Ready
   x:catalogCover.x;y:catalogCover.y+300*catalogCover.scale
   width:480;height:540;scale:catalogCover.scale;transformOrigin:Item.TopLeft
   sourceComponent:Component {
-   Item {
-    ShaderEffectSource {objectName:"CloudAlbumPalette";y:180;width:480;height:360
-     sourceItem:catalogCover;textureSize:Qt.size(3,3);smooth:true;live:true
+   Item {id:albumWash
+    property bool useShader:Qt.platform.os==="linux"
+    ShaderEffectSource {id:albumTexture;objectName:"CloudAlbumPalette";visible:!albumWash.useShader
+     y:180;width:480;height:360;sourceItem:catalogCover;textureSize:Qt.size(16,16);smooth:true;live:true
+     sourceRect:albumWash.useShader?Qt.rect(0,0,480,480):Qt.rect(0,479,480,1)
     }
-    Rectangle {objectName:"CloudAlbumShade";anchors.fill:parent
+    // Qt 5.3 GLES. Blend the low-resolution, centre-cropped cover with
+    // a chromatic sample using the original atmosphere and tint opacities.
+    Loader {anchors.fill:parent;active:albumWash.useShader
+     sourceComponent:Component {
+      ShaderEffect {id:albumShader;objectName:"CloudAlbumShader"
+       property variant albumTex:albumTexture
+       onStatusChanged:if(status===ShaderEffect.Error)shaderFallback.restart()
+       Timer {id:shaderFallback;interval:1;onTriggered:albumWash.useShader=false}
+       Timer {running:true;interval:1000;onTriggered:if(albumShader.status!==ShaderEffect.Compiled)albumWash.useShader=false}
+       fragmentShader:
+        "varying highp vec2 qt_TexCoord0; uniform lowp float qt_Opacity; uniform sampler2D albumTex;"+
+        "mediump vec4 sampleTint(mediump vec2 p){"+
+        " mediump vec3 c=texture2D(albumTex,p).rgb;"+
+        " mediump float hi=max(max(c.r,c.g),c.b), lo=min(min(c.r,c.g),c.b);"+
+        " return vec4(c,1.0)*step(0.137,hi-lo)*step(0.216,hi);"+
+        "}"+
+        "void main(){"+
+        " mediump vec2 p=qt_TexCoord0;"+
+        " mediump vec4 s=sampleTint(vec2(.25,.25))+sampleTint(vec2(.75,.25))"+
+        "  +sampleTint(vec2(.50,.50))+sampleTint(vec2(.25,.75))+sampleTint(vec2(.75,.75));"+
+        " mediump vec3 tint=s.a>0.0?s.rgb*(.8/s.a):vec3(.2706);"+
+        " mediump vec3 bg=texture2D(albumTex,vec2(.2+.6*p.x,.375+.675*p.y)).rgb;"+
+        " bg=mix(mix(vec3(.1255),bg,.7),vec3(.098),.188);"+
+        " lowp float a=min(1.0,3.0*p.y)*qt_Opacity;"+
+        " gl_FragColor=vec4(mix(bg,tint,.72)*a,a);"+
+        "}"
+      }
+     }
+    }
+    // On software renderers extend the jacket's last row. Keep the shade
+    // constant below the join so there is no dark band followed by a rebound.
+    Rectangle {objectName:"CloudAlbumShade";anchors.fill:parent;visible:!albumWash.useShader
      gradient:Gradient {
       GradientStop {position:0;color:"transparent"}
-      GradientStop {position:1/3;color:app.playerBase}
-      GradientStop {position:0.57;color:"#a3000000"}
-      GradientStop {position:1;color:"#c8000000"}
+      GradientStop {position:1/3;color:"#a0000000"}
+      GradientStop {position:1;color:"#a0000000"}
      }
     }
    }
@@ -1096,15 +1128,6 @@ Rectangle {
    c.globalCompositeOperation="destination-in";var fade=c.createLinearGradient(0,300,0,480);fade.addColorStop(0,"white");fade.addColorStop(1,"transparent");c.fillStyle=fade;c.fillRect(0,0,width,height);c.globalCompositeOperation="source-over";}
  }
  }}
- }
- // Keep light controls legible on white jackets. This layer sits above
- // the cover, outside its palette sample, and below the native hit areas.
- Rectangle {objectName:"CloudPlayerNavShade";visible:app.mediaPage;width:480;height:144
-  gradient:Gradient {
-   GradientStop {position:0;color:"#be000000"}
-   GradientStop {position:0.46;color:"#b0000000"}
-   GradientStop {position:1;color:"transparent"}
-  }
  }
  function coverPressure(code,text){
   if(code===200&&text&&text.length<160){

@@ -20,7 +20,10 @@ int main(void) {
         zx_rust_pressure(NULL, 0, 0) != ZX_PRESSURE_UNKNOWN ||
         zx_rust_pressure(NULL, 0, ZX_PRESSURE_LOW) != (ZX_PRESSURE_LOW | ZX_PRESSURE_UNKNOWN) ||
         zx_rust_prefetch(0, 100, 100, 1, 190000, 200000, 0) != 0 ||
-        zx_rust_prefetch(0, ZX_LARGE_TRACK_BYTES, ZX_LARGE_TRACK_BYTES, 1, 190000, 200000, 0) != 2)
+        zx_rust_prefetch(ZX_PRESSURE_LOW, 50507983, 50507983, 1, 12000, 257909, 0) != 0 ||
+        zx_rust_prefetch(0, 50507983, 49500000, 0, 235000, 257909, 0) != 0 ||
+        zx_rust_prefetch(ZX_PRESSURE_BACKOFF, 100, 100, 1, 12000, 200000, 0) == 0 ||
+        zx_rust_prefetch(ZX_PRESSURE_WRITE_BUSY, 100, 100, 1, 12000, 200000, 0) == 0)
         return 1;
     puts("RUST_ARM_SMOKE_OK");
     return 0;

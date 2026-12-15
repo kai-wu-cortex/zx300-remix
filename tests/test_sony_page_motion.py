@@ -17,6 +17,12 @@ import QtQuick 2.3
 import QtTest 1.0
 Item {
  id:scene;width:480;height:800
+ // Record the state on the next animation tick. Polling with tryCompare
+ // alone misses the short neighbour flash between reset and the old timer.
+ Timer {
+  id:firstFrame;interval:1;property int count:-1
+  onTriggered:count=grid.invalidations
+ }
  Item {id:swipeItem;Item {id:viewport;width:480;height:542;Item {
   id:grid;width:480;height:800
   property real baseX:-480
@@ -89,11 +95,13 @@ Item {
    grid.x=grid.baseX;grid.y=grid.baseY;grid.writes=0;
    wait(70);compare(grid.invalidations,0,"no repair on creation or resize");
    for(var i=0;i<4;i++){
-    if(i%2)grid.x=0;else grid.y=2*grid.baseY;
+    if(i<2)grid.x=i*2*grid.baseX;else grid.y=(i-2)*2*grid.baseY;
     touch.finishedAnimation();
     grid.x=grid.baseX;grid.y=grid.baseY;grid.writes=0;
     compare(grid.invalidations,i,"must wait until native finish handler returns");
+    firstFrame.restart();
     tryCompare(grid,"invalidations",i+1,500);
+    compare(firstFrame.count,i+1,"the opposite neighbour must not linger on the grid");
     compare(grid.x,grid.baseX);compare(grid.y,grid.baseY);compare(grid.scale,1);
     checkStock();
    }
@@ -141,8 +149,10 @@ Item {
    // Late Sony footer reconfiguration can resize the viewport again
    // after the first successful refresh. Do not poke during the resize.
    viewport.height=514;grid.height=3*viewport.height;grid.y=-viewport.height;
+   firstFrame.restart();
    grid.writes=0;
    tryCompare(grid,"invalidations",11,500);checkStock();
+   compare(firstFrame.count,11,"resize must also refresh on the first tick");
    wait(720);
    viewport.height=542;grid.height=3*viewport.height;grid.y=-viewport.height;
    grid.writes=0;
@@ -158,9 +168,41 @@ Item {
    touch.swipeDirection=0;touch.finishedAnimation();
    tryCompare(grid,"invalidations",13,500);
    wait(520);compare(grid.invalidations,13,"completion consumes the fallback");
-   touch.finishedAnimation();
+   // The same 3x3 grid serves bookmark, queue and sound screens. These
+   // pages have no player fields. Model both native signal orderings and
+   // return immediately in the opposite direction for each neighbour.
+   var endpoints=[["bookmarks",1],["queue",-1],["sound",2],["library",-2]];
+   var expected=grid.invalidations;
+   for(var j=0;j<endpoints.length;j++){
+    secondary.objectName=endpoints[j][0];
+    var registry={};registry[secondary.objectName]=secondary;grid.cache=registry;
+    for(var back=0;back<2;back++){
+     var direction=endpoints[j][1]*(back?-1:1);
+     touch.pressed=true;touch.swipeDirection=direction;
+     touch.pressed=false;touch.swipeDirection=0;
+     if(Math.abs(direction)===1)grid.x=direction>0?2*grid.baseX:0;
+     else grid.y=direction>0?2*grid.baseY:0;
+     compare(grid.invalidations,expected,"never touch a moving grid");
+     if(back)touch.finishedAnimation();
+     grid.x=grid.baseX;grid.y=grid.baseY;grid.writes=0;
+     compare(grid.invalidations,++expected,"refresh the grid in the reset event");
+     page.x=back?viewport.width:0;secondary.x=back?0:viewport.width;
+     if(!back)touch.finishedAnimation();
+     firstFrame.restart();expected++;
+     tryCompare(firstFrame,"count",expected,400,secondary.objectName+" "+direction);
+     compare(grid.invalidations,expected);compare(provider.player(),back?page:null);
+     compare(secondary.scale,1);checkStock();
+    }
+   }
+   // Detach and reattach before the next tick. A pending completion
+   // belongs to the old gesture owner and must not survive the change.
+   touch.finishedAnimation();host.shellMotion=null;host.shellMotion=motion;
+   wait(90);compare(grid.invalidations,expected,"no writes from a detached gesture");
+   // The bundle explicitly uninstalls the listener before deferred Qt
+   // destruction. destroy() alone need not run before a 1 ms timer.
+   touch.finishedAnimation();provider.uninstall();
    motion.destroy();wait(100);checkStock();
-   compare(grid.invalidations,13,"no delayed writes after teardown");
+   compare(grid.invalidations,expected,"no delayed writes after teardown");
   }
  }
 }

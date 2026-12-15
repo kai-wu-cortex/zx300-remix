@@ -41,7 +41,7 @@ wiliwili 在建立 sysroot 后使用 tools/wiliwili-zx300/configure.sh，再 `cm
 
 `tools/build_native_cloud.sh` 和 `scripts/build_first_install_native.sh` 默认启用 [Rust 内存压力检测、缓存调度和 BPM 计算](../tools/native-cloud/rust-lite/README.md)。设置 `ZX300_RUST_LITE=0` 可显式构建 C 对照版。两套配置请分别使用空输出目录。启用时需要 Rust 的 `armv7-unknown-linux-gnueabihf` 目标及 GNU readelf。任一检查失败都要停止构建。
 
-Rust 策略在内存紧张时暂停后台复制，优先保留当前播放。仅在当前曲目完整、文件小于 48 MiB 且接近结尾时预取下一首，大文件切换时可能多等几秒。
+Rust 策略在内存紧张时暂停后台复制，优先保留当前播放。所有音质在当前歌曲完成校验后即可预取下一首，临近结尾且缓冲充足时也可提前启动。根据可用内存和写回压力调节，详见[音质与预取规则](cloud-source-quality.md)。
 
 NW-ZX300A 的 Sony 2.02 内核在释放 zram 交换页时出现过 `zram_slot_free_notify`、`scheduling while atomic` 和一次内核崩溃。默认构建不启动 zram，也不修改已有交换区。可在启动器日志中看到 `ZRAM_BOOT disabled-by-build`。Rust 的内存调度和 BPM 运算可独立运行。
 

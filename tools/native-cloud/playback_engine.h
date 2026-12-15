@@ -136,6 +136,36 @@ static void native_poll_decoder(void){
         native_play(native.index+1);
     }
 }
+static bool native_prefetch_due(unsigned elapsed,int duration){
+    if(duration<=0||elapsed>=(unsigned)duration)return false;
+    unsigned lead=(unsigned)duration/4;if(lead>30000)lead=30000;
+    return (unsigned)duration-elapsed<=lead;
+}
+/* Only the published contiguous prefix is playable. Leave a time AND a
+ * byte reserve for variable bitrate files. Use a lower stop threshold so
+ * one small dip does not throw away an in-flight download. */
+static bool native_prefix_reserve(unsigned received,unsigned total,unsigned elapsed,int duration,
+                                  unsigned ms,unsigned bytes){
+    if(!total||received>total||duration<=0||elapsed>=(unsigned)duration)return false;
+    unsigned reserve=(unsigned)duration-elapsed;if(reserve>ms)reserve=ms;
+    uint64_t horizon=(uint64_t)received*(unsigned)duration/total;
+    uint64_t consumed=(uint64_t)total*elapsed/(unsigned)duration;
+    return received>=consumed+bytes&&horizon>=elapsed+reserve;
+}
+static bool native_prefetch_buffered(int status,unsigned received,unsigned total,unsigned elapsed,int duration){
+    if(status==1)return total&&received==total;
+    return status==0&&native_prefix_reserve(received,total,elapsed,duration,10000,256u*1024u);
+}
+/* The first of two events wins: verified completion, or a safely buffered
+ * final quarter (at most 30 s). A seek can leave the prefix behind while
+ * the decoder has confirmed the whole remaining tail via its range map. */
+static bool native_prefetch_ready(int status,unsigned received,unsigned total,unsigned elapsed,
+                                  int duration,bool producer,bool tail_ready){
+    if(!total||received>total||(duration>0&&elapsed>=(unsigned)duration))return false;
+    if(status==1)return !producer&&native_prefetch_buffered(status,received,total,elapsed,duration);
+    return status==0&&producer&&native_prefetch_due(elapsed,duration)&&
+           (tail_ready||native_prefetch_buffered(status,received,total,elapsed,duration));
+}
 /* A completed, reaped prefetch has no writer. Recheck at point of use
  * (UI, stall, save, queue handoff), not at the keyboard polling rate. */
 static bool native_prefetch_complete(void){

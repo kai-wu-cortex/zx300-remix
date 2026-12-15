@@ -7,10 +7,11 @@
 #define ZX_PRESSURE_LOW 1u
 #define ZX_PRESSURE_UNKNOWN 32u
 #define ZX_PRESSURE_BACKOFF 64u
-#define ZX_LARGE_TRACK_BYTES (48u * 1024u * 1024u)
+#define ZX_PRESSURE_WRITE_BUSY 128u
 
 uint32_t zx_rust_pressure(const unsigned char *data, size_t length, uint32_t previous);
-/* Zero admits the prefetch. Sizes are bytes, times are milliseconds. */
+/* Call after the common C playable reserve check. Zero admits a download.
+ * Sizes are bytes, times are milliseconds. */
 uint32_t zx_rust_prefetch(uint32_t pressure, uint32_t total, uint32_t received,
                           int32_t status, uint32_t elapsed, int32_t duration, uint32_t busy);
 int32_t zx_rust_tempo(const float *ring, uint32_t count, uint32_t ticks);

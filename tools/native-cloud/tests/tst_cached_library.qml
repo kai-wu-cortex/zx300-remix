@@ -72,15 +72,27 @@ Item {
    tryCompare(cover,"status",Image.Ready);
    var wash=find("CloudAlbumWash");tryCompare(wash,"active",true);
    var palette=find("CloudAlbumPalette");verify(!!palette);
-   compare(palette.sourceItem,cover);compare(palette.textureSize,Qt.size(3,3));
-   var nav=find("CloudPlayerNavShade"),shade=find("CloudAlbumShade");
-   verify(nav.visible);verify(nav.gradient.stops[1].color.a>=0.65,"keep the header readable on white covers");
-   var stops=shade.gradient.stops;
-   for(var s=0;s<stops.length;s++){
-    compare(stops[s].color.r,stops[s].color.g);
-    compare(stops[s].color.g,stops[s].color.b,"only the album should add hue");
+   compare(palette.sourceItem,cover);compare(palette.textureSize,Qt.size(16,16));
+   verify(!find("CloudPlayerNavShade"));compare(wash.y,300);
+   // The fixture is one flat orange. Probe clear pixels outside text and controls.
+   // Both the GPU path and the no-shader fallback must blend straight through
+   // the join without the former dark stripe or a tinted header.
+   function checkFade(){
+    var frame=grabImage(app),x=12,top=frame.red(x,40),before=frame.red(x,299);
+    var mid=frame.red(x,390),join=frame.red(x,480),below=frame.red(x,650);
+    verify(top>210&&Math.abs(top-before)<4,"unshaded header");
+    verify(join>60&&join<before&&join>frame.green(x,480),"album colour retained");
+    verify(Math.abs(mid-(before+join)/2)<5,"linear blend");
+    verify(Math.abs(frame.red(x,478)-join)<5&&Math.abs(join-below)<5,"continuous album tint");
    }
-   compare(stops[1].color,app.color);
+   // Linux with the Qt software backend also enters the Linux component;
+   // allow its no-compiler watchdog to select the fallback before reading pixels.
+   tryVerify(function(){
+    var shader=find("CloudAlbumShader");
+    return !wash.item.useShader||(shader&&shader.status===ShaderEffect.Compiled);
+   },2200);
+   wait(90);checkFade();
+   if(wash.item.useShader){wash.item.useShader=false;wait(90);checkFade();}
    health={pressure:2};cover.checkHealth();tryCompare(wash,"active",false);
    tryVerify(function(){return !find("CloudAlbumPalette");});compare(line.text,"A");
    show(3999,89,"",true);compare(line.text,"");compare(line.cues,null);
@@ -92,7 +104,7 @@ Item {
    compare(app.lyrics[0].text,"缓存歌词");
    app.back();compare(line.text,"缓存歌词");compare(app.lyrics.length,0);
    app.page="home";compare(line.cues,null);tryCompare(wash,"active",false);
-   verify(!nav.visible);compare(app.color,app.baseInk);
+   compare(app.color,app.baseInk);
   }
   function test_online_flac_releases_cover_and_hidden_lyrics(){
    app.api="http://fixture/";app.page="player";app.coverMode=false;app.rows=[];

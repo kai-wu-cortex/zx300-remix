@@ -7,6 +7,7 @@ static struct playback_service_state {
  bool download_recovering;uint64_t download_retry_at,download_deadline;unsigned download_attempt;
  bool buffering,tail_ready,active,paused,hold,waiting,ended,liked,stream_failed,offline,offline_only,clearing;bool key_down[KEY_MAX+1];uint64_t heartbeat;
  struct native_job jobs[5],stream,prefetch;
+ unsigned prefetch_retries;uint64_t prefetch_retry_at;
  char thumb_id[24];unsigned thumb_revision;uint64_t thumb_started;
  char prefetch_path[512],prefetch_id[24],prefetch_cached_id[24];unsigned prefetch_received,prefetch_total;int prefetch_status;bool prefetch_failed;pid_t player;int player_in,player_out,volume,index;
  struct playback_session session;

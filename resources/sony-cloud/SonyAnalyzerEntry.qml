@@ -61,23 +61,64 @@ Item {
   var p=player();
   return p&&typeof p.initializeSpeAnaView==="function"?p:null;
  }
- // The native animator, page binding and viewport resize can finish on
- // different turns. Wait for the centred destination, then invalidate
- // both transforms once. Keep Sony's bindings, geometry and gesture owner.
+ // On a return swipe the animator ends at 0 or -2W. Sony re-centres
+ // the logical grid at -W and repopulates BOTH neighbours. A delayed
+ // first refresh can expose the opposite neighbour for several frames.
  property bool sawDirection:false
  property Item settlingGrid:null
+ property Item returningGrid:null
+ onGestureChanged:if(settlingGrid||returningGrid||sawDirection)cancelSync()
  function cancelSync(){
-  fallback.stop();afterSwipe.stop();watchResize.stop();settlingGrid=null;sawDirection=false;
+  fallback.stop();afterSwipe.stop();watchResize.stop();
+  returningGrid=null;settlingGrid=null;sawDirection=false;
+ }
+ function armReturn(){
+  if(!gesture||gesture.pressed||gesture.swipeDirection||!sawDirection)return;
+  returningGrid=motion.pageGrid;
+  fallback.restart();
+ }
+ function invalidateGrid(area){
+  area.scale=1.0001;
+  area.scale=1;
+ }
+ // Sony can redeploy all five screens within the same event as the
+ // coordinate reset, before the next timer tick. Mark just the grid dirty
+ // at that edge. The incoming page need not be bound or activated yet.
+ function gridReturned(){
+  var area=returningGrid, viewport=child(swipe,0);
+  if(!area||!viewport||area.x!==-viewport.width||area.y!==-viewport.height)return;
+  returningGrid=null;
+  if(!gesture||gesture.pressed||gesture.swipeDirection||!nativeApp||nativeApp.visible||
+     nativeApp.analysisOpen||currentDialog()||area!==motion.pageGrid||area!==child(viewport,0)||
+     !area.visible||!area.cache||viewport.width<=0||viewport.height<=0||
+     area.width!==3*viewport.width||area.height!==3*viewport.height||
+     area.scale!==1||area.rotation!==0)return;
+  invalidateGrid(area);
+ }
+ Connections {
+  target:bridge.returningGrid
+  onXChanged:bridge.gridReturned()
+  onYChanged:bridge.gridReturned()
+ }
+ function queueSync(delay){
+  if(!watchResize.running)return;
+  afterSwipe.stop();
+  afterSwipe.interval=delay;
+  afterSwipe.start();
  }
  function scheduleSync(){
+  var pending=returningGrid;
   cancelSync();
   if(!gesture)return;
   if(gesture.pressed){sawDirection=true;return;}
   var viewport=child(swipe,0),area=child(viewport,0);
   if(!area||area!==motion.pageGrid||area.width!==3*viewport.width)return;
   settlingGrid=area;
+  if(pending===area)returningGrid=area;
   watchResize.start();
-  afterSwipe.start();
+  // Let Sony finish assigning pages in this signal handler. Invalidate
+  // at the first animation tick, even when the new page is already loaded.
+  queueSync(1);
  }
  function syncDestination(){
   if(!gesture||gesture.pressed||!nativeApp||nativeApp.visible||nativeApp.analysisOpen||
@@ -85,13 +126,13 @@ Item {
   var area=motion.pageGrid, page=centerPage(true);
   if(!area||area!==settlingGrid||area!==child(child(swipe,0),0)){cancelSync();return;}
   if(!page||area.scale!==1||area.rotation!==0||page.scale!==1||page.rotation!==0){
-   if(watchResize.running)afterSwipe.restart();
+   queueSync(40);
    return;
   }
   // Never write x/y or redirect a native Animator. Restore scale before
   // scene sync so neither transform is presented at the temporary size.
-  area.scale=1.0001;
-  area.scale=1;
+  returningGrid=null;
+  invalidateGrid(area);
   if(isPlayer(page)||isHome(page)){
    page.scale=1.0001;
    page.scale=1;
@@ -102,9 +143,18 @@ Item {
  Timer {id:watchResize;interval:620;onTriggered:bridge.cancelSync()}
  Connections {
   target:bridge.settlingGrid
-  onHeightChanged:if(watchResize.running)afterSwipe.restart()
+  onHeightChanged:bridge.queueSync(1)
+  // A slow loader can reset the grid one turn after finishedAnimation.
+  // Wake a pending retry immediately when both coordinates are back.
+  onXChanged:bridge.centeredAgain()
+  onYChanged:bridge.centeredAgain()
  }
- Timer {id:afterSwipe;interval:40;onTriggered:bridge.syncDestination()}
+ function centeredAgain(){
+  var area=settlingGrid;
+  if(area&&afterSwipe.running&&afterSwipe.interval>1&&
+     area.x*3===-area.width&&area.y*3===-area.height)queueSync(1);
+ }
+ Timer {id:afterSwipe;interval:1;onTriggered:bridge.syncDestination()}
  // Cancelled fades can reset direction without a finishedAnimation.
  Timer {id:fallback;interval:330;onTriggered:bridge.scheduleSync()}
  Connections {
@@ -112,12 +162,12 @@ Item {
   ignoreUnknownSignals:true
   onPressedChanged:{
    if(bridge.gesture&&bridge.gesture.pressed){bridge.cancelSync();bridge.deadline=0;}
-   else if(bridge.gesture&&bridge.sawDirection&&!bridge.gesture.swipeDirection)fallback.restart();
+   else bridge.armReturn();
   }
   onSwipeDirectionChanged:{
    if(bridge.gesture&&bridge.gesture.swipeDirection){
     bridge.cancelSync();bridge.sawDirection=true;
-   }else if(bridge.gesture&&bridge.sawDirection&&!bridge.gesture.pressed)fallback.restart();
+   }else bridge.armReturn();
   }
   onFinishedAnimation:bridge.scheduleSync()
  }

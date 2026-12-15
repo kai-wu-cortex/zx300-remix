@@ -34,13 +34,15 @@ checks and separate device verification.
   Keep completed tracks available for handoff even while playback is buffering.
   Give a just-completed track priority over the next download. Explicit stop and track change
   still try to save completed audio.
-- Start prefetch only in the last quarter (up to 30 seconds) of a track smaller
-  than 48 MiB, after its state file reports completion and the producer and
-  periodic copies have exited. Serialize periodic copies.
+- Start one prefetch when the current track is verified and its producer
+  has exited, or during the last quarter (up to 30 seconds) with enough
+  playable audio. The C service checks the contiguous reserve (10 seconds
+  and 256 KiB) or a confirmed complete tail after seeking. Serialize saves.
 - Use the same sample with a separate threshold for new playlist downloads,
   thumbnails and companion requests. Pause below 22 MiB available or 10 MiB
-  free. Resume at 32 MiB available and 12 MiB free. The higher 48/64 MiB
-  thresholds still apply to speculative prefetch. The batch keeps its cursor, finishes
+  free. Resume at 32 MiB available and 12 MiB free. Prefetch follows these
+  limits and also defers new downloads during heavy writeback. The higher
+  48/64 MiB thresholds govern periodic copies. The batch keeps its cursor, finishes
   in-flight writes and releases its idle wake lock. Sampling failure blocks
   new work without changing the last valid low-memory latch.
 
