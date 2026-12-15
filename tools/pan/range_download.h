@@ -77,7 +77,7 @@ static int fetch_ranges(const char*url,FILE*file,size_t total){
  const uint64_t deadline=range_clock()+range_budget_ms(total);
  curl_easy_setopt(c,CURLOPT_URL,url);
 #ifndef CLOUD_HOST_TEST
- curl_easy_setopt(c,CURLOPT_INTERFACE,"bnep0");
+ pan_download_socket(c,stream_flac);
 #endif
  curl_easy_setopt(c,CURLOPT_PROXY,"");curl_easy_setopt(c,CURLOPT_PROTOCOLS_STR,"https");
  curl_easy_setopt(c,CURLOPT_FOLLOWLOCATION,0L);curl_easy_setopt(c,CURLOPT_SSL_VERIFYPEER,1L);curl_easy_setopt(c,CURLOPT_SSL_VERIFYHOST,2L);

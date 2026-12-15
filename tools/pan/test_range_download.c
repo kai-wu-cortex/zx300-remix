@@ -11,6 +11,7 @@
 #include <curl/curl.h>
 #include "../native-cloud/stream_ranges.h"
 #define ROOT "."
+#define CLOUD_HOST_TEST
 static volatile int cancelled;
 static char stream_path[512];static bool last_download_retryable;
 static const char*err="";static size_t prefix;static int status;static unsigned publications;

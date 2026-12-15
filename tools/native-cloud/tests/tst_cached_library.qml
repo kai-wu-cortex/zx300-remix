@@ -73,6 +73,14 @@ Item {
    var wash=find("CloudAlbumWash");tryCompare(wash,"active",true);
    var palette=find("CloudAlbumPalette");verify(!!palette);
    compare(palette.sourceItem,cover);compare(palette.textureSize,Qt.size(3,3));
+   var nav=find("CloudPlayerNavShade"),shade=find("CloudAlbumShade");
+   verify(nav.visible);verify(nav.gradient.stops[1].color.a>=0.65,"keep the header readable on white covers");
+   var stops=shade.gradient.stops;
+   for(var s=0;s<stops.length;s++){
+    compare(stops[s].color.r,stops[s].color.g);
+    compare(stops[s].color.g,stops[s].color.b,"only the album should add hue");
+   }
+   compare(stops[1].color,app.color);
    health={pressure:2};cover.checkHealth();tryCompare(wash,"active",false);
    tryVerify(function(){return !find("CloudAlbumPalette");});compare(line.text,"A");
    show(3999,89,"",true);compare(line.text,"");compare(line.cues,null);
@@ -84,6 +92,7 @@ Item {
    compare(app.lyrics[0].text,"缓存歌词");
    app.back();compare(line.text,"缓存歌词");compare(app.lyrics.length,0);
    app.page="home";compare(line.cues,null);tryCompare(wash,"active",false);
+   verify(!nav.visible);compare(app.color,app.baseInk);
   }
   function test_online_flac_releases_cover_and_hidden_lyrics(){
    app.api="http://fixture/";app.page="player";app.coverMode=false;app.rows=[];
@@ -98,6 +107,15 @@ Item {
    app.consume(snapshot("flac",true,false));
    var image=find("CloudCatalogCover"),line=find("CloudPlayerArtist");
    compare(line.text,"缓冲中 · 256 KiB / 20.0 MiB");
+   var p=snapshot("flac",true,false).player;
+   app.updateBufferRate(null,0);app.updateBufferRate(p,1000);
+   p.received+=393216;app.updateBufferRate(p,4000);
+   compare(line.text,"缓冲中 · 128 KiB/s · 1%");
+   app.updateBufferRate(p,7000);compare(line.text,"缓冲中 · 0 KiB/s · 1%");
+   p.received=0;app.updateBufferRate(p,7100);compare(app.bufferKiB,-1);
+   p.received=16777216;app.updateBufferRate(p,10100);compare(app.bufferKiB,-1);
+   p.received+=393216;app.updateBufferRate(p,13100);compare(app.bufferKiB,128);
+   p.paused=true;app.updateBufferRate(p,13200);compare(app.bufferKiB,-1);
    tryVerify(function(){return !find("CloudCoverFade");});
    compare(find("CloudLyrics").count,0);
    tryCompare(image,"status",Image.Ready);

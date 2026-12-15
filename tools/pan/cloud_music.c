@@ -30,6 +30,7 @@
 #include <sys/file.h>
 #ifndef CLOUD_HOST_TEST
 #include <sys/prctl.h>
+#include "pan_download_socket.h"
 #endif
 #include <sys/statvfs.h>
 #include <time.h>
@@ -151,7 +152,7 @@ static int fetch(const char *url, struct sink *s, long seconds) {
     s->retryable=false;s->resume_at=s->file&&s->md5?s->size:0;s->http_status=0;s->range_ok=false;
     curl_easy_setopt(c,CURLOPT_URL,url);
 #ifndef CLOUD_HOST_TEST
-    curl_easy_setopt(c,CURLOPT_INTERFACE,"bnep0");
+    pan_download_socket(c,stream_flac && s->file && s->md5);
 #endif
     /* Session cookies go only to the first-party API, never to artwork/audio
      * CDNs. Credentials remain in private internal storage, not USB storage. */

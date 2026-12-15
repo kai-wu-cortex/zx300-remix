@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import QtQuick 2.3
 Rectangle {
- id: app; objectName: "ZX300NativeCloud"; width: 480; height: 800; z: 150; color: app.baseInk; visible: false
+ id: app; objectName: "ZX300NativeCloud"; width: 480; height: 800; z: 150; color: mediaPage?playerBase:app.baseInk; visible: false
  // A late Qt 5.3 paint can outlive the Loader or a list delegate.
  // getContext() itself uses the window, so guard it before making the call.
  function canvasAttached(canvas){
@@ -506,11 +506,33 @@ Rectangle {
  readonly property bool fillingAudio:!!player.waiting&&!player.offline&&!player.paused&&
      !sessionData.outputSwitching&&!sessionData.downloadRecovering&&
      (player.phase==="starting"||player.phase==="buffering")
+ // Measure the published prefix only when waiting for this song. One
+ // snapshot per window, no extra polling and no samples from prefetch.
+ property var bufferSample:null
+ property int bufferKiB:-1
+ function updateBufferRate(p,now){
+  if(!p||!p.waiting||p.offline||p.paused||!p.total||!p.song||
+     (p.phase!=="buffering"&&p.phase!=="starting")||p.received>=p.total){
+   bufferSample=null;bufferKiB=-1;return;
+  }
+  var id=String(p.song.id||""),bytes=p.received||0,last=bufferSample;
+  var ms=last?now-last.at:0;
+  if(!last||id!==last.id||p.total!==last.total||bytes<last.bytes||ms<0||ms>8000){
+   bufferKiB=-1;
+  }else{
+   if(ms<3000)return;
+   var speed=Math.round((bytes-last.bytes)*1000/(ms*1024));
+   // Filling a hole can publish a whole cached island in one update.
+   bufferKiB=speed>1024?-1:speed;
+  }
+  bufferSample={id:id,bytes:bytes,at:now,total:p.total};
+ }
  function bufferingText(){
   if(!fillingAudio)return "";
   if(!player.total)return "正在连接音源…";
   var received=Math.max(0,Math.min(player.total,player.received||0));
   if(received===player.total)return "正在校验音频…";
+  if(bufferKiB>=0)return "缓冲中 · "+bufferKiB+" KiB/s · "+Math.floor(received*100/player.total)+"%";
   var amount=received>=1048576?(received/1048576).toFixed(1)+" MiB":Math.floor(received/1024)+" KiB";
   return "缓冲中 · "+amount+" / "+(player.total/1048576).toFixed(1)+" MiB";
  }
@@ -545,7 +567,8 @@ Rectangle {
  // ambient art behind it instead of loading another size of the first jacket.
  property string backgroundId:page==="flow"&&!waveActive?flowSong.id:song.id
  property int artThumbnailSize:128
- property color mediaTint:"#51465e"
+ readonly property color playerBase:"#171717"
+ property color mediaTint:playerBase
  property int waveStartIndex:0
  function openFlow(){
   if(catalogJob)return;
@@ -842,6 +865,7 @@ Rectangle {
   return lyricWords(text.substring(start,end<0?text.length:end));
  }
  function consume(s){
+  updateBufferRate(s.active&&!s.outputSwitching&&!s.downloadRecovering?s.player:null,Date.now());
   // A completed cache write changes the URL itself. Drop only the delayed
   // placeholder retries for that song, even on the same command revision.
   if(s.artState==="ready"&&s.artRevision!==sessionData.artRevision&&s.player&&s.player.song)cancelArtRetry(s.player.song.id);
@@ -994,8 +1018,8 @@ Rectangle {
 
  Item {anchors.fill:parent;clip:true
   Image {id:atmosphere;anchors.fill:parent;source:visible&&!app.boundedArtwork?art(backgroundId):"";sourceSize.width:16;sourceSize.height:16;fillMode:Image.PreserveAspectCrop;smooth:true;asynchronous:true;opacity:0.7;onStatusChanged:if(status===Image.Error&&backgroundId===song.id)artDecodeError()}
-  Rectangle {anchors.fill:parent;color:mediaPage?"#301b1428":"#a015131f"}
-  Rectangle {anchors.fill:parent;color:app.boundedArtwork?app.baseInk:mediaTint;opacity:mediaPage?(app.boundedArtwork?1:0.72):0}
+  Rectangle {anchors.fill:parent;color:mediaPage?"#50000000":"#a015131f"}
+  Rectangle {anchors.fill:parent;color:app.boundedArtwork?app.playerBase:mediaTint;opacity:mediaPage?(app.boundedArtwork?1:0.72):0}
  }
  Item {id:coverPosition;objectName:"CloudCoverPosition";width:480;height:800;visible:mediaPage
  // Let the retired viewport drain before fetching the new cover. The
@@ -1035,12 +1059,12 @@ Rectangle {
     ShaderEffectSource {objectName:"CloudAlbumPalette";y:180;width:480;height:360
      sourceItem:catalogCover;textureSize:Qt.size(3,3);smooth:true;live:true
     }
-    Rectangle {anchors.fill:parent
+    Rectangle {objectName:"CloudAlbumShade";anchors.fill:parent
      gradient:Gradient {
-      GradientStop {position:0;color:Qt.rgba(app.baseInk.r,app.baseInk.g,app.baseInk.b,0)}
-      GradientStop {position:1/3;color:app.baseInk}
-      GradientStop {position:0.57;color:"#890b0913"}
-      GradientStop {position:1;color:"#ca0b0913"}
+      GradientStop {position:0;color:"transparent"}
+      GradientStop {position:1/3;color:app.playerBase}
+      GradientStop {position:0.57;color:"#a3000000"}
+      GradientStop {position:1;color:"#c8000000"}
      }
     }
    }
@@ -1066,12 +1090,21 @@ Rectangle {
     for(var py=1;py<16;py+=2)for(var px=1;px<16;px+=2){var at=(py*16+px)*4,r=pixels[at],g=pixels[at+1],b=pixels[at+2],high=Math.max(r,g,b),low=Math.min(r,g,b);if(high-low<35||high<55)continue;
      var key=Math.floor(r/48)*36+Math.floor(g/48)*6+Math.floor(b/48),bucket=buckets[key]||{n:0,r:0,g:0,b:0};bucket.n++;bucket.r+=r;bucket.g+=g;bucket.b+=b;buckets[key]=bucket;if(!best||bucket.n>best.n)best=bucket;
     }
-    app.mediaTint=best?Qt.rgba(best.r/best.n/255*0.8,best.g/best.n/255*0.8,best.b/best.n/255*0.8,1):"#45454b";sampledArtwork=artwork;
+    app.mediaTint=best?Qt.rgba(best.r/best.n/255*0.8,best.g/best.n/255*0.8,best.b/best.n/255*0.8,1):"#454545";sampledArtwork=artwork;
    }
    c.clearRect(0,0,width,height);c.drawImage(artwork,0,0,480,480);
    c.globalCompositeOperation="destination-in";var fade=c.createLinearGradient(0,300,0,480);fade.addColorStop(0,"white");fade.addColorStop(1,"transparent");c.fillStyle=fade;c.fillRect(0,0,width,height);c.globalCompositeOperation="source-over";}
  }
  }}
+ }
+ // Keep light controls legible on white jackets. This layer sits above
+ // the cover, outside its palette sample, and below the native hit areas.
+ Rectangle {objectName:"CloudPlayerNavShade";visible:app.mediaPage;width:480;height:144
+  gradient:Gradient {
+   GradientStop {position:0;color:"#be000000"}
+   GradientStop {position:0.46;color:"#b0000000"}
+   GradientStop {position:1;color:"transparent"}
+  }
  }
  function coverPressure(code,text){
   if(code===200&&text&&text.length<160){

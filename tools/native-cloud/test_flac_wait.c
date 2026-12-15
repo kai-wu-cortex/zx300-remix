@@ -10,13 +10,17 @@
 #include "vendor/dr_flac.h"
 
 static uint64_t tick,step,cancel_at,paused_until;
-static unsigned long prefix,total,grow_from;
+static unsigned long prefix,total,grow_from,link_bps;
 static int status;
 static unsigned polls,pumps,events,reads;
 static bool filling;
 static uint64_t clock_ms(void){return tick;}
 static int available(const char*path,unsigned long*got,unsigned long*size){
  (void)path;polls++;*got=grow_from?grow_from+(unsigned long)(tick/1000)*STREAM_BLOCK:prefix;
+ if(link_bps){
+  uint64_t bytes=tick*link_bps/1000;
+  *got=bytes>=total?total:(unsigned long)(bytes/STREAM_BLOCK)*STREAM_BLOCK;
+ }
  *size=total;return status;
 }
 static int pump(void*context){
@@ -40,7 +44,7 @@ static int read_data(int fd,void*buf,size_t size,long offset){
 #include "flac_stream.h"
 
 static struct flac_input start(const char*path){
- tick=step=paused_until=0;cancel_at=UINT64_MAX;
+ tick=step=paused_until=link_bps=0;cancel_at=UINT64_MAX;
  grow_from=prefix=polls=pumps=events=reads=0;total=32*STREAM_BLOCK;status=0;filling=false;
  return (struct flac_input){.size=total,.path=path,.context=NULL,.pump=pump,.buffer_event=signal_buffer};
 }
@@ -76,6 +80,24 @@ int main(int argc,char**argv){
   assert(flac_read(&i,buf,64)==64&&tick==started+sec*1000);
  }
  assert(events==2);
+ /* Reproduce a 24/48 stream at the player's measured average payload
+  * rate. Feed only fully published blocks, consume at the mean bit rate.
+  * Two refills, not a fresh PCM teardown every few seconds. */
+ i=start(path);i.size=total=50507983;link_bps=130615;
+ flac_set_lead(&i,0,48000,257909ull*48);
+ assert(flac_prime(&i)&&tick<=10000&&events==2);
+ for(unsigned ms=100;ms<=257900;ms+=100){
+  tick+=100;
+  i.pos=(uint64_t)total*ms/257909-64;
+  uint64_t before=tick;
+  assert(flac_read(&i,buf,64)==64&&tick-before<=60000);
+ }
+ fprintf(stderr,"24/48 simulated FLAC: %u refills, %llu ms total\n",events/2-1,(unsigned long long)tick);
+ assert(!filling&&events<=6&&tick>=386000&&tick<394000);
+ /* A long refill must respond to stop without waiting for its target. */
+ i=start(path);i.size=total=50507983;link_bps=130615;cancel_at=21000;
+ flac_set_lead(&i,0,48000,257909ull*48);
+ assert(!flac_read(&i,buf,64)&&i.interrupted&&!i.failed&&tick==cancel_at&&!reads);
  /* Never hold playback indefinitely to meet a projected deficit. */
  i=start(path);i.size=total=300*STREAM_BLOCK;grow_from=STREAM_BLOCK;
  flac_set_lead(&i,0,44100,100*44100);

@@ -10,7 +10,8 @@ struct flac_input {
 static void flac_buffering(struct flac_input*i,bool value){
  if(i->buffering!=value){i->buffering=value;if(i->buffer_event)i->buffer_event(i->context,value);}
 }
-enum { FLAC_PAUSED=2, FLAC_SOFT_MS=3000, FLAC_STALL_MS=120000 };
+enum { FLAC_PAUSED=2, FLAC_SOFT_MS=3000, FLAC_STALL_MS=120000,
+       FLAC_START_LEAD_MS=10000, FLAC_REFILL_LEAD_MS=60000 };
 /* Prefer six seconds on a fast link. On a slower link allow a smaller
  * contiguous reserve after three seconds, still enough to prime PCM4.
  * Do not budget embedded art or padding as music. No PCM allocation here. */
@@ -25,17 +26,21 @@ static void flac_set_lead(struct flac_input*i,uint64_t first,unsigned rate,uint6
 static uint64_t flac_ahead(struct flac_input*i,uint64_t start,uint64_t n){
  return n<i->size-start?start+n:i->size;
 }
-/* If the link is slightly slower than playback, build the missing lead
+/* If the link is slower than playback, build the missing lead
  * once instead of opening and draining the DAC every few seconds. Measure
  * only newly published contiguous data at the decoder, never a hole, the
  * length of a sparse file or network traffic from other requests. */
-static uint64_t flac_extra_lead(const struct flac_input*i,uint64_t growth,uint64_t ms){
+static uint64_t flac_extra_lead(const struct flac_input*i,uint64_t growth,uint64_t ms,bool prime){
  uint64_t bps=i->audio_bps,remaining=i->size-i->pos;
  if(!bps||remaining<bps*20||growth<2*STREAM_BLOCK||ms<FLAC_SOFT_MS)return 0;
  uint64_t delivered=growth*1000/ms;
  if(delivered>=bps)return 0;
  uint64_t lead=remaining*(bps-delivered)/bps+bps;
- return lead>4194304?4194304:lead;
+ /* This is a distance in the existing cache file, not a RAM allocation.
+  * Keep the small startup budget. After an actual underrun allow time
+  * to build a useful runway on high-bitrate, bandwidth-limited tracks. */
+ uint64_t cap=prime?4u*1024*1024:12u*1024*1024;
+ return lead>cap?cap:lead;
 }
 enum flac_fill {FLAC_READ,FLAC_START,FLAC_SEEK};
 static int flac_wait_for(struct flac_input*i,uint64_t needed,bool verified,enum flac_fill kind){
@@ -80,12 +85,11 @@ static int flac_wait_for(struct flac_input*i,uint64_t needed,bool verified,enum 
    * read or the completion/checksum barrier, even when the timer expires. */
   if(!verified&&i->refill&&reserve&&end>=needed&&now-started>=FLAC_SOFT_MS&&
      end>=flac_ahead(i,i->pos,reserve))ready=true;
-  /* At most 10 seconds total for optional startup lead, 16 on a real
-   * refill. A user seek keeps its short start. Reevaluate as speed
-   * recovers. Neither this nor the soft limit admits missing bytes. */
+  /* Extend only a real refill, never a seek. Reevaluate as speed
+   * recovers. Neither deadline admits missing bytes. */
   if(ready&&!verified&&i->refill&&kind!=FLAC_SEEK&&end>baseline&&end<i->size&&
-     now-started<(prime?10000u:16000u)){
-   uint64_t extra=flac_extra_lead(i,end-baseline,now-started);
+     now-started<(prime?FLAC_START_LEAD_MS:FLAC_REFILL_LEAD_MS)){
+   uint64_t extra=flac_extra_lead(i,end-baseline,now-started,prime);
    if(extra&&end<flac_ahead(i,i->pos,extra))ready=false;
   }
   if(ready&&(!verified||state==1)){
