@@ -66,6 +66,19 @@ Item {
    compare(tile.sourceSize.height,160);compare(String(tile.source),url);
    app.thumbnailVersions={"1":3};tryVerify(function(){return String(tile.source)!==url;});tryCompare(tile,"status",Image.Ready);
   }
+  function test_large_online_flow_releases_offscreen_images(){
+   var queue=[];
+   for(var i=0;i<100;i++)queue.push({id:String(i+1),name:"Song "+i,artist:"Artist"});
+   app.rows=queue;app.listing="favorites";app.openFlow();
+   var flow=item("CloudCoverFlow");compare(flow.count,100);
+   var first=item("CloudQueueArt0");tryCompare(first,"status",Image.Ready);
+   verify(!first.cache);compare(first.sourceSize.width,256);compare(first.sourceSize.height,256);
+   flow.currentIndex=58;
+   tryVerify(function(){return !item("CloudQueueArt0")&&!!item("CloudQueueArt58");});
+   tryCompare(item("CloudQueueArt58"),"status",Image.Ready);
+   app.visible=false;tryCompare(flow,"count",0);
+   tryVerify(function(){return !item("CloudQueueArt58");});
+  }
   function test_landscape_detail_during_motion(){
    app.openFlow();var w=item("WaveLibrary");
    w.wide=true;tryCompare(item("WaveBody"),"rotation",90);

@@ -48,6 +48,13 @@ Item {
    tryCompare(app,"playerReveal",1,700);tryCompare(app,"capsuleAnimating",false,700);compare(cover.scale,1);compare(cover.y,0);
    app.back();app.openFromCapsule();verify(app.capsuleAnimating);app.back();verify(!app.capsuleAnimating);compare(app.playerReveal,1);
   }
+  function test_full_art_released_when_closed(){
+   app.coverMode=true;
+   var full=findChild(app,"CloudFullArt");
+   tryCompare(full,"status",Image.Ready);verify(!full.cache);
+   compare(full.sourceSize.width,384);compare(full.sourceSize.height,384);
+   app.back();verify(!app.coverMode);tryCompare(full,"status",Image.Null);
+  }
   function test_track_change_releases_previous_artwork(){
    var cover=findChild(app,"CloudCoverFade"),old=cover.artwork;tryVerify(function(){return cover.isImageLoaded(old);},3000);
    app.sessionData={active:true,player:{volume:7},queue:[]};wait(100);compare(cover.artwork,"");verify(!cover.isImageLoaded(old));

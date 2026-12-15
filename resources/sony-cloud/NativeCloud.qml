@@ -1599,7 +1599,7 @@ Rectangle {
   sourceComponent:Component { WaveLibrary { host:app } }
  }
  Item {visible:page==="flow"&&!app.waveActive;anchors.fill:parent
-  PathView {id:coverFlow;objectName:app.waveActive?"QueueFlow":"CloudCoverFlow";x:0;y:84;width:480;height:520;clip:true;model:page==="flow"&&!app.waveActive?rows:[];pathItemCount:7;preferredHighlightBegin:0.5;preferredHighlightEnd:0.5;highlightRangeMode:PathView.StrictlyEnforceRange;snapMode:PathView.SnapToItem;dragMargin:200;flickDeceleration:1200;maximumFlickVelocity:1500;highlightMoveDuration:260
+  PathView {id:coverFlow;objectName:app.waveActive?"QueueFlow":"CloudCoverFlow";x:0;y:84;width:480;height:520;clip:true;model:app.visible&&page==="flow"&&!app.waveActive?rows:[];pathItemCount:7;preferredHighlightBegin:0.5;preferredHighlightEnd:0.5;highlightRangeMode:PathView.StrictlyEnforceRange;snapMode:PathView.SnapToItem;dragMargin:200;flickDeceleration:1200;maximumFlickVelocity:1500;highlightMoveDuration:260
    path:Path {startX:app.flowVertical?240:10;startY:app.flowVertical?-20:268
     PathAttribute {name:"turn";value:80}PathAttribute {name:"size";value:0.55}PathAttribute {name:"depth";value:0}
     PathLine {x:app.flowVertical?240:66;y:app.flowVertical?90:268}PathPercent {value:0.4}PathAttribute {name:"turn";value:74}PathAttribute {name:"size";value:0.72}PathAttribute {name:"depth";value:2}
@@ -1607,11 +1607,14 @@ Rectangle {
     PathLine {x:app.flowVertical?240:414;y:app.flowVertical?446:268}PathPercent {value:0.6}PathAttribute {name:"turn";value:-74}PathAttribute {name:"size";value:0.72}PathAttribute {name:"depth";value:2}
     PathLine {x:app.flowVertical?240:470;y:app.flowVertical?556:268}PathPercent {value:1}PathAttribute {name:"turn";value:-80}PathAttribute {name:"size";value:0.55}PathAttribute {name:"depth";value:0}
    }
-   delegate:Item {id:flowCard;width:304;height:318;scale:PathView.size;z:PathView.depth;rotation:(1-Math.abs(PathView.turn)/80)*(app.flowVertical?6:-5)
-    transform:Rotation {origin.x:152;origin.y:152;axis.x:app.flowVertical?1:0;axis.y:app.flowVertical?0:1;axis.z:0;angle:flowCard.PathView.turn}
+   delegate:Item {id:flowCard;width:304;height:318;scale:PathView.size||1;z:PathView.depth||0;rotation:(1-Math.abs(turnAngle)/80)*(app.flowVertical?6:-5)
+    // PathView assigns its custom attributes after delegate creation.
+    readonly property real turnAngle:PathView.turn||0
+    transform:Rotation {origin.x:152;origin.y:152;axis.x:app.flowVertical?1:0;axis.y:app.flowVertical?0:1;axis.z:0;angle:flowCard.turnAngle}
     Rectangle {x:3;y:7;width:304;height:306;color:"#33000000";radius:4}
     Rectangle {width:304;height:304;color:"#50464f";Loader {anchors.centerIn:parent;width:50;height:50;sourceComponent:glyph;property string symbol:"music"}}
-    Image {width:304;height:304;source:art(modelData.id);fillMode:Image.PreserveAspectCrop;asynchronous:true;sourceSize.width:256;sourceSize.height:256;onStatusChanged:if(status===Image.Error)queueArtRetry(modelData.id)}
+    // On long queues keep only the seven live delegates, not every passed jacket in Qt's image cache.
+    Image {objectName:"CloudQueueArt"+index;width:304;height:304;cache:coverFlow.count<=20;source:art(modelData.id);fillMode:Image.PreserveAspectCrop;asynchronous:true;sourceSize.width:256;sourceSize.height:256;onStatusChanged:if(status===Image.Error)queueArtRetry(modelData.id)}
     Rectangle {y:304;width:304;height:14;color:index%3===0?"#b99066":index%3===1?"#9f687f":"#758f9d";Text {font.family:app.uiFont;anchors.centerIn:parent;width:286;text:modelData.name;color:"white";font.pixelSize:10;elide:Text.ElideRight;horizontalAlignment:Text.AlignHCenter}}
     MouseArea {objectName:"CloudFlowCard"+index;anchors.fill:parent;onClicked:{if(coverFlow.currentIndex===index)playFlow(index);else coverFlow.currentIndex=index;}}
    }
@@ -2066,7 +2069,7 @@ Rectangle {
  Rectangle {id:coverView;objectName:"ZX300FullCover";anchors.fill:parent;z:35;color:"#000000";visible:coverMode
   opacity:coverMode?1:0
   Behavior on opacity {NumberAnimation {duration:160}}
-  Image {id:fullArt;anchors.fill:parent;cache:false;source:visible?art(song.id):"";fillMode:Image.PreserveAspectFit;asynchronous:true;sourceSize.width:384;sourceSize.height:384}
+  Image {id:fullArt;objectName:"CloudFullArt";anchors.fill:parent;cache:false;source:visible?art(song.id):"";fillMode:Image.PreserveAspectFit;asynchronous:true;sourceSize.width:384;sourceSize.height:384}
   Text {font.family:app.uiFont;anchors.centerIn:parent;visible:fullArt.status!==Image.Ready;text:sessionData.artState==="failed"?"封面暂不可用":"正在加载封面";color:secondary;font.pixelSize:24}
   MouseArea {anchors.fill:parent;onClicked:app.coverMode=false}
   Rectangle {x:140;y:630;width:200;height:56;radius:4;color:"#25272b";visible:fullArt.status===Image.Error&&sessionData.artState==="failed"

@@ -78,13 +78,20 @@ Item {
    for(var i=0;i<symbols.length;i++){
     var icon=findChild(app,"CloudPlayerUtilityIcon"+i);
     verify(!!icon);compare(icon.symbol,symbols[i]);
+    verify(!!icon.item);compare(icon.item.name,symbols[i]);
     compare(icon.x*2+icon.width,icon.parent.width);
+    var pos=icon.parent.mapToItem(app,0,0);
+    verify(pos.x>=0&&pos.x+icon.parent.width<=app.width);
    }
    var shortcut=findChild(app,"V3AnalysisShortcut");
    verify(!!shortcut&&shortcut.visible&&shortcut.enabled);
-   mouseClick(shortcut);verify(app.analysisOpen);verify(!app.playerMenu);
-   verify(panel().visible);
-   mouseClick(findChild(panel(),"AnalyzerBack"));verify(!app.analysisOpen);compare(app.page,"player");
+   var loader=findChild(app,"AnalyzerLoader");
+   for(var pass=0;pass<2;pass++){
+    mouseClick(shortcut);verify(app.analysisOpen);verify(!app.playerMenu);
+    verify(loader.item&&loader.item.visible);compare(app.analysisSony,null);
+    if(pass===0)mouseClick(findChild(loader.item,"AnalyzerBack"));else app.back();
+    verify(!app.analysisOpen);compare(app.page,"player");verify(!loader.item);
+   }
   }
   function test_menu(){
    mouseClick(findChild(app,"CloudPlayerMore"));verify(app.playerMenu);
