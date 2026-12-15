@@ -114,11 +114,12 @@ def _first_bytes(first, config_sha):
     require(type(first) is dict and set(first) == {
         'schema','transaction','model_id','device_sha256','bundle_sha256','backup','originals'
     }, 'Invalid first application receipt')
+    from sony_models import model_info
+    model_info(first['model_id'])
     tag = first['transaction']
     require(type(first['schema']) is int and first['schema'] == 2
             and isinstance(tag,str) and re.fullmatch('[0-9]{8}-[0-9]{6}-[0-9a-f]{8}',tag)
             and first['backup'] == '/contents/ZX300-Remix-Backups/'+tag
-            and first['model_id'] == '0x23000004'
             and isinstance(first['device_sha256'],str)
             and re.fullmatch('[0-9a-f]{64}',first['device_sha256'])
             and first['bundle_sha256'] == COMPACT_SHA
@@ -207,7 +208,10 @@ complete_created=1
     return checks,backup,finish,undo
 
 
-def _script(ident, manifest, plan_sha, config_sha, new_config_sha, req_sha, count, *, first=None):
+def _script(ident, manifest, plan_sha, config_sha, new_config_sha, req_sha, count, *, first=None, model='0x23000004'):
+    from sony_models import model_info
+    model_info(model)
+    require(first is None or first['model_id']==model, 'First receipt model mismatch')
     files = manifest['files']
     # Only the two original entry points may exist in /system. The application
     # directories on FAT may remain as empty trees from a verified restoration.
@@ -296,7 +300,7 @@ state() {{
  $B sync
 }}
 test "$($B id -u)" = 0
-test "$($B awk '{{for(i=1;i<=NF;i++) if ($i ~ /^icx_pm_helper[.]icx_modelid=/) print $i}}' /proc/cmdline)" = icx_pm_helper.icx_modelid=0x23000004
+test "$($B awk '{{for(i=1;i<=NF;i++) if ($i ~ /^icx_pm_helper[.]icx_modelid=/) print $i}}' /proc/cmdline)" = icx_pm_helper.icx_modelid={model}
 readonly_system
 directory /contents
 directory "$TX"
@@ -478,8 +482,11 @@ def _host_originals(d, work, config_sha):
                                   for line in config.split(b'\n')))
 
 
-def deploy(d, bundle: Path, work: Path, ident: str, expected_config_sha: str, *, first=None):
+def deploy(d, bundle: Path, work: Path, ident: str, expected_config_sha: str, *, first=None, model='0x23000004'):
     """Deploy into a newly created RX request. Never resume a partial write."""
+    from sony_models import model_info
+    model_info(model)
+    require(first is None or first['model_id']==model, 'First receipt model mismatch')
     require(re.fullmatch('[0-9a-f]{16}', ident)
             and re.fullmatch('[0-9a-f]{64}', expected_config_sha), 'Invalid deployment identity')
     bundle, work = Path(bundle), Path(work)
@@ -531,7 +538,7 @@ $B df -k /contents | $B awk 'END{{print $4}}'
 '''
     new_config_sha = _host_originals(d, work, expected_config_sha)
     script = _script(ident, manifest, archive.sha(plan), expected_config_sha,
-                     new_config_sha, request_sha, len(groups), first=first)
+                     new_config_sha, request_sha, len(groups), first=first, model=model)
     staged, installed = _checks(files), _checks(files, True)
     require(len(script)+len(plan)+len(staged)+len(installed) <= 2*MIB,
             'Unexpected transfer journal size')

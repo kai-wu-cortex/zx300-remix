@@ -100,8 +100,10 @@ def space_budget(files, archive_bytes, script_bytes):
 
 
 def validate(p):
+    from sony_models import model_info
     transition(p)
-    if not re.fullmatch('[0-9a-f]{16}',p.get('id','')) or p.get('model_id')!='0x23000004':
+    model_info(p.get('model_id'))
+    if not re.fullmatch('[0-9a-f]{16}',p.get('id','')):
         raise ValueError('Invalid identity/model profile')
     for name in ('device_sha256','usb_serial_sha256','history_sha256','installed_receipt_sha256'):
         if not re.fullmatch('[0-9a-f]{64}',p.get(name,'')):raise ValueError('Missing identity/history binding')

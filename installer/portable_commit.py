@@ -88,6 +88,7 @@ def installed_source(d,previous):
     p=verify_previous(previous)['profile']
     need(p['device_sha256']==d.serial_digest)
     facts=basic(d)
+    need(facts['model']==p['model_id'],'当前机型与安装记录不一致')
     d.shell('test ! -e /contents/NW_WM_FW.UPG\ntest ! -L /contents/NW_WM_FW.UPG')
     for path,digest in p['normal'].items():
         need(d.digest(path)==digest)
@@ -125,6 +126,7 @@ def complete_bootstrap(d,work,record,state,request,app_bundle,manifest,persist,
     backup='/contents/ZX300-Remix-Bootstrap-Backup/'+challenge
     p=record['profile']
     facts=basic(d)
+    need(facts['model']==p['model_id'],'当前机型与首装记录不一致')
     first=state['source']=='factory'
     need(d.serial_digest==p['device_sha256'])
     if first:
@@ -199,7 +201,8 @@ test "$($B head -c "$size" /emmc@bootimg | $B sha256sum | $B cut -d " " -f1)" = 
     name='/contents/ZX300-Remix.request.'+ident
     if resume:
         boot_only(d,ident,boot)
-        need(basic(d)['boot']==facts['boot'])
+        now=basic(d)
+        need(now['boot']==facts['boot'] and now['model']==p['model_id'])
         if check_only:
             return
         persist('application-resuming')
@@ -218,11 +221,11 @@ test "$($B head -c "$size" /emmc@bootimg | $B sha256sum | $B cut -d " " -f1)" = 
     state.update(application_boot=facts['boot'],application_boot_sha=boot)
     persist('application-staging')
     if first:
-        result=deploy(d,app_bundle,work,ident,STOCK[APP],first=record['receipt'])
+        result=deploy(d,app_bundle,work,ident,STOCK[APP],first=record['receipt'],model=p['model_id'])
         need(d.digest('/data/zx300-remix-first/receipt.json')==p['installed_receipt_sha256'])
         need(file_sha(work/'first-originals'/'receipt.json')==p['installed_receipt_sha256'])
     else:
-        result=deploy(d,app_bundle,work,ident,STOCK[APP])
+        result=deploy(d,app_bundle,work,ident,STOCK[APP],model=p['model_id'])
     need(result['state']=='committed' and result['files']==len(manifest['files']))
     persist('application-committed')
     # The old RXP1 follows the same verified handoff as a native upgrade.
@@ -258,7 +261,7 @@ test "$($B head -c "$size" /emmc@bootimg | $B sha256sum | $B cut -d " " -f1)" = 
                    +hash_guard(live+'/pending',sha(('RXP1\n{id}\n{nonce}\n{manifest}\n{checks}\n'.format(**p['release']['prior'])).encode())))
         save_previous='$B mv '+live+' '+archive+'\n$B sync\n'
     now=basic(d)
-    need(now['boot']==facts['boot'] and d.digest('/emmc@bootimg')==boot)
+    need(now['boot']==facts['boot'] and now['model']==p['model_id'] and d.digest('/emmc@bootimg')==boot)
     persist('handoff-started')
     d.shell(LOCK+'\n'+
         'test ! -e '+next_state+'\ntest ! -L '+next_state+'\n'+ownership+
@@ -273,13 +276,15 @@ test "$($B head -c "$size" /emmc@bootimg | $B sha256sum | $B cut -d " " -f1)" = 
     need(d.digest(live+'/pending')==sha(pending.encode()))
     if not first:
         need(d.digest(archive+'/backups.sha256')==p['release']['prior']['backups'])
-    need(basic(d)['boot']==facts['boot'])
+    now=basic(d)
+    need(now['boot']==facts['boot'] and now['model']==p['model_id'])
     persist('activation-intent')
     d.reboot()
 
 
 def verified_install(d,state,profile,manifest):
     facts=basic(d)
+    need(facts['model']==profile['model_id'],'当前机型与验收记录不一致')
     need(d.serial_digest==profile['device_sha256'] and facts['boot']!=state['boot']
          and facts['boot']!=state.get('application_boot'))
     ident=token(state['id'],16)

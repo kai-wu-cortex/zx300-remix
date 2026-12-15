@@ -14,6 +14,7 @@ from unittest.mock import patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'tools'))
 import portable_deploy as app
 from first_install import layout, services
 
@@ -126,7 +127,7 @@ class Transport(unittest.TestCase):
 
     def test_reject_forged_or_unbound_first_receipt(self):
         with patch.object(layout,'WAMPY_SHA256',SHA(OLD)):
-            for values in ({'transaction':IDENT}, {'model_id':'0x23000006'}, {'schema':True},
+            for values in ({'transaction':IDENT}, {'model_id':'0x23000007'}, {'schema':True},
                            {'backup':'/contents/foreign'}, {'bundle_sha256':'0'*64},
                            {'device_sha256':'bad'}, {'prior':'old'},
                            {'originals':{'wampy':SHA(OLD),'appcfg':'1'*64}}):

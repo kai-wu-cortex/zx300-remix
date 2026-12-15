@@ -107,6 +107,21 @@ class PortableUpgrade(unittest.TestCase):
                 self.build(bundle=self.old, target='0.5.8', history_sha256='9'*64)
         self.assertFalse(self.out.exists())
 
+    def test_standard_64gb_upgrade_binds_same_model_through_native_package(self):
+        self.source['profile']['model_id']='0x23000006'
+        original=deepcopy(self.source)
+        result=self.build()
+        self.assertEqual(upgrade.native_recovery.verify_built_package(self.out),result)
+        spec=json.loads((self.out/'manifest.json').read_bytes())
+        self.assertEqual(spec['profile']['model_id'],'0x23000006')
+        self.assertEqual(spec['profile']['normal'],original['profile']['normal'])
+        self.assertEqual(spec['profile']['recovery'],original['profile']['recovery'])
+        self.assertIn('icx_modelid=0x23000006', (self.out/'update.sh').read_text(encoding='utf-8'))
+        self.assertEqual(self.source,original)
+        for change in ({'model_id':'0x23000007'},{'recovery':{}},{'system_bytes':0}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                upgrade.verify_previous(dict(self.source,profile=dict(original['profile'],**change)))
+
     def test_explicit_same_version_repair_roundtrips_and_retains_predecessor(self):
         current = dict(source(self.target), version='0.5.9')
         old = deepcopy(current)

@@ -6,7 +6,7 @@ import uuid
 from pathlib import Path
 from restore_evidence import verify_rx
 from portable_contract import (APP, BOOT, BUSYBOX, LOCK, MIB, MODEL, RECOVERY, STOCK,
-                               SYSTEM, history_command, need, restored_paths, sha, token)
+                               SYSTEM, history_command, need, restored_paths, sha, token, model_info)
 from native_recovery import HISTORY_NATIVE
 
 B = '/system/xbin/busybox'
@@ -136,8 +136,11 @@ class Player:
 
 def basic(d):
     fields=d.shell('cat /proc/cmdline')
-    need(re.findall(r'(?:^| )icx_pm_helper.icx_modelid=([^ ]+)',fields)==[MODEL],
+    models=re.findall(r'(?:^| )icx_pm_helper[.]icx_modelid=([^\s]+)',fields)
+    need(len(models)==1,
          '此机型尚无经过核验的接口清单')
+    model=models[0]
+    model_info(model)
     values=re.findall(r'(?:^| )androidboot.serialno=([^ ]+)',fields)
     need(len(values)==1 and sha(values[0].encode())==d.serial_digest)
     boot=d.shell('cat /proc/sys/kernel/random/boot_id')
@@ -167,7 +170,7 @@ test "$($B cat /sys/class/block/mmcblk0p9/size)" = 32768
     unit,blocks=map(int,d.shell('$B stat -f -c "%S %a" /contents').split())
     need(512<=unit<=65536 and unit & (unit-1)==0 and blocks>0)
     need(d.digest(B)==BUSYBOX and d.digest('/emmc@recovery')==RECOVERY['/emmc@recovery'])
-    return dict(boot=boot,model=MODEL,allocation=unit,free=blocks*unit,battery=capacity)
+    return dict(boot=boot,model=model,allocation=unit,free=blocks*unit,battery=capacity)
 
 
 def audit_rx(d,usb,head,*,new_boot_copy=None):
@@ -222,6 +225,7 @@ def restored_source(d,record,ident):
     files=restored_paths(record)
     need(d.serial_digest==p['device_sha256'])
     facts=basic(d)
+    need(facts['model']==p['model_id'],'当前机型与恢复记录不一致')
     tx='/contents/ZX300-FIRST-'+token(ident,16)
     d.shell('for f in '+tx+' /contents/RX'+ident+' /contents/ZX300-Remix.request.'+ident+
             ' /contents/NW_WM_FW.UPG /system/vendor/rockbox-zx300 /system/vendor/unknown321 /system/vendor/sony/bin/ZX300NativeUI'

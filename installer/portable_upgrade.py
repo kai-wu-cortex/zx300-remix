@@ -57,7 +57,8 @@ def verify_previous(previous):
         p, prior = previous['profile'], previous['prior']
         need(isinstance(p, dict) and set(p) == PROFILE_FIELDS)
         need(isinstance(prior, dict) and set(prior) == PROOF_FIELDS)
-        need(token(p['id'], 16) == prior['id'] and p['model_id'] == contract.MODEL)
+        contract.model_info(p['model_id'])
+        need(token(p['id'], 16) == prior['id'])
         need(type(p['history_schema']) is int and type(p['system_bytes']) is int)
         native_recovery.validate(p)
         need(p['recovery'] == contract.RECOVERY, '恢复环境与支持的接口不符')

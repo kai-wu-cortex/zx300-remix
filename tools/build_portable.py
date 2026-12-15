@@ -48,6 +48,7 @@ SOURCES = (
     'installer/bootstrap/enable-adb.sh',
     'installer/native/device-verify.sh',
     'tools/native_recovery.py',
+    'tools/sony_models.py',
     'tools/remix_release.py',
     'tools/standalone_transaction.py',
     'tools/firmware_payload.py',

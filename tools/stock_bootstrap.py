@@ -117,6 +117,9 @@ $B sync
 
 def build(original, run_stock, enable_adb, *, identity, device_sha256, recovery, stock, history, system_backup=False,
           restored=None, factory=None):
+    from sony_models import MODEL, model_info
+    model = factory['model_id'] if factory is not None else (restored['profile']['model_id'] if restored is not None else MODEL)
+    model_info(model)
     if not re.fullmatch('[0-9a-f]{16}', identity) or not re.fullmatch('[0-9a-f]{64}', device_sha256):
         raise ValueError('Invalid target identity')
     if sha(original) != SOURCE_SHA: raise ValueError('Pinned upstream bootstrap mismatch')
@@ -197,7 +200,7 @@ def build(original, run_stock, enable_adb, *, identity, device_sha256, recovery,
     script = script.replace('exit 0', 'exit 42')
     identity_checks=[
             'test "$($B id -u)" = 0',
-            '$B grep -Eq "(^| )icx_pm_helper.icx_modelid=0x23000004( |$)" /proc/cmdline',
+            '$B grep -Eq "(^| )icx_pm_helper.icx_modelid='+model+'( |$)" /proc/cmdline',
             'serial=$($B sed -n "s/.*androidboot.serialno=\\([^ ]*\\).*/\\1/p" /proc/cmdline)',
             'test "$($B printf %s "$serial" | $B sha256sum | $B cut -d \' \' -f1)" = '+device_sha256]
     for p,h in sorted(recovery.items()): identity_checks.append(f'test "$($B sha256sum {p} | $B cut -d \' \' -f1)" = {h}')

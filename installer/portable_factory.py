@@ -1,4 +1,4 @@
-"""First installation on a stock NW-ZX300A with no previous PC/device records.
+"""First installation on a recognized Sony 2.02 player with no prior records.
 
 Only the physical WALKMAN internal volume participates. The application phase
 has its own new receipt, not a historical installation or a restore witness.
@@ -14,7 +14,7 @@ from first_install.layout import WAMPY_SHA256
 from portable_deploy import _first_bytes, FIRST_RESERVE
 from inspect_distribution_device import plain_directory, plain_stat, MAX_ROOT_ENTRIES
 from portable_contract import (APP, BUNDLE, INVENTORY, MIB, MODEL, RECOVERY,
-                               SONY_ORIGINALS, STOCK, TARGET, canonical, need, sha, token)
+                               SONY_ORIGINALS, STOCK, TARGET, canonical, need, sha, token, model_info)
 from portable_package import plan, read_upstream, write_new
 import portable_windows as windows
 import sony_upg
@@ -68,14 +68,15 @@ def image_for(root,source):
 
 
 def prepare(root,manifest,media,policy):
-    need(media['model']==MODEL and policy in ('full','explicit-skip'))
+    model_info(media['model'])
+    need(policy in ('full','explicit-skip'))
     check_root(media['selection'][1])
     amount=budget(manifest,media['allocation'],policy)
     ident=secrets.token_hex(8)
-    source=dict(id=ident,nonce=secrets.token_hex(32),policy=policy,model_id=MODEL,
+    source=dict(id=ident,nonce=secrets.token_hex(32),policy=policy,model_id=media['model'],
                 device_sha256=token(media['device_sha256']),usb_serial_sha256=token(media['usb_serial_sha256']))
     tag=time.strftime('%Y%m%d-%H%M%S',time.gmtime())+'-'+secrets.token_hex(4)
-    receipt=dict(schema=2,transaction=tag,model_id=MODEL,device_sha256=source['device_sha256'],
+    receipt=dict(schema=2,transaction=tag,model_id=source['model_id'],device_sha256=source['device_sha256'],
                  bundle_sha256=BUNDLE,backup='/contents/ZX300-Remix-Backups/'+tag,
                  originals=dict(wampy=WAMPY_SHA256,appcfg=STOCK[APP]))
     profile=application_profile(source,receipt)
@@ -85,16 +86,18 @@ def prepare(root,manifest,media,policy):
     state=dict(id=ident,nonce=source['nonce'],upg=proof['upg'],manifest=sha(canonical(proof)),
                policy=policy,application=amount['application'],target=TARGET,parent=None,
                source='factory',boot=None)
-    facts=dict(model=MODEL,battery=None,transactions=0,free=media['free'],
+    facts=dict(model=source['model_id'],battery=None,transactions=0,free=media['free'],
                allocation=media['allocation'],source='factory')
     return dict(same=False,record=dict(profile=profile,receipt=receipt),prior=None,profile=profile,
                 image=image,proof=proof,state=state,budget=amount,facts=facts,media=media)
 
 
 def application_profile(source,receipt):
-    need(receipt['device_sha256']==source['device_sha256'])
+    model_info(source['model_id'])
+    need(receipt['device_sha256']==source['device_sha256'] and receipt['model_id']==source['model_id'],
+         '首装回执的设备或机型不一致')
     return dict(device_sha256=source['device_sha256'],usb_serial_sha256=source['usb_serial_sha256'],
-                model_id=MODEL,history_schema=2,system_bytes=838860800,recovery=RECOVERY,
+                model_id=source['model_id'],history_schema=2,system_bytes=838860800,recovery=RECOVERY,
                 installed_receipt_sha256=sha(_first_bytes(receipt,STOCK[APP])))
 
 
@@ -103,9 +106,10 @@ def recover(root,device,state,proof):
     need(state['source']=='factory' and state['parent'] is None and state['boot'] is None)
     need(state['target']==TARGET and sha(canonical(proof))==state['manifest'])
     source=proof['source']
+    model_info(source['model_id'])
     need(source==dict(id=token(state['id'],16),nonce=token(state['nonce']),policy=state['policy'],
                       device_sha256=token(device),usb_serial_sha256=token(source['usb_serial_sha256']),
-                      model_id=MODEL))
+                      model_id=source['model_id']))
     receipt=proof['receipt']
     profile=application_profile(source,receipt)
     need(proof==dict(schema=1,route='factory',source=source,receipt=receipt,system_backup=state['policy'],
@@ -117,8 +121,9 @@ def recover(root,device,state,proof):
 def recheck(tool,media,required,*,pristine):
     current=windows.first_volume(tool,pristine=pristine)
     need(all(current[key]==media[key] for key in
-             ('selection','model','device_sha256','usb_serial_sha256','allocation','total'))
-         and current['model']==MODEL,'WALKMAN 身份或内部存储发生变化，已停止。')
+             ('selection','model','device_sha256','usb_serial_sha256','allocation','total')),
+         'WALKMAN 身份或内部存储发生变化，已停止。')
+    model_info(current['model'])
     need(current['free']>=required,'内部存储可用空间不足，SD 卡空间不能用于首装。')
     return current['selection']
 

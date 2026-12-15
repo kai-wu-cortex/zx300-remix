@@ -17,7 +17,7 @@ import portable_factory as factory
 import portable_windows as windows
 from first_install.archive import file_sha
 from inspect_distribution_device import ERROR_CODES, plain_directory, plain_stat, SCSI_SHA
-from portable_contract import MIB, TARGET, MODEL, canonical, inspect_bundle, need, sha, token
+from portable_contract import MIB, TARGET, MODEL, canonical, inspect_bundle, need, sha, token, model_info
 from portable_commit import (complete_bootstrap, installed_source, private_backup,
                              verified_install, wait_player)
 from portable_package import (SONY_FILES, UPG, check_tree, plan, prepare_reinstall,
@@ -173,6 +173,8 @@ def last_install(home):
     need(len(heads)==1 and parents <= set(known),INCOMPLETE)
     cursor=heads.pop()
     head=known[cursor][0]
+    need(all(item[0]['profile']['model_id']==head['profile']['model_id'] for item in known.values()),
+         '历史事务链中存在不同机型，已保留全部记录。')
     while cursor:
         need(cursor in known,INCOMPLETE)
         _,cursor=known.pop(cursor)
@@ -236,7 +238,8 @@ def prepare(d,manifest,record,previous,policy,progress,*,repair=False):
     need(d.serial_digest==profile['device_sha256'])
     progress.stage='check'
     fresh=basic(d)
-    need(fresh['boot']==facts['boot'] and fresh['allocation']==facts['allocation'])
+    need(fresh['boot']==facts['boot'] and fresh['allocation']==facts['allocation']
+         and fresh['model']==facts['model']==profile['model_id'])
     facts.update(fresh)
     state=dict(id=ident,nonce=challenge,upg=sha(image),manifest=proof_hash,policy=policy,
                boot=facts['boot'],application=budget.get('application',0),target=TARGET,
@@ -299,7 +302,7 @@ def install(item,home,manifest,progress):
         route=('原厂首次安装（测试版）\n确认当前为原厂 2.02、电量至少 50%、已停止播放且已备份个人文件。'
                '\n重启后需要 Windows ADB 驱动。请退出安卓模拟器，断开其他 USB 调试设备。'
                '\n已识别内置盘。系统、接口和原件将在设备上核验，失败将停止。')
-    if message('NW-ZX300A · Sony 2.02 · Remix '+TARGET+' '+route+'\n'+space_text(report)+
+    if message(model_info(profile['model_id'])['name']+' · Sony 2.02 · Remix '+TARGET+' '+route+'\n'+space_text(report)+
                '\n\n将启动 Sony 更新窗口。请全程保持 USB 连接，等待重启及回执核验完成。'
                '\n若 Sony 报 0x80045214，请仅退出已报错的 Sony 窗口，保留此助手等待核验。'
                '\n播放器更新期间不要拔线、重启或重复安装。继续吗？',0x124)!=6:
@@ -311,7 +314,8 @@ def install(item,home,manifest,progress):
         factory.recheck(TOOL,item['media'],report['required'],pristine=True)
     else:
         d=unique(ADB,progress=progress,expected=device)
-        need(d.serial_digest==device and basic(d)['boot']==state['boot'])
+        live=basic(d)
+        need(d.serial_digest==device and live['boot']==state['boot'] and live['model']==profile['model_id'])
     progress.stage='prepare'
     home.mkdir(parents=True,exist_ok=True)
     for folder in (home,home.parent,home.parent.parent):
@@ -331,7 +335,7 @@ def install(item,home,manifest,progress):
     if record and not first:
         private_backup(d,work)
     sony=work/'Sony'
-    hashes=sony_copy(ROOT,sony,item['image'],state['upg'])
+    hashes=sony_copy(ROOT,sony,item['image'],state['upg'],model=profile['model_id'])
     check_tree(sony,hashes)
     write_new(work/'sony-files.json',canonical(hashes))
     request=('RX1\n{id}\n{nonce}\n{policy}\n{usb}\n{upg}\n'.format(usb=usb,**state)).encode('ascii')
@@ -346,16 +350,17 @@ def install(item,home,manifest,progress):
         factory.stage(TOOL,item['media'],ident,state['nonce'],item['image'],state['upg'],report['required'])
     else:
         live=basic(d)
-        need(live['boot']==state['boot'] and live['free']>=report['required'])
+        need(live['boot']==state['boot'] and live['free']>=report['required']
+             and live['model']==profile['model_id'])
         persist('prepared')
         progress.stage='share'
         progress.title='请在播放器上开启 USB 大容量存储\n识别内部存储后将打开 Sony 更新窗口。'
-        selection=wait_volume(TOOL,usb,timeout=300,device=device)
+        selection=wait_volume(TOOL,usb,timeout=300,device=device,model=profile['model_id'])
         progress.title='正在核对 WALKMAN 内部存储，准备本次更新…'
         persist('staging')
         progress.stage='staging'
         publish(TOOL,usb,selection,item['prior'],state['upg'],ident,state['nonce'],
-                item['image'],request,record,report['required'],device=device)
+                item['image'],request,record,report['required'],device=device,model=profile['model_id'])
     persist('staged')
     progress.show=False
     progress.stage='sony'
@@ -379,7 +384,7 @@ def finish(progress,work,state,profile,request,result,manifest,persist,*,quiet=F
     if quiet:
         print('Waiting for RXR1',flush=True)
     acknowledge(TOOL,usb,ident,request,result,upgrade_sha=state['upg'] if upgrade else None,
-                device=device if state['source']!='restored-stock' else None)
+                device=device if state['source']!='restored-stock' else None,model=profile['model_id'])
     persist('acknowledged')
     progress.stage='verify'
     if quiet:

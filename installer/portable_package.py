@@ -8,7 +8,7 @@ import tarfile
 
 from first_install.archive import file_sha
 from portable_contract import (BUNDLE, INVENTORY, MIB, MODEL, RECOVERY, STOCK, TARGET,
-                               canonical, need, sha, token)
+                               canonical, model_info, need, sha, token)
 from portable_deploy import space_required
 import stock_bootstrap
 import sony_upg
@@ -53,6 +53,8 @@ def plan(manifest,allocation,policy):
 
 def prepare_reinstall(root, record, ident, challenge, policy):
     need(policy in ('full','explicit-skip'))
+    model=record['profile']['model_id']
+    model_info(model)
     token(ident,16)
     token(challenge)
     record=dict(record,challenge=challenge,system_backup=policy)
@@ -65,7 +67,7 @@ def prepare_reinstall(root, record, ident, challenge, policy):
     entries=sony_upg.unpack(image)
     need(len(entries)==11 and entries[0].rstrip(b'\0')==script.encode())
     need(sony_upg.pack(entries)==image and len(image)<32*MIB)
-    proof=dict(schema=1,route='restored-stock',model=MODEL,id=ident,
+    proof=dict(schema=1,route='restored-stock',model=model,id=ident,
                stock_verification=record['verification_sha256'],history=record['history_sha256'],
                previous=record['journal']['prior'],restore=record['journal']['id'],
                challenge_sha256=sha(challenge.encode()),system_backup=policy,
@@ -73,10 +75,11 @@ def prepare_reinstall(root, record, ident, challenge, policy):
     return image,proof
 
 
-def sony_copy(root, target, image, expected):
+def sony_copy(root, target, image, expected,model=MODEL):
     """Copy only protected, public Sony files. Preserve version and protocol.
     Select one product matching the physical target at runtime.
     """
+    product=model_info(model)['name']
     need(sha(image)==token(expected))
     target.mkdir(mode=0o700)
     hashes={}
@@ -94,10 +97,12 @@ def sony_copy(root, target, image, expected):
             need(doc.findtext('Common/Version')=='2.02' and
                  doc.findtext('Common/SWPackageWritePathName')=='\\NW_WM_FW.UPG')
             group=doc.find('Devices')
+            need(group is not None)
             for child in list(group):
-                if child.findtext('DevicePropertyProductInfo')!='NW-ZX300A':
+                if child.findtext('DevicePropertyProductInfo')!=product:
                     group.remove(child)
-            need(len(group)==4)
+            need(len(group)==4 and all(child.tag=='Device' and
+                 child.findtext('DevicePropertyProductInfo')==product for child in group))
             data=ET.tostring(doc,encoding='iso-8859-1',xml_declaration=True)
         dest=target/name
         dest.parent.mkdir(exist_ok=True, parents=True)

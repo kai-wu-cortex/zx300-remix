@@ -174,10 +174,10 @@ class VolumeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             portable_factory.check_root(self.root)
 
-    def test_standard_model_explains_the_mismatch_before_writes(self):
-        for model in ('0x23000006','0x23000007'):
+    def test_unknown_model_is_rejected_before_writes(self):
+        for model in ('0x23000001','0x23000007'):
             self.identity=(model,DNK)
-            with self.assertRaisesRegex(ValueError,'NW-ZX300 .*NW-ZX300A'):
+            with self.assertRaises(ValueError):
                 usb.first_volume('tool')
 
     def test_unknown_history_never_becomes_clean_stock(self):

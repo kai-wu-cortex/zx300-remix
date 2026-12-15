@@ -14,7 +14,7 @@ import uuid
 from first_install.archive import file_sha
 from inspect_distribution_device import (ReadOnlyScsi, WindowsVolume, kernel32,
                                          plain_directory, plain_stat, root_inventory, InspectionError)
-from portable_contract import MODEL, need, token, sha
+from portable_contract import MODEL, model_info, need, token, sha
 from portable_package import check_tree, write_new
 
 
@@ -326,16 +326,13 @@ def _first_snapshot(tool,pristine,primary):
     root,signature = mapping['root'],mapping['signature']
     need(signature[1]==number,'WALKMAN 磁盘映射已改变。')
     model,usb = ReadOnlyScsi(tool,drive).identity()
-    if model in ('0x23000006','0x23000007'):
-        raise ValueError('检测到标准版 NW-ZX300 ('+model+')。本安装包仅适配 NW-ZX300A。'
-                         '请保留当前系统，切换 USB 或清空存储无法改变机型。')
-    need(model==MODEL,'此首装包仅支持 NW-ZX300A。')
+    info = model_info(model)
     label,fs,allocation = _volume_geometry(root)
     space = windows.space(root)
     total,free = space['total_bytes'],space['free_bytes']
     need(label=='WALKMAN' and fs=='FAT32' and 512<=allocation<=65536 and
-         allocation&(allocation-1)==0 and 10*1024**3<=total<=16*1024**3 and
-         0<=free<=total<=signature[3], '无法确认 NW-ZX300A 的内置 FAT32 卷，请勿选择 SD 卡。')
+         allocation&(allocation-1)==0 and info['min_bytes']<=total<=info['max_bytes'] and
+         0<=free<=total<=signature[3], '无法确认 '+info['name']+' 的内置 FAT32 卷，请勿选择 SD 卡。')
     if pristine:
         need(not storage_history(root),'内置盘已有安装记录。请保留原件，关闭共享后核对升级或重装。')
     need(windows.mapping(drive)==mapping,'WALKMAN 内置存储映射已改变。')
@@ -373,8 +370,9 @@ def first_volume(tool, *, pristine=True):
     return dict(b,free=free)
 
 
-def volume(tool,usb,*,device=None):
+def volume(tool,usb,*,device=None,model=MODEL):
     """An upgrade follows the player's internal LUN, never SD or a MUSIC folder."""
+    model_info(model)
     target=_mounted_primary()
     need(target,'未找到 WALKMAN 内部存储，请在播放器上开启 USB 存储共享。')
     drive,number,physical=target
@@ -383,8 +381,8 @@ def volume(tool,usb,*,device=None):
     before=windows.mapping(drive)
     root,signature=before['root'],before['signature']
     need(signature[1]==number,'WALKMAN 磁盘映射已改变。')
-    model,actual=ReadOnlyScsi(tool,drive).identity()
-    need(model==MODEL and actual==usb,'USB 机型或设备身份有变化，请检查连接。')
+    actual_model,actual=ReadOnlyScsi(tool,drive).identity()
+    need(actual_model==model and actual==usb,'USB 机型或设备身份有变化，请检查连接。')
     tx=next((p for p in root.glob('RX*') if re.fullmatch('RX[0-9a-f]{16}',p.name)),None)
     need(tx is not None,'没有找到 WALKMAN 内置盘上的安装事务。')
     plain_directory(tx)
@@ -392,11 +390,12 @@ def volume(tool,usb,*,device=None):
     return drive,root,signature
 
 
-def wait_volume(tool,usb,timeout=120,*,device=None):
+def wait_volume(tool,usb,timeout=120,*,device=None,model=MODEL):
+    model_info(model)
     end=time.monotonic()+timeout
     while time.monotonic()<end:
         try:
-            return volume(tool,usb,device=device)
+            return volume(tool,usb,device=device,model=model)
         except (ValueError,OSError,InspectionError):
             time.sleep(2)
     raise ValueError('未识别到唯一匹配的 WALKMAN 内部存储，请核对连接状态和盘符。')
@@ -416,12 +415,12 @@ def match(path,expected):
          'USB 文件摘要与本机记录不一致')
 
 
-def publish(tool,usb,selection,prior,code,ident,challenge,image,tx_request,record,required,*,device):
+def publish(tool,usb,selection,prior,code,ident,challenge,image,tx_request,record,required,*,device,model=MODEL):
     """Stage once on the re-identified internal drive and flush before launch."""
     token(ident,16)
     token(challenge)
     drive,root,_=selection
-    need(volume(tool,usb,device=device)==selection)
+    need(volume(tool,usb,device=device,model=model)==selection)
     need(WindowsVolume().space(root)['free_bytes']>=required,'存储空间已发生变化，不能继续')
     for name in ('NW_WM_FW.UPG','NW_WM_FW.UPG.remix-part','CFW','ZX300_REMIX_DISABLE',
                  'userdata','steps','RX'+ident,'ZX300-Remix.request.'+ident,
@@ -456,7 +455,7 @@ def publish(tool,usb,selection,prior,code,ident,challenge,image,tx_request,recor
         write_new(root/('ZX300-Remix.request.'+ident),tx_request)
         flush(drive)
         match(root/('ZX300-Remix.request.'+ident),sha(tx_request))
-    need(volume(tool,usb,device=device)==selection)
+    need(volume(tool,usb,device=device,model=model)==selection)
     absent(root/'NW_WM_FW.UPG')
 
 
@@ -472,14 +471,15 @@ def launch(target,hashes,persist):
     persist('awaiting-device',sony_exit=exit_code)
 
 
-def acknowledge(tool,usb,ident,request,result,timeout=1200,upgrade_sha=None,*,device=None):
+def acknowledge(tool,usb,ident,request,result,timeout=1200,upgrade_sha=None,*,device=None,model=MODEL):
+    model_info(model)
     def current_volume():
         if device is None:
-            return volume(tool,usb)
+            return volume(tool,usb,model=model)
         if upgrade_sha is not None:
-            return volume(tool,usb,device=device)
+            return volume(tool,usb,device=device,model=model)
         info=first_volume(tool,pristine=False)
-        if info['device_sha256']!=device or info['usb_serial_sha256']!=usb:
+        if info['device_sha256']!=device or info['usb_serial_sha256']!=usb or info['model']!=model:
             raise IdentityChanged('回执设备与首装目标不一致，未确认安装。')
         return info['selection']
 

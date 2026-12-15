@@ -32,12 +32,12 @@ REQUIRED = {'runtime/python/python.exe', 'installer/portable_host.py',
             'bundle/full.zip', 'bundle/nw-zx300.tar.gz'}
 NOTICE = (
     f'{PRODUCT} 社区测试版，未经 Sony 签名或发布。\r\n'
-    '仅适用于 Sony 2.02 的 NW-ZX300A，仅供个人非商业用途。\r\n'
+    '适配 Sony 2.02：NW-ZX300A（16 GB）与 NW-ZX300（64 GB）。64 GB 路线尚待实机验证。仅供个人非商业用途。\r\n'
     '原厂首装仍待实机验证，无需旧档案或 SD 卡。原厂新机请选择内置存储并开启 USB 大容量存储。\r\n'
     '已装 Remix 请先关闭共享。助手会识别升级或同版本重装，请保留这台播放器的完整记录。\r\n'
     '请先备份个人文件。按助手提示切换共享，保持 USB 连接，直到助手完成备份和安装结果核验。\r\n\r\n'
     'Community test build. Unsigned and not released by Sony.\r\n'
-    'NW-ZX300A with Sony firmware 2.02 only. Personal non-commercial use only.\r\n'
+    'Sony 2.02: NW-ZX300A (16 GB) and NW-ZX300 (64 GB). The 64 GB route awaits device validation. Personal non-commercial use only.\r\n'
     'First installation on stock firmware is pending hardware testing. Enable USB mass storage '
     'for internal storage before starting the assistant. No prior records or SD card required.\r\n'
     'For a reinstall or upgrade, start with USB storage off and retain all records for this player. Back up personal files first.\r\n'

@@ -12,12 +12,12 @@ from first_install.layout import HASHES
 from restore_evidence import BOOT, SYSTEM, OFFICIAL
 from native_recovery import HISTORY_NATIVE
 from remix_release import evidence, transition
+from sony_models import MODEL, SUPPORTED_MODELS, model_info
 
 TARGET = '1.2.0'
 BUNDLE = 'cac2ab23aeb48ca8d8c9ff8613571f812d2bd51784f4fb17ae8597c53494c0de'
 INVENTORY = '358aa9e8bf8c5cd7acf62fb03adb4d39f2478c121d9b3146e548ffe0ace068bf'
 CHECKS = 'system/vendor/rockbox-zx300/firmware-checksums.sha256'
-MODEL = '0x23000004'
 MIB = 1024 ** 2
 STOCK = {
     '/system/vendor/sony/plugins/platforms/libqeglfs.so': '3940ef4396467148d5f10f9ae6ae083e1d77d3d66c568ef9bb52cb94878a08f7',
@@ -80,7 +80,8 @@ def normal(boot):
 
 def restored_paths(record):
     j, p = record['journal'], record['profile']
-    need(p['model_id'] == MODEL and p['recovery'] == RECOVERY and
+    model_info(p['model_id'])
+    need(p['recovery'] == RECOVERY and
          p['normal'] == normal(j['boot_backup_sha256']))
     need(j['official_upg'] == OFFICIAL and j['phase'] == 'stock-verified')
     need(re.fullmatch('[0-9a-f]{16,32}', j['id']))
@@ -149,7 +150,8 @@ def factory_guards(source):
     Abort before the existing bootstrap is allowed to modify the system.
     """
     need(set(source)=={'id','nonce','device_sha256','usb_serial_sha256','policy','model_id'})
-    need(source['model_id']==MODEL and source['policy'] in ('full','explicit-skip'))
+    model_info(source['model_id'])
+    need(source['policy'] in ('full','explicit-skip'))
     token(source['device_sha256'])
     token(source['usb_serial_sha256'])
     tx='/contents/ZX300-FIRST-'+token(source['id'],16)
