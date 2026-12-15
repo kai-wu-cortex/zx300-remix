@@ -121,9 +121,13 @@ mod tests {
 
     #[test]
     fn pressure_hysteresis() {
-        let m = parse(b"MemFree: 26000 kB\nMemAvailable: 55000 kB\n");
-        assert_eq!(pressure(&m, false), 0);
-        assert_eq!(pressure(&m, true), LOW);
+        let sample = b"MemFree: 26000 kB\nMemAvailable: 55000 kB\n";
+        let read = |prev| unsafe { zx_rust_pressure(sample.as_ptr(), sample.len(), prev) };
+        assert_eq!(read(UNKNOWN), 0);
+        assert_eq!(read(0), 0);
+        assert_eq!(read(LOW), LOW);
+        assert_eq!(read(LOW | UNKNOWN), LOW);
+        assert_eq!(unsafe { zx_rust_pressure(core::ptr::null(), 0, UNKNOWN) }, LOW | UNKNOWN);
     }
 
     #[test]

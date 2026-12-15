@@ -8,17 +8,15 @@ cc=/opt/zx300-toolchain/bin/zx300-gcc
 alsa=/opt/zx300-toolchain/alsa/usr
 mkdir -p "$out" "$out/relink"
 CFLAGS="-std=c11 -O2 -Wall -Wextra -Wno-misleading-indentation"
-for name in launcher cloud-player wiliwili-controller; do
+sh "$root/tools/native-cloud/build_launcher.sh" "$cc" "$out" \
+    "$deps/cjson-1.7.19" "$root/sources/astrapod/apps-ipod/ui"
+for name in cloud-player wiliwili-controller; do
  case "$name" in
- launcher) source="$root/tools/zx300_launcher.c";;
  cloud-player) source="$root/tools/native-cloud/player.c";;
  wiliwili-controller) source="$root/tools/wiliwili-zx300/controller.c";;
  esac
  "$cc" $CFLAGS -I"$deps/cjson-1.7.19" -I"$root/sources/astrapod/apps-ipod/ui" -I"$alsa/include" -c "$source" -o "$out/relink/$name.o"
 done
-"$cc" $CFLAGS -I"$deps/cjson-1.7.19" -c "$deps/cjson-1.7.19/cJSON.c" -o "$out/relink/cJSON.o"
-"$cc" $CFLAGS -c "$root/sources/astrapod/apps-ipod/ui/qrcodegen.c" -o "$out/relink/qrcodegen.o"
-"$cc" "$out/relink/launcher.o" "$out/relink/cJSON.o" "$out/relink/qrcodegen.o" -lm -lrt -o "$out/launcher"
 "$cc" "$out/relink/cloud-player.o" -L"$alsa/lib" -lasound -ldl -lm -lpthread -lrt -o "$out/cloud-player"
 "$cc" "$out/relink/wiliwili-controller.o" "$out/relink/cJSON.o" -L"$alsa/lib" -lasound -ldl -lm -lpthread -lrt -o "$out/wiliwili-controller"
 for pair in 'zx300_ui_supervisor:supervisor' 'sony_qt_probe_patch:sony-qt-probe-patch' 'sony_probe_send:sony-probe-send'; do

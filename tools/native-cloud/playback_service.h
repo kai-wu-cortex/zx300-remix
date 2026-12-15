@@ -92,6 +92,9 @@ static cJSON*native_song(void);
 static struct {pid_t pid;char path[512],id[20];} cache_saves[2];
 static void native_save_audio(const char*path,const cJSON*song,int slot){
  if(native.clearing||!song||!*path||cache_saves[slot].pid||!strcmp(cache_saves[slot].path,path)||strncmp(path,NCACHE "/stream-",strlen(NCACHE "/stream-")))return;
+ /* A handoff promotes the producer, not its cache writer. The writer keeps
+  * its own fd and can finish after the promoted stream has been unlinked. */
+ if(cache_saves[1-slot].pid&&!strcmp(cache_saves[1-slot].path,path))return;
  unsigned received=0,total=0;if(native_stream_progress(path,&received,&total)!=1||received!=total)return;
  char prefix[96];snprintf(prefix,sizeof(prefix),NCACHE "/stream-%s-",nstr(song,"id"));if(strncmp(path,prefix,strlen(prefix)))return;
  int fd=cache_open(path);if(fd<0)return;
@@ -127,6 +130,7 @@ static void native_save_tick(void){
  /* Reap first. Only periodic copies yield to downloads and other copies.
   * Explicit stop and track changes still get their last chance to save. */
  if((!*native.stream_path&&!*native.prefetch_path)||native.stream.pid||native.prefetch.pid||
+    native.waiting||native.buffering||native.download_recovering||native.output_resume||
     cache_saves[0].pid||cache_saves[1].pid||rust_pressure_sample())return;
 #endif
  native_save_audio(native.stream_path,native_song(),0);
@@ -410,23 +414,24 @@ static bool native_prefetch_due(unsigned elapsed,int duration){
  unsigned lead=(unsigned)duration/4;if(lead>30000)lead=30000;
  return (unsigned)duration-elapsed<=lead;
 }
-#ifndef ZX300_RUST_LITE
 /* Reserve at least the final 10 seconds (or the whole shorter tail) for
  * current playback before sharing bandwidth with the next source. */
-static bool native_prefetch_buffered(int status,unsigned received,unsigned total,unsigned elapsed,int duration){
+static inline bool native_prefetch_buffered(int status,unsigned received,unsigned total,unsigned elapsed,int duration){
  if(status==1)return true;if(status!=0||!total||duration<=0||elapsed>=(unsigned)duration)return false;
  unsigned reserve=(unsigned)duration-elapsed;if(reserve>10000)reserve=10000;
  uint64_t horizon=(uint64_t)received*(unsigned)duration/total;
  uint64_t consumed=(uint64_t)total*elapsed/(unsigned)duration;
  return received>consumed&&received-consumed>=256u*1024u&&horizon>=elapsed+reserve;
 }
-#endif
 static void native_prefetch_tick(void){
- if(native.buffering||native.download_recovering||native.stream_failed){if(*native.prefetch_id)native_drop_prefetch();return;}
+ bool stalled=native.buffering||native.download_recovering||native.stream_failed;
  cJSON*next=cJSON_GetArrayItem(native.queue,native.index+1);const char*id=nstr(next,"id");
  if(*native.prefetch_id && strcmp(native.prefetch_id,id))native_drop_prefetch();
  if(*native.prefetch_id){
   native.prefetch_status=native_stream_progress(native.prefetch_path,&native.prefetch_received,&native.prefetch_total);
+  /* Yield bandwidth immediately, but keep verified audio for Next. Dropping
+   * it would start a cache copy during a stall and lose the direct handoff. */
+  if(stalled&&native.prefetch_status!=1){native_drop_prefetch();return;}
 #ifdef ZX300_RUST_LITE
   /* A completed sidecar can precede producer exit. Preserve it for handoff. */
   if(native.prefetch.pid&&native.prefetch_status!=1&&
@@ -441,13 +446,18 @@ static void native_prefetch_tick(void){
    native.prefetch_failed=p<0||!WIFEXITED(status)||WEXITSTATUS(status)!=0||native.prefetch_status!=1;
   }}return;
  }
- if(native.offline_only||native_bluetooth()||(*native.prefetch_cached_id&&!strcmp(id,native.prefetch_cached_id)))return;
+ if(stalled||native.offline_only||native_bluetooth()||(*native.prefetch_cached_id&&!strcmp(id,native.prefetch_cached_id)))return;
  if(!native.active||!native.player||native.paused||!native_id(id)||!native_prefetch_due(native.elapsed,nint(native_song(),"duration")))return;
  int stream_status=native_stream_progress(native.stream_path,&native.received,&native.total);
 #ifdef ZX300_RUST_LITE
  if(zx_rust_prefetch(rust_pressure_sample(),native.total,native.received,stream_status,
                      native.elapsed,nint(native_song(),"duration"),
                      cache_saves[0].pid||cache_saves[1].pid||native.stream.pid))return;
+ /* The launcher calls this before native_save_tick(). If the last block
+  * arrived in the prefetch window, commit it first. Otherwise a slow next
+  * download could defer the current copy until stop or queue handoff. */
+ native_save_audio(native.stream_path,native_song(),0);
+ if(cache_saves[0].pid)return;
 #else
  if(stream_status<0||(!native.tail_ready&&!native_prefetch_buffered(stream_status,native.received,native.total,native.elapsed,nint(native_song(),"duration"))))return;
 #endif

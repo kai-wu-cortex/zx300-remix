@@ -1,7 +1,10 @@
 /* SPDX-License-Identifier: MIT. Single owner in the launcher event loop. */
 #include "policy.h"
 
-static uint32_t rust_mem_state = ZX_PRESSURE_LOW | ZX_PRESSURE_UNKNOWN;
+/* Unknown blocks work but does not establish that memory was low. Applying
+ * the recovery threshold before the first read can suppress work forever
+ * on devices whose normal free memory stays within the hysteresis band. */
+static uint32_t rust_mem_state = ZX_PRESSURE_UNKNOWN;
 static uint64_t rust_mem_at;
 
 static uint32_t rust_pressure_sample(void) {

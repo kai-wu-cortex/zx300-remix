@@ -37,6 +37,12 @@ wiliwili 在建立 sysroot 后使用 tools/wiliwili-zx300/configure.sh，再 `cm
 
 最新显示包装程序必须指向 `libzx300_display_r7.so`，不能用旧的 r3/r5 库名搭配新 controller。build-display.sh 已明确这个编译宏。
 
+## 可选的 Rust-Lite 缓存策略
+
+默认构建使用 C。为 `tools/build_native_cloud.sh` 或 `scripts/build_first_install_native.sh` 设置 `ZX300_RUST_LITE=1`，即可在启动器中启用[内存压力检测与缓存调度](../tools/native-cloud/rust-lite/README.md)。两套配置请分别使用空输出目录。启用时需要 Rust 的 `armv7-unknown-linux-gnueabihf` 目标及 GNU readelf。任一检查失败都要停止构建。
+
+该策略在内存紧张时暂缓后台复制并取消未完成的预取。当前歌曲完成且小于 48 MiB 才会预取下一首，大文件可能增加切歌等待。此选项不改动设备的 swap 配置。
+
 ## 厂商依赖与首次安装
 
 Sony 的 libMali_linux.so、音频服务、平台插件和设备接口从用户自己的兼容设备获取/调用，不由本仓库分发。原生服务地址和结构版本有严格限制，修改型号检查不能获得其他固件兼容性。

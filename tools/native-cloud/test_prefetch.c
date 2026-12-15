@@ -7,7 +7,37 @@ static void fixture(const char *path,unsigned received,unsigned total,int status
  FILE*f=fopen(path,"w");assert(f);assert(!ftruncate(fileno(f),total));fclose(f);
  char side[600];snprintf(side,sizeof(side),"%s.state",path);f=fopen(side,"w");assert(f);fprintf(f,"%u %u %d\n",received,total,status);fclose(f);
 }
-static void reset_offline(void){for(int i=0;i<2;i++)if(cache_saves[i].pid){int s;waitpid(cache_saves[i].pid,&s,0);cache_saves[i].pid=0;cache_saves[i].path[0]=0;}cache_clear_directory(OFFLINE,true);}
+static void reset_offline(void){
+ for(int i=0;i<2;i++)if(cache_saves[i].pid){int s;assert(waitpid(cache_saves[i].pid,&s,0)==cache_saves[i].pid);}
+ memset(cache_saves,0,sizeof(cache_saves));cache_clear_directory(OFFLINE,true);
+}
+static void check_copy_handoff(const char *next){
+ /* Slot 1 was started before Next. The same stream now belongs to slot 0.
+  * Its writer must stay unique even if the explicit stop path runs. */
+ cJSON *song=cJSON_GetArrayItem(native.queue,1);
+ native_save_audio(next,song,1);assert(cache_saves[1].pid>0);
+ native_save_audio(next,song,0);assert(!cache_saves[0].pid);
+ reset_offline();
+}
+#ifdef ZX300_RUST_LITE
+static void check_admission(const char *current){
+ /* Mirror the launcher order, where prefetch runs before the save tick. */
+ native.player=getpid();native.elapsed=100000;
+ rust_mem_at=now();rust_mem_state=0;
+ fixture(current,800000,1000000,0);native_prefetch_tick();
+ assert(!*native.prefetch_id&&!cache_saves[0].pid);
+ fixture(current,1000000,1000000,1);
+ rust_mem_state=ZX_PRESSURE_LOW;native_prefetch_tick();native_save_tick();
+ assert(!*native.prefetch_id&&!cache_saves[0].pid);
+ rust_mem_state=0;native.buffering=true;native_prefetch_tick();native_save_tick();
+ assert(!*native.prefetch_id&&!cache_saves[0].pid);
+ native.buffering=false;native_prefetch_tick();
+ /* Check before the periodic tick is allowed to reap a fast writer. */
+ assert(!*native.prefetch_id&&cache_saves[0].pid>0);
+ native_prefetch_tick();assert(!*native.prefetch_id);
+ reset_offline();native.elapsed=0;native.player=0;
+}
+#endif
 int main(void){
  signal(SIGPIPE,SIG_IGN);mkdir(NROOT,0700);mkdir(NCACHE,0700);reset_offline();
  assert(!native_prefetch_due(89999,120000));assert(native_prefetch_due(90000,120000));
@@ -17,8 +47,16 @@ int main(void){
  fixture(current,1000001,1000000,0);assert(native_stream_progress(current,&r,&t)==-2);
  fixture(current,1000000,1000000,1);fixture(next,1000000,1000000,1);
  native.queue=cJSON_Parse("[{\"id\":\"123\",\"duration\":120000},{\"id\":\"456\",\"duration\":120000}]");native.active=true;
- strcpy(native.stream_path,current);strcpy(native.prefetch_path,next);strcpy(native.prefetch_id,"456");strcpy(native.prefetch.arg,"456");
+ check_copy_handoff(next);
+ strcpy(native.stream_path,current);
+#ifdef ZX300_RUST_LITE
+ check_admission(current);
+#endif
+ strcpy(native.prefetch_path,next);strcpy(native.prefetch_id,"456");strcpy(native.prefetch.arg,"456");
  strcpy(native.prefetch.out,NROOT "/prefetch.out");native.prefetch_received=native.prefetch_total=1000000;native.prefetch_status=1;
+ /* A temporary current-track stall must not discard a complete next song. */
+ native.buffering=true;native_prefetch_tick();native.buffering=false;
+ assert(native.prefetch_status==1&&access(next,F_OK)==0&&!strcmp(native.prefetch_id,"456"));
 #ifdef ZX300_RUST_LITE
  /* Pressure defers periodic copies. A published complete track remains
   * available even while the producer is still finishing up. */
