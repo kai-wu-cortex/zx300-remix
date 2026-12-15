@@ -30,6 +30,10 @@ Item {
   property int writes:0
   property int invalidations:0
   property var cache:({"fixture":secondary})
+  // Model the old render endpoint independently from the logical x/y.
+  transform:Translate {id:lag}
+  Rectangle {anchors.fill:parent;color:"#ac0e08"}
+  Rectangle {x:viewport.width;y:viewport.height;width:viewport.width;height:viewport.height;color:"#179744"}
   onScaleChanged:if(scale===1)invalidations++
   onXChanged:writes++
   onYChanged:writes++
@@ -179,6 +183,7 @@ Item {
     for(var back=0;back<2;back++){
      var direction=endpoints[j][1]*(back?-1:1);
      touch.pressed=true;touch.swipeDirection=direction;
+     compare(provider.handoffGrid,null,"a new touch drops the temporary texture");
      touch.pressed=false;touch.swipeDirection=0;
      if(Math.abs(direction)===1)grid.x=direction>0?2*grid.baseX:0;
      else grid.y=direction>0?2*grid.baseY:0;
@@ -188,12 +193,27 @@ Item {
      compare(grid.invalidations,++expected,"refresh the grid in the reset event");
      page.x=back?viewport.width:0;secondary.x=back?0:viewport.width;
      if(!back)touch.finishedAnimation();
+     compare(provider.handoffGrid,grid);
+     var overlay=findChild(viewport,"SonySwipeHandoff");
+     verify(!!overlay&&overlay.active&&!overlay.enabled);
+     var preview=findChild(overlay,"SonyCenterTexture");
+     verify(!!preview);compare(preview.sourceItem,grid);
+     compare(preview.textureSize,Qt.size(480,542));
+     compare(preview.sourceRect,Qt.rect(480,542,480,542));
+     compare(viewport.children[0],grid);
+     lag.x=Math.abs(direction)===1?direction*480:0;
+     lag.y=Math.abs(direction)===2?direction*271:0;
      firstFrame.restart();expected++;
      tryCompare(firstFrame,"count",expected,400,secondary.objectName+" "+direction);
+     var shot=grabImage(viewport);
+     verify(shot.green(231,270)>120&&shot.red(231,270)<60,"show the centre despite a stale matrix");
+     lag.x=0;lag.y=0;
      compare(grid.invalidations,expected);compare(provider.player(),back?page:null);
      compare(secondary.scale,1);checkStock();
     }
    }
+   tryCompare(provider,"handoffGrid",null,500);
+   verify(!findChild(viewport,"SonyCenterTexture"),"no texture remains while idle");
    // Detach and reattach before the next tick. A pending completion
    // belongs to the old gesture owner and must not survive the change.
    touch.finishedAnimation();host.shellMotion=null;host.shellMotion=motion;

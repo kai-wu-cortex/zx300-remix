@@ -67,10 +67,53 @@ Item {
  property bool sawDirection:false
  property Item settlingGrid:null
  property Item returningGrid:null
- onGestureChanged:if(settlingGrid||returningGrid||sawDirection)cancelSync()
- function cancelSync(){
+ onGestureChanged:if(settlingGrid||returningGrid||sawDirection||handoffGrid)cancelSync()
+ function cancelSync(keepHandoff){
   fallback.stop();afterSwipe.stop();watchResize.stop();
+  if(!keepHandoff)endHandoff();
   returningGrid=null;settlingGrid=null;sawDirection=false;
+ }
+ // On this Qt build the render thread can present the Animator endpoint
+ // for another frame even after the logical grid has returned to centre.
+ // Draw only the centre rectangle in grid-local coordinates for the
+ // handoff. Leave the original grid running underneath, including input.
+ property Item handoffGrid:null
+ function endHandoff(){releaseFrame.stop();handoffGrid=null;}
+ function showCenter(area){
+  var v=child(swipe,0);
+  if(!area||!v||!gesture||gesture.pressed||gesture.swipeDirection||!nativeApp||
+     nativeApp.visible||nativeApp.analysisOpen||currentDialog()||area!==motion.pageGrid||
+     area!==child(v,0)||!area.visible||!area.cache||v.width!==480||v.height<=0||v.height>800||
+     area.width!==3*v.width||area.height!==3*v.height||area.x!==-v.width||area.y!==-v.height||
+     area.scale!==1||area.rotation!==0)return false;
+  handoffGrid=area;
+  releaseFrame.restart();
+  return true;
+ }
+ Timer {id:releaseFrame;interval:112;onTriggered:bridge.endHandoff()}
+ Loader {
+  id:handoff;objectName:"SonySwipeHandoff"
+  parent:bridge.handoffGrid?bridge.handoffGrid.parent:bridge
+  z:1;enabled:false;visible:active
+  width:active&&parent?parent.width:0;height:active&&parent?parent.height:0
+  active:!!bridge.handoffGrid&&!!bridge.gesture&&!bridge.gesture.pressed&&
+         !bridge.gesture.swipeDirection&&!!bridge.nativeApp&&!bridge.nativeApp.visible&&
+         !bridge.nativeApp.analysisOpen&&bridge.handoffGrid.visible&&
+         bridge.handoffGrid.width===1440&&bridge.handoffGrid.height>0&&bridge.handoffGrid.height<=2400
+  sourceComponent:Component {
+   Rectangle {
+    color:"black"
+    ShaderEffectSource {
+     objectName:"SonyCenterTexture";anchors.fill:parent
+     // An empty sourceRect would capture the entire 3x3 grid. Disconnect
+     // during reparenting or a zero-size layout instead.
+     sourceItem:width===480&&height>0&&height<=800?bridge.handoffGrid:null
+     sourceRect:Qt.rect(width,height,width,height)
+     textureSize:Qt.size(480,Math.max(1,Math.min(800,height)))
+     live:true;hideSource:false;smooth:false
+    }
+   }
+  }
  }
  function armReturn(){
   if(!gesture||gesture.pressed||gesture.swipeDirection||!sawDirection)return;
@@ -88,12 +131,7 @@ Item {
   var area=returningGrid, viewport=child(swipe,0);
   if(!area||!viewport||area.x!==-viewport.width||area.y!==-viewport.height)return;
   returningGrid=null;
-  if(!gesture||gesture.pressed||gesture.swipeDirection||!nativeApp||nativeApp.visible||
-     nativeApp.analysisOpen||currentDialog()||area!==motion.pageGrid||area!==child(viewport,0)||
-     !area.visible||!area.cache||viewport.width<=0||viewport.height<=0||
-     area.width!==3*viewport.width||area.height!==3*viewport.height||
-     area.scale!==1||area.rotation!==0)return;
-  invalidateGrid(area);
+  if(showCenter(area))invalidateGrid(area);
  }
  Connections {
   target:bridge.returningGrid
@@ -106,15 +144,16 @@ Item {
   afterSwipe.interval=delay;
   afterSwipe.start();
  }
- function scheduleSync(){
+ function scheduleSync(finished){
   var pending=returningGrid;
-  cancelSync();
+  cancelSync(finished&&!!handoffGrid);
   if(!gesture)return;
   if(gesture.pressed){sawDirection=true;return;}
   var viewport=child(swipe,0),area=child(viewport,0);
   if(!area||area!==motion.pageGrid||area.width!==3*viewport.width)return;
   settlingGrid=area;
   if(pending===area)returningGrid=area;
+  if(finished&&centerPage(true))showCenter(area);
   watchResize.start();
   // Let Sony finish assigning pages in this signal handler. Invalidate
   // at the first animation tick, even when the new page is already loaded.
@@ -151,8 +190,9 @@ Item {
  }
  function centeredAgain(){
   var area=settlingGrid;
-  if(area&&afterSwipe.running&&afterSwipe.interval>1&&
-     area.x*3===-area.width&&area.y*3===-area.height)queueSync(1);
+  if(!area||!afterSwipe.running||area.x*3!==-area.width||area.y*3!==-area.height)return;
+  if(!handoffGrid&&centerPage(true))showCenter(area);
+  if(afterSwipe.interval>1)queueSync(1);
  }
  Timer {id:afterSwipe;interval:1;onTriggered:bridge.syncDestination()}
  // Cancelled fades can reset direction without a finishedAnimation.
@@ -169,7 +209,7 @@ Item {
     bridge.cancelSync();bridge.sawDirection=true;
    }else bridge.armReturn();
   }
-  onFinishedAnimation:bridge.scheduleSync()
+  onFinishedAnimation:bridge.scheduleSync(true)
  }
  Connections {
   target:bridge.nativeApp
