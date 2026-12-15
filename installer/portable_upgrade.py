@@ -25,6 +25,7 @@ TRUSTED_SOURCES = {
     '1.0.0': 'e197a996750b9a18aae27ef3c2564ec12bd6f6832780b4d1355b0ffe626b4115',
     '1.1.0': '9c5a59879184247941e28449ba58e043c7cbef0fa999ea407cede3557991bf6d',
     '1.1.1': '58c30f0b99bb3f0b44c50505da4b668820c4a66630d1f685fbf7b106ab302be3',
+    '1.2.0': '358aa9e8bf8c5cd7acf62fb03adb4d39f2478c121d9b3146e548ffe0ace068bf',
 }
 PROFILE_FIELDS = {
     'id', 'device_sha256', 'usb_serial_sha256', 'model_id',

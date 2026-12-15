@@ -386,7 +386,7 @@ def finish(progress,work,state,profile,request,result,manifest,persist,*,quiet=F
         print('RXR1 acknowledged; disable USB storage now',flush=True)
     progress.title='已收到回执，请在播放器上关闭 USB 共享\n保持接线，等待内置存储就绪…'
     d=wait_player(ADB,device,state.get('application_boot',state['boot']),
-                  '/contents/RX'+ident+'/host-confirmed.txt')
+                  '/contents/RX'+ident+'/host-confirmed.txt',progress=progress)
     progress.title='内置存储已就绪，正在核验文件和服务…\n即使播放器显示“正在准备”，也请保持接线。'
     confirmed=verified_install(d,state,profile,manifest)
     write_new(work/'verified.json',canonical(confirmed))

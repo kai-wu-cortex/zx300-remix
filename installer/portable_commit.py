@@ -62,20 +62,36 @@ def wait_player(adb,device_hash,prior_boot,ready_path,timeout=1200,*,first=False
             try:
                 boot=d.shell('cat /proc/sys/kernel/random/boot_id',timeout=10)
                 last='启动会话未变化' if boot==prior_boot else '就绪检查未通过'
-                if boot!=prior_boot and d.shell(
-                        ready+'test -f '+ready_path+'\n'
+                if boot!=prior_boot:
+                    # Classify the two stages of returning storage to Sony.
+                    # Never change the USB mode or mount a volume from here.
+                    status=d.shell(
+                        'lun=$($B cat /sys/class/android_usb/android0/f_mass_storage/lun*/file)\n'
+                        'if test -n "$lun"; then echo shared; exit 0; fi\n'
+                        'if ! $B grep -Eq "^/emmc@contents /contents vfat rw," /proc/mounts; '
+                        'then echo mounting; exit 0; fi\n'
+                        +ready+'test -f '+ready_path+'\n'
                         'test "$(/bin/nvpflag -x fup)" = 0xFFFFFFFF\n'
                         'test "$(/bin/nvpflag -x fur)" = 0x4C504D43\n'
                         '$B grep -Eq "^/emmc@contents /contents vfat rw," /proc/mounts\n'
                         'test -z "$($B cat /sys/class/android_usb/android0/f_mass_storage/lun*/file)"\n'
-                        'test -n "$($B pidof HgrmMediaPlayerApp)"\necho ready',10)=='ready':
-                    return d
+                        'test -n "$($B pidof HgrmMediaPlayerApp)"\necho ready',10)
+                    if status=='ready':
+                        return d
+                    if status=='shared':
+                        last='USB 存储共享仍在使用'
+                    elif status=='mounting':
+                        last='共享已关闭，等待 Sony 挂载内置盘'
             except ValueError:
                 pass  # The failed check is identified by its fixed label above.
             except (OSError,subprocess.SubprocessError):
                 last='读取设备状态失败'
         if first and progress:
             progress.title=observation()+'\n更新中请勿操作，回到主界面后请关闭共享。'
+        elif progress:
+            tip=('请保持连接，无需重复关闭共享或重刷。' if last.startswith('共享已关闭')
+                 else '回到主界面后请关闭 USB 共享，保持连接。')
+            progress.title='已收到回执，'+last+'\n'+tip
         time.sleep(3)
     heading='等待超时，尚未核实首装引导。' if first else '等待播放器回连超时。'
     driver='并检查 ADB 驱动' if not matched and last=='未检测到 ADB 设备' else ''
