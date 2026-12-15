@@ -20,6 +20,7 @@ const BUSY: u32 = 4;
 const INCOMPLETE: u32 = 8;
 const NOT_DUE: u32 = 16;
 const UNKNOWN: u32 = 32;
+const BACKOFF: u32 = 64;
 
 #[derive(Default, Debug)]
 struct Mem {
@@ -63,29 +64,37 @@ fn parse(data: &[u8]) -> Mem {
 
 // Return low-memory latch; missing data blocks background work. Use conservative
 // fallback on old kernels without MemAvailable. Hysteresis avoids thrashing.
-fn pressure(m: &Mem, was_low: bool) -> u32 {
+fn pressure(m: &Mem, prev: u32) -> u32 {
     // A failed sample blocks work but cannot by itself latch low memory.
-    let Some(free) = m.free else { return UNKNOWN | if was_low { LOW } else { 0 }; };
+    let Some(free) = m.free else { return UNKNOWN | (prev & (LOW | BACKOFF)); };
     let clean = m.cached
         .saturating_add(m.reclaim)
         .saturating_sub(m.shmem)
         .saturating_sub(m.dirty)
         .saturating_sub(m.writeback);
     let avail = m.available.unwrap_or(free.saturating_add(clean / 2));
-    let low = if was_low {
+    let low = if prev & LOW != 0 {
         avail < 64 * MIB || free < 24 * MIB || m.dirty >= 8 * MIB || m.writeback >= 4 * MIB
     } else {
         avail < 48 * MIB || free < 16 * MIB || m.dirty >= 16 * MIB || m.writeback >= 8 * MIB
     };
-    if low { LOW } else { 0 }
+    // The ZX300A can sit below 48 MiB at idle. Reserve the higher tier for
+    // speculative work. Let one requested download or companion make progress
+    // above the analyzer's severe pressure band and the 8 MiB kernel reserve.
+    let backoff = if prev & BACKOFF != 0 {
+        avail < 32 * MIB || free < 12 * MIB
+    } else {
+        avail < 22 * MIB || free < 10 * MIB
+    };
+    if backoff { LOW | BACKOFF } else if low { LOW } else { 0 }
 }
 
 /// # Safety
 /// A non-null input of 1..=4096 bytes must be readable for this call.
 #[no_mangle]
 pub unsafe extern "C" fn zx_rust_pressure(data: *const u8, len: usize, prev: u32) -> u32 {
-    if data.is_null() || len == 0 || len > 4096 { return UNKNOWN | (prev & LOW); }
-    pressure(&parse(unsafe { core::slice::from_raw_parts(data, len) }), prev & LOW != 0)
+    if data.is_null() || len == 0 || len > 4096 { return UNKNOWN | (prev & (LOW | BACKOFF)); }
+    pressure(&parse(unsafe { core::slice::from_raw_parts(data, len) }), prev)
 }
 
 // Keep original last-quarter/max-30s prefetch scheduling, with a stricter
@@ -120,7 +129,22 @@ mod tests {
     #[test]
     fn old_kernel() {
         let m = parse(b"MemFree: 33100 kB\nCached: 78672 kB\nDirty: 0 kB\n");
-        assert_eq!(pressure(&m, false), 0);
+        assert_eq!(pressure(&m, 0), 0);
+    }
+
+    #[test]
+    fn requested_work_recovers_independently_of_speculative_prefetch() {
+        let idle = parse(b"MemFree: 32448 kB\nCached: 18820 kB\nSReclaimable: 9436 kB\nShmem: 108 kB\n");
+        assert_eq!(pressure(&idle, 0), LOW);
+        assert_eq!(pressure(&idle, LOW | BACKOFF), LOW);
+        let critical = pressure(&parse(b"MemFree: 9300 kB\nCached: 98000 kB\n"), 0);
+        assert_eq!(critical, LOW | BACKOFF);
+        let missing = pressure(&Mem::default(), critical);
+        assert_eq!(missing, LOW | BACKOFF | UNKNOWN);
+        let partial = parse(b"MemFree: 13500 kB\nMemAvailable: 30000 kB\n");
+        assert_eq!(pressure(&partial, missing), critical);
+        assert_eq!(pressure(&partial, LOW), LOW);
+        assert_eq!(pressure(&parse(b"MemFree: 19000 kB\nMemAvailable: 20000 kB\n"), 0), critical);
     }
 
     #[test]
@@ -139,9 +163,9 @@ mod tests {
 
     #[test]
     fn dirty_and_unknown() {
-        assert_eq!(pressure(&parse(b"MemFree: 80000 kB\nDirty: 17000 kB\n"), false), LOW);
-        assert_eq!(pressure(&parse(b"bad"), false), UNKNOWN);
-        assert_eq!(pressure(&parse(b"bad"), true), LOW | UNKNOWN);
+        assert_eq!(pressure(&parse(b"MemFree: 80000 kB\nDirty: 17000 kB\n"), 0), LOW);
+        assert_eq!(pressure(&parse(b"bad"), 0), UNKNOWN);
+        assert_eq!(pressure(&parse(b"bad"), LOW), LOW | UNKNOWN);
     }
 
     #[test]

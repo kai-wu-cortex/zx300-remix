@@ -37,8 +37,10 @@ checks and separate device verification.
 - Start prefetch only in the last quarter (up to 30 seconds) of a track smaller
   than 48 MiB, after its state file reports completion and the producer and
   periodic copies have exited. Serialize periodic copies.
-- Use the same sampled pressure for new playlist downloads, thumbnails and
-  companion requests. Under pressure the batch keeps its cursor, finishes
+- Use the same sample with a separate threshold for new playlist downloads,
+  thumbnails and companion requests. Pause below 22 MiB available or 10 MiB
+  free. Resume at 32 MiB available and 12 MiB free. The higher 48/64 MiB
+  thresholds still apply to speculative prefetch. The batch keeps its cursor, finishes
   in-flight writes and releases its idle wake lock. Sampling failure blocks
   new work without changing the last valid low-memory latch.
 

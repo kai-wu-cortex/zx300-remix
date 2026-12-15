@@ -10,7 +10,7 @@
  * actions, child reaping or a file which has reached atomic publication. */
 static bool native_memory_busy(void){
 #ifdef ZX300_RUST_LITE
- return rust_pressure_sample()!=0;
+ return (rust_pressure_sample() & (ZX_PRESSURE_UNKNOWN|ZX_PRESSURE_BACKOFF)) != 0;
 #else
  return false;
 #endif

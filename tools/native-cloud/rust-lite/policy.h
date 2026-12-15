@@ -6,6 +6,7 @@
 
 #define ZX_PRESSURE_LOW 1u
 #define ZX_PRESSURE_UNKNOWN 32u
+#define ZX_PRESSURE_BACKOFF 64u
 #define ZX_LARGE_TRACK_BYTES (48u * 1024u * 1024u)
 
 uint32_t zx_rust_pressure(const unsigned char *data, size_t length, uint32_t previous);

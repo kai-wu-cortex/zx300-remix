@@ -29,6 +29,9 @@ static void check_admission(const char *current){
  fixture(current,1000000,1000000,1);
  rust_mem_state=ZX_PRESSURE_LOW;native_prefetch_tick();native_save_tick();
  assert(!*native.prefetch_id&&!cache_saves[0].pid);
+ assert(!native_memory_busy());
+ rust_mem_state=ZX_PRESSURE_LOW|ZX_PRESSURE_BACKOFF;assert(native_memory_busy());
+ rust_mem_state=ZX_PRESSURE_UNKNOWN;assert(native_memory_busy());
  rust_mem_state=0;native.buffering=true;native_prefetch_tick();native_save_tick();
  assert(!*native.prefetch_id&&!cache_saves[0].pid);
  native.buffering=false;native_prefetch_tick();
