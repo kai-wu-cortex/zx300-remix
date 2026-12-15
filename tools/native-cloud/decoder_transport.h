@@ -253,6 +253,8 @@ static void decoder_event(const char *line){
         native.source_channels=nint(j,"sourceChannels");native.output_bits=nint(j,"outputBits");
     }
     if(cJSON_IsTrue(cJSON_GetObjectItem(j,"cacheError")))native.stream_failed=true;
+    if(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j,"bufferTimeout")))
+        native.session.buffer_timeout=true;
     if(cJSON_IsTrue(cJSON_GetObjectItem(j,"ended"))){
         native.ended=true;
         decoder_clear_pcm_power();

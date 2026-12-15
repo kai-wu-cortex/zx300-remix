@@ -106,6 +106,7 @@ static void native_poll_decoder(void){
         }else native.pipe_error_at=0;
         return;
     }
+    bool timed_out=native.session.buffer_timeout;
     decoder_detach();
     if(decoder_mode_blocked||decoder_mode_lease.active){
         native.waiting=native.ended=native.output_resume=false;
@@ -121,6 +122,12 @@ static void native_poll_decoder(void){
         native_decoder_failure("有线音频停止响应，已停止播放并保留进度");
     }else if(native.jack_lost){
         native_decoder_failure("请插入耳机");
+    }else if(timed_out&&native.stream.pid>0&&!native.offline){
+        /* FLAC may exhaust its read deadline before the service watchdog.
+         * Reap the old producer before refreshing the URL. A bad checksum,
+         * a local file or a retired decoder never takes this branch. */
+        native_cancel(&native.stream.pid);
+        native_stream_failure("audio_download_timeout\ndownload_retryable=1");
     }else if(native.transport_lost&&native_wireless_audio()){
         native_reconnect_audio();
     }else if(p<0||!WIFEXITED(status)||WEXITSTATUS(status)||!native.ended||native.decoder_error||native.transport_lost){
@@ -137,10 +144,16 @@ static void native_playback_tick(void){
     int progress=native_stream_progress(native.stream_path,&native.received,&native.total);
     native.start.holding=false;
     if(!native.offline&&native.stream.pid>0&&progress==0&&native.total){
-        stream_measure(&native.start,now(),native.received);
+        uint64_t sample=now();
+        stream_measure(&native.start,sample,native.received);
         if(native.waiting&&!native.start_seek&&!native.elapsed&&native.received&&native_announced()){
             native.announced=true;
-            native.start.holding=stream_hold(&native.start,native.received,native.total,
+            if(!native.start.timing){
+                native.start.timing=true;
+                native.start.playable_at=sample;
+                native.start.flac=native_flac_prefix(native.stream_path);
+            }
+            native.start.holding=stream_hold(&native.start,sample,native.received,native.total,
                                               nint(native_song(),"duration"));
         }
     }
@@ -149,7 +162,6 @@ static void native_playback_tick(void){
     if(native.player>0&&native.paused&&native.pause_deadline&&now()>=native.pause_deadline)
         native_decoder_failure("暂停未能完成，已停止音频通道并保留进度");
     enum playback_phase phase=native_phase();
-    native.session.prebuffer=native.start.holding;
     if(playback_stalled(&native.session,now(),phase,native.elapsed,native.received)){
         if((phase==PB_STARTING||phase==PB_BUFFERING)&&native.stream.pid>0){
             native_cancel(&native.stream.pid);

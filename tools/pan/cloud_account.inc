@@ -116,9 +116,10 @@ static int account_command(const char *command,const char *arg) {
         if(!numeric_id(arg))return 0;
         snprintf(path,sizeof(path),"/api/song/like/get?uid=%s",uid);j=account_get(path);
         if(response_code(j)==200){cJSON *ids=cJSON_GetObjectItemCaseSensitive(j,"ids");int liked=0;
-            for(int i=0;i<cJSON_GetArraySize(ids);i++){cJSON *id=cJSON_GetArrayItem(ids,i);char n[24];
+            cJSON *id;
+            cJSON_ArrayForEach(id,ids){char n[24];
                 if(!cJSON_IsNumber(id))continue;
-                snprintf(n,sizeof(n),"%.0f",id->valuedouble);if(!strcmp(n,arg))liked=1;}
+                snprintf(n,sizeof(n),"%.0f",id->valuedouble);if(!strcmp(n,arg)){liked=1;break;}}
             puts(liked?"liked":"unliked");ok=1;}
     }else if(!strcmp(command,"favorites")) {
         if(!offset_arg(arg,&offset))return 0;

@@ -3,6 +3,11 @@ import os, shlex, subprocess, tempfile, unittest, struct, wave, shutil
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 class RangeTests(unittest.TestCase):
+ def test_flac_wait_budget(self):
+  with tempfile.TemporaryDirectory() as td:
+   exe=Path(td)/('flac-wait.exe' if os.name=='nt' else 'flac-wait')
+   subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=c11','-O1','-UNDEBUG',str(ROOT/'tools/native-cloud/test_flac_wait.c'),'-o',str(exe)],check=True)
+   subprocess.run([str(exe),str(Path(td)/'stream')],check=True,timeout=10)
  def test_cdn_range_callbacks(self):
   with tempfile.TemporaryDirectory() as td:
    exe=Path(td)/('range-cdn.exe' if os.name=='nt' else 'range-cdn')
@@ -24,6 +29,9 @@ class RangeTests(unittest.TestCase):
    exe=p/('flac-seek.exe' if os.name=='nt' else 'flac-seek')
    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=c11','-O1','-UNDEBUG',str(ROOT/'tools/native-cloud/test_range_flac.c'),'-lm','-o',str(exe)],check=True)
    subprocess.run([str(exe),str(p/'source.flac'),str(p/'reference.pcm'),str(p/'stream')],check=True,timeout=25)
+   player=p/('flac-play.exe' if os.name=='nt' else 'flac-play')
+   subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=c11','-O1','-UNDEBUG',str(ROOT/'tools/native-cloud/test_flac_player.c'),'-lm','-o',str(player)],check=True)
+   subprocess.run([str(player),str(p/'source.flac'),str(p/'reference.pcm'),str(p/'play')],check=True,timeout=15)
  def test_mp3_seek(self):
   with tempfile.TemporaryDirectory() as td:
    exe=Path(td)/('seek.exe' if os.name=='nt' else 'seek')

@@ -45,6 +45,22 @@ Rectangle {
  readonly property bool suspended:!canSample||screenOff
  readonly property bool compact:pressure>0
  readonly property int cadence:compact||screenOff||tab===2?125:sony?33:66
+ // Qt 5.3 may deliver queued paint callbacks after a Loader has removed
+ // a graph. The Sony overlay and the cloud panel have different parents.
+ function canvasReady(canvas){
+  if(!canvas||!canvas.visible||!canvas.available||!instrument.visible||instrument.screenOff)return false;
+  var owner=instrument.host,loader=instrument.parent;
+  if(!owner||!owner.parent||!owner.analysisOpen||owner.analysisSony!==instrument.sony||
+     !loader||!loader.active||loader.item!==instrument||
+     loader.parent!==(instrument.sony?owner.parent:owner))return false;
+  for(var p=canvas.parent,depth=0;p&&depth<16;p=p.parent,depth++){
+   if(p===instrument)return true;
+  }
+  return false;
+ }
+ function context2d(canvas){
+  return canvasReady(canvas)?canvas.getContext("2d"):null;
+ }
  function probe(){
   if(!visible||probing||!host||!host.api)return;
   probing=true;host.fetchAnalysis(instrument,tab,true);
@@ -250,9 +266,11 @@ Rectangle {
  }
  Rectangle {x:22;y:47;width:436;height:1;color:"#555"}
  Rectangle {x:22;y:86;width:436;height:1;color:"#555"}
- Canvas {x:22;y:14;width:19;height:24;onPaint:{
-  var c=getContext("2d");c.strokeStyle="#fff";c.lineWidth=2.4;c.beginPath();c.moveTo(12,1);c.lineTo(2,11);c.lineTo(12,21);c.stroke();
+ Canvas {id:backMark;x:22;y:14;width:19;height:24;onPaint:{
+  var c=instrument.context2d(backMark);if(!c)return;
+  c.strokeStyle="#fff";c.lineWidth=2.4;c.beginPath();c.moveTo(12,1);c.lineTo(2,11);c.lineTo(12,21);c.stroke();
  }}
+ onScreenOffChanged:if(!screenOff&&canvasReady(backMark))backMark.requestPaint()
  Text {x:68;y:4;height:39;verticalAlignment:Text.AlignVCenter;text:"分析";font.family:instrument.face;font.bold:true;font.pixelSize:26;color:instrument.ink}
  MouseArea {objectName:"AnalyzerBack";x:0;y:0;width:110;height:48;onClicked:instrument.closeView()}
  Rectangle {x:344;y:18;width:12;height:12;radius:6;color:instrument.hold?instrument.accent:instrument.live?"#ff3833":"#626262"}
@@ -298,10 +316,10 @@ Rectangle {
    x:index%2?264:26;y:(instrument.tab===1?653:548)+Math.floor(index/2)*102
    Text {text:instrument.captions[index]||"";font.pixelSize:17;font.bold:true;font.family:instrument.face;font.letterSpacing:1;color:instrument.ink}
    Canvas {
-    objectName:"AnalyzerMetric"+index;y:26;width:188;height:53
+    id:metricInk;objectName:"AnalyzerMetric"+index;y:26;width:188;height:53
     property string label:instrument.value(index)
-    onLabelChanged:requestPaint()
-    onPaint:Plot.number(getContext("2d"),label,width,height)
+    onLabelChanged:if(instrument.canvasReady(metricInk))requestPaint()
+    onPaint:{var c=instrument.context2d(metricInk);if(c)Plot.number(c,label,width,height);}
    }
    Rectangle {x:144;y:48;width:12;height:12;radius:6;color:"#ff3833"
     visible:index===2&&instrument.tab===0&&!!instrument.sample.bpm;opacity:instrument.sample.beat?1:.28}
@@ -323,9 +341,10 @@ Rectangle {
     property var endLevels:[]
     property int rev:instrument.revision
     property int epoch:-1
-    onRevChanged:requestPaint()
+    onRevChanged:if(instrument.canvasReady(levelsTexture))requestPaint()
     onPaint:{
-     var c=getContext("2d"),d=instrument.sample,h=instrument.peaks;
+     var c=instrument.context2d(levelsTexture);if(!c)return;
+     var d=instrument.sample,h=instrument.peaks;
      var continuous=epoch===instrument.generation&&instrument.live&&!instrument.hold&&!instrument.waterOnly;
      instrument.stageBands(startLevels,endLevels,d,bands.blend,continuous);
      for(var i=0;i<64;i++){
@@ -407,7 +426,7 @@ Rectangle {
      }
     }
    }
-   Canvas {width:436;height:196;onPaint:Plot.mask(getContext("2d"),!!instrument.sony)}
+   Canvas {id:bandMask;width:436;height:196;onPaint:{var c=instrument.context2d(bandMask);if(c)Plot.mask(c,!!instrument.sony);}}
   }
  }
  Component {
@@ -448,7 +467,7 @@ Rectangle {
       return !inFlight&&(epoch!==instrument.generation||paintWidth!==width||
          lastRow!==instrument.historyRow||filled<Math.min(80,lastRow+1));
      }
-     function schedule(){if(needsPaint())requestPaint();}
+     function schedule(){if(needsPaint()&&instrument.canvasReady(water))requestPaint();}
      onRevChanged:{if(!instrument.live){roll.stop();travel=0;}schedule();}
      onWidthChanged:schedule()
      onPainted:{inFlight=false;schedule();}
@@ -456,10 +475,11 @@ Rectangle {
       // Exposure or a sampling-mode change can repaint a complete ring.
       // An empty command buffer need not emit painted() on older canvases.
       if(!needsPaint())return;
+      var c=instrument.context2d(water);if(!c)return;
       inFlight=true;
       // Bound the threaded command queue even on wake, pressure changes and
       // tab switches. Paint new rows first and restore older rows in batches.
-      var c=getContext("2d"),budget=6,step=instrument.historyRow-lastRow;
+      var budget=6,step=instrument.historyRow-lastRow;
       if(paintWidth!==width||epoch!==instrument.generation||step<0){
        roll.stop();travel=0;
        c.clearRect(0,0,width,height);offset=0;filled=0;step=0;
@@ -491,8 +511,9 @@ Rectangle {
      }
     }
    }
-   Canvas {y:249;width:10;height:14;onPaint:{
-    var c=getContext("2d");c.fillStyle="#ff3932";c.beginPath();c.moveTo(0,0);c.lineTo(9,6);c.lineTo(0,12);c.fill();
+   Canvas {id:waterHead;y:249;width:10;height:14;onPaint:{
+    var c=instrument.context2d(waterHead);if(!c)return;
+    c.fillStyle="#ff3932";c.beginPath();c.moveTo(0,0);c.lineTo(9,6);c.lineTo(0,12);c.fill();
    }}
   }
  }
@@ -522,35 +543,38 @@ Rectangle {
     x:43;width:350;height:350
     scale:instrument.enlarged?1.28:1
     y:instrument.enlarged?58:0
-    Canvas {anchors.fill:parent;onPaint:Plot.dial(getContext("2d"))}
+    Canvas {id:dialInk;anchors.fill:parent;onPaint:{var c=instrument.context2d(dialInk);if(c)Plot.dial(c);}}
     Canvas {
+     id:scopeInk
      width:instrument.compact?175:252;height:width;scale:350/width;transformOrigin:Item.TopLeft
      renderStrategy:Canvas.Threaded
      property int rev:instrument.revision
      property bool drawing:false
      property int drawn:-1
-     onRevChanged:if(!drawing)requestPaint()
+     onRevChanged:if(!drawing&&instrument.canvasReady(scopeInk))requestPaint()
      onPaint:{
-      drawing=true;drawn=rev;Plot.scope(getContext("2d"),instrument.traces,width);
+      var c=instrument.context2d(scopeInk);if(!c)return;
+      drawing=true;drawn=rev;Plot.scope(c,instrument.traces,width);
      }
-     onPainted:{drawing=false;if(drawn!==rev)requestPaint();}
+     onPainted:{drawing=false;if(drawn!==rev&&instrument.canvasReady(scopeInk))requestPaint();}
 
     }
     Repeater {model:["L","R"]
      Text {x:index?303:33;y:27;text:modelData;font.family:instrument.mono;font.pixelSize:16;color:instrument.ink}
     }
-    Canvas {x:169;y:-4;width:12;height:9;onPaint:{
-     var c=getContext("2d");c.fillStyle="#ff742c";c.beginPath();c.moveTo(0,0);c.lineTo(12,0);c.lineTo(6,8);c.fill();
+    Canvas {id:scopeHead;x:169;y:-4;width:12;height:9;onPaint:{
+     var c=instrument.context2d(scopeHead);if(!c)return;
+     c.fillStyle="#ff742c";c.beginPath();c.moveTo(0,0);c.lineTo(12,0);c.lineTo(6,8);c.fill();
     }}
     Text {visible:!instrument.sample.trace;anchors.centerIn:parent;text:instrument.sony?"原生未提供相位数据":"等待信号";font.family:instrument.face;font.pixelSize:16;color:"#ddd"}
    }
    Item {
     y:instrument.enlarged?478:350
     Canvas {
-     x:33;width:400;height:65
+     id:levelInk;x:33;width:400;height:65
      property int rev:instrument.revision
-     onRevChanged:requestPaint()
-     onPaint:Plot.levels(getContext("2d"),instrument.sample)
+     onRevChanged:if(instrument.canvasReady(levelInk))requestPaint()
+     onPaint:{var c=instrument.context2d(levelInk);if(c)Plot.levels(c,instrument.sample);}
     }
     Repeater {model:["L","R"]
      Text {x:4;y:2+26*index;text:modelData;font.family:instrument.mono;font.pixelSize:16;color:instrument.ink}
@@ -559,7 +583,7 @@ Rectangle {
      Text {x:index===6?401:33+index*69.4-width/2;y:55;text:modelData;font.family:instrument.mono;font.pixelSize:14;color:instrument.ink}
     }
     Text {x:2;y:100;text:"相关性";font.family:instrument.face;font.pixelSize:18;font.bold:true;color:instrument.ink}
-    Canvas {x:85;y:99;width:264;height:32;onPaint:Plot.meter(getContext("2d"))}
+    Canvas {id:meterInk;x:85;y:99;width:264;height:32;onPaint:{var c=instrument.context2d(meterInk);if(c)Plot.meter(c);}}
     Rectangle {
      visible:typeof instrument.sample.corr==="number";y:101;height:26;width:3;color:instrument.accent
      x:216+130*(instrument.sample.corr||0)
@@ -575,7 +599,7 @@ Rectangle {
  Component {
   id:signalPage
   Item {
-   Canvas {width:72;height:282;onPaint:Plot.jacks(getContext("2d"))}
+   Canvas {id:jackInk;width:72;height:282;onPaint:{var c=instrument.context2d(jackInk);if(c)Plot.jacks(c);}}
    Repeater {model:["SOURCE","DECODER","AUDIO ENGINE","OUTPUT"]
     Item {
      y:index*70;width:436;height:70
@@ -598,10 +622,10 @@ Rectangle {
    Item {
     visible:!instrument.sony;y:289;width:436;height:103;clip:true
     Canvas {
-     width:436;height:103
+     id:trendInk;width:436;height:103
      property int rev:instrument.revision
-     onRevChanged:if(visible){requestPaint();if(instrument.live&&!instrument.compact&&!instrument.hold&&instrument.trend.length>1)scroll.restart();}
-     onPaint:Plot.signal(getContext("2d"),instrument.trend)
+     onRevChanged:if(instrument.canvasReady(trendInk)){requestPaint();if(instrument.live&&!instrument.compact&&!instrument.hold&&instrument.trend.length>1)scroll.restart();}
+     onPaint:{var c=instrument.context2d(trendInk);if(c)Plot.signal(c,instrument.trend);}
      NumberAnimation on x {id:scroll;running:false;from:5;to:0;duration:124}
     }
     Rectangle {visible:instrument.trend.length>0&&instrument.live;x:433;y:2;width:2;height:97;color:instrument.accent}

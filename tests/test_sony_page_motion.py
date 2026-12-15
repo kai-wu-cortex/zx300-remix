@@ -17,14 +17,27 @@ import QtQuick 2.3
 import QtTest 1.0
 Item {
  id:scene;width:480;height:800
- Item {id:swipeItem;Item {Item {
+ Item {id:swipeItem;Item {id:viewport;width:480;height:542;Item {
   id:grid;width:480;height:800
+  property real baseX:-480
+  property real baseY:-542
   property int writes:0
+  property int invalidations:0
+  onScaleChanged:if(scale===1)invalidations++
   onXChanged:writes++
   onYChanged:writes++
+  Item {property Item item:page
+   Item {
+    id:page;x:viewport.width;y:viewport.height
+    property bool is_activated:true
+    property int currently_playing_time:0
+    property int total_playback_time:60000
+    function initializeSpeAnaView(){}
+   }
+  }
  }}}
  Item {
-  Item {id:touch;objectName:"SwipeGrid";property bool pressed:false;signal finishedAnimation()}
+  Item {id:touch;objectName:"SwipeGrid";property bool pressed:false;property int swipeDirection:0;signal finishedAnimation()}
   XAnimator {id:ax;target:grid;from:-480;to:0;duration:123}
   YAnimator {id:ay;target:grid;from:-373.1357098;to:0;duration:96}
  }
@@ -48,7 +61,43 @@ Item {
    grid.height++;touch.finishedAnimation();wait(40);checkStock();
    ay.start();wait(30);ay.stop();wait(50);
    grid.writes=0;touch.finishedAnimation();wait(50);checkStock();
+   compare(grid.invalidations,0,"unknown grid must be left alone");
+
+   // Sony maintains a three-by-three grid. The native animation ends on
+   // a neighbour, then the logical grid is re-centred in the same event.
+   grid.width=3*viewport.width;grid.height=3*viewport.height;
+   grid.x=grid.baseX;grid.y=grid.baseY;grid.writes=0;
+   wait(70);compare(grid.invalidations,0,"no repair on creation or resize");
+   for(var i=0;i<4;i++){
+    if(i%2)grid.x=0;else grid.y=2*grid.baseY;
+    touch.finishedAnimation();
+    grid.x=grid.baseX;grid.y=grid.baseY;grid.writes=0;
+    compare(grid.invalidations,i,"must wait until native finish handler returns");
+    tryCompare(grid,"invalidations",i+1,500);
+    compare(grid.x,grid.baseX);compare(grid.y,grid.baseY);compare(grid.scale,1);
+    checkStock();
+   }
+   touch.finishedAnimation();touch.pressed=true;touch.pressed=false;
+   wait(80);compare(grid.invalidations,4,"new touch cancels stale repair");
+   touch.swipeDirection=1;touch.finishedAnimation();wait(80);touch.swipeDirection=0;
+   compare(grid.invalidations,4,"leave an active swipe alone");
+   page.is_activated=false;touch.finishedAnimation();wait(80);page.is_activated=true;
+   compare(grid.invalidations,4,"leave non-player screens alone");
+   page.x=0;touch.finishedAnimation();wait(80);page.x=viewport.width;
+   compare(grid.invalidations,4,"adjacent players must not trigger a repair");
+   grid.x=-240;touch.finishedAnimation();wait(80);
+   compare(grid.x,-240);compare(grid.invalidations,4,"never reposition an unsettled grid");
+   grid.x=grid.baseX;grid.writes=0;touch.finishedAnimation();touch.finishedAnimation();
+   tryCompare(grid,"invalidations",5,500);
+   wait(100);compare(grid.invalidations,5,"coalesce completions, no idle writes");
+   var provider=findChild(scene,"ZX300SonyAnalyzerEntry");
+   var host=provider.nativeApp;
+   host.openAnalyzer(provider);touch.finishedAnimation();wait(80);
+   verify(host.analysisOpen);compare(grid.invalidations,5,"leave covered player alone");
+   host.closeAnalyzer();tryCompare(grid,"invalidations",6,500);checkStock();
+   touch.finishedAnimation();
    motion.destroy();wait(40);checkStock();
+   compare(grid.invalidations,6,"no delayed writes after teardown");
   }
  }
 }

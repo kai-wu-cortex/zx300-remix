@@ -8,6 +8,9 @@ Item {
  property var rootItem:null
  property var nativeApp:null
  property var swipe:null
+ readonly property Item motion: nativeApp && nativeApp.shellMotion ? nativeApp.shellMotion : null
+ readonly property Item gesture: !stopped && motion && motion.preserveNativePageMotion &&
+                                motion.swipe===swipe && motion.touchGrid ? motion.touchGrid : null
  property var panel:null
  property var meter:null
  property var meterPage:null
@@ -26,13 +29,48 @@ Item {
   return loader&&loader.item&&loader.item.visible?loader.item:null;
  }
  function player(){
-  var area=child(child(swipe,0),0);
-  if(!area)return null;
+  // Sony keeps neighbouring screens loaded and visible during a swipe.
+  // Only the page at the centre of the settled grid owns playback.
+  var viewport=child(swipe,0),area=child(viewport,0);
+  if(!area||!area.visible||viewport.width<=0||viewport.height<=0||
+     area.width!==3*viewport.width||area.height!==3*viewport.height||
+     area.x!==-viewport.width||area.y!==-viewport.height||
+     (gesture&&gesture.swipeDirection))return null;
   for(var i=0;i<area.children.length;i++){
    var p=area.children[i].item;
-   if(p&&p.visible&&p.is_activated&&p.currently_playing_time!==undefined&&p.total_playback_time!==undefined)return p;
+   if(p&&p.visible&&p.is_activated&&p.x===viewport.width&&p.y===viewport.height&&
+      p.opacity===1&&p.currently_playing_time!==undefined&&p.total_playback_time!==undefined)return p;
   }
   return null;
+ }
+ function spectrumPage(){
+  var p=player();
+  return p&&typeof p.initializeSpeAnaView==="function"?p:null;
+ }
+ // Qt 5.3 can retain the Animator's last render transform after Sony has
+ // re-centred the content. Invalidate it once after a completed transition.
+ // Restore scale within this JS turn, before scene sync. Never redirect the
+ // stock Animators or write their x/y properties, including during wake.
+ function syncPlayer(){
+  if(!gesture||gesture.pressed||!nativeApp||nativeApp.visible||nativeApp.analysisOpen||
+     currentDialog()||!player())return;
+  var area=motion.pageGrid;
+  if(!area||area!==child(child(swipe,0),0)||area.scale!==1||area.rotation!==0)return;
+  area.scale=1.0001;
+  area.scale=1;
+ }
+ Timer {id:afterSwipe;interval:32;onTriggered:bridge.syncPlayer()}
+ Connections {
+  target:bridge.gesture
+  onPressedChanged:if(bridge.gesture&&bridge.gesture.pressed){afterSwipe.stop();bridge.deadline=0;}
+  onFinishedAnimation:afterSwipe.restart()
+ }
+ Connections {
+  target:bridge.nativeApp
+  onAnalysisOpenChanged:if(bridge.nativeApp&&!bridge.nativeApp.analysisOpen&&bridge.nativeApp.analysisSony===bridge){
+   bridge.resetMeter();
+   if(bridge.gesture)afterSwipe.restart();
+  }
  }
  function option(d){
   if(!d||typeof d.selected!=="function"||typeof d.accepted!=="function")return null;
@@ -56,7 +94,7 @@ Item {
   if(deadline){
    panel=null;
    if(Date.now()>deadline){deadline=0;return;}
-   if(!d&&player()){
+   if(!d&&spectrumPage()){
     deadline=0;resetMeter();
     nativeApp.openAnalyzer(bridge);
    }
@@ -64,7 +102,7 @@ Item {
   }
   if(nativeApp.analysisOpen){
    panel=null;
-   if(nativeApp.analysisSony===bridge&&!player())nativeApp.closeAnalyzer();
+   if(nativeApp.analysisSony===bridge&&!spectrumPage())nativeApp.closeAnalyzer();
    return;
   }
   panel=d&&player()&&option(d)?child(d,0):null;
@@ -83,7 +121,7 @@ Item {
   return null;
  }
  function sample(){
-  var p=player();
+  var p=spectrumPage();
   if(!p)return {live:false};
   var out=p.output_device_connect,t=Date.now(),meta=p.meta_data||{};
   var key=String(p.entry_id)+"/"+String(p.currentry_playtrack_num)+"/"+String(out);
@@ -117,7 +155,7 @@ Item {
   d.hint=d.title?(d.title+(d.artist?"  /  "+d.artist:"")):"Sony 原生频谱 · 31 级";
   return d;
  }
- function uninstall(){resetMeter();stopped=true;panel=null;deadline=0;if(nativeApp&&nativeApp.analysisSony===bridge)nativeApp.closeAnalyzer();}
+ function uninstall(){afterSwipe.stop();resetMeter();stopped=true;panel=null;deadline=0;if(nativeApp&&nativeApp.analysisSony===bridge)nativeApp.closeAnalyzer();}
  Timer {interval:250;repeat:true;running:!bridge.stopped&&!!bridge.rootItem&&!!bridge.nativeApp&&!bridge.nativeApp.visible;onTriggered:bridge.refresh()}
  Rectangle {
   id:entry;objectName:"SonyAnalysisAction"

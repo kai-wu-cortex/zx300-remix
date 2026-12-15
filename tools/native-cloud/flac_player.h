@@ -45,12 +45,19 @@ static int flac_commands(void*opaque){
    else if(sscanf(c->line,"seek %ld",&n)==1&&n>=0&&n<=86400000){c->resume_pending=false;c->seek_ms=n;c->seek_pending=true;wired_drop();if(bluetooth)bt_close();}
   }else if(c->used<sizeof(c->line)-1)c->line[c->used++]=ch;else{stopping=1;break;}
  }
- return !stopping&&(!c->seek_pending||c->opening);
+ if(stopping||(c->seek_pending&&!c->opening))return 0;
+ return c->paused?FLAC_PAUSED:1;
 }
 static void flac_buffer_event(void*context,bool buffering){
  (void)context;
  if(buffering&&wired_refill()<0){mixer_error=true;stopping=1;return;}
  printf("{\"buffering\":%s}\n",buffering?"true":"false");
+}
+static void flac_error(const struct flac_input*i,bool format){
+ if(stopping||i->interrupted)return;
+ if(i->timed_out)puts("{\"bufferTimeout\":true}");
+ else if(i->failed||!format)puts("{\"cacheError\":true}");
+ else puts("{\"formatError\":true}");
 }
 static int play_flac(int fd,const char*path){
  unsigned long bytes=0,total=0;if(available(path,&bytes,&total)<0)return 1;
@@ -59,17 +66,13 @@ static int play_flac(int fd,const char*path){
  /* Initial pause/seek commands must not interrupt metadata opening. */
  flac_commands(&controls);long initial_seek=controls.seek_pending?controls.seek_ms:0;controls.seek_pending=false;
  controls.opening=true;drflac*f=drflac_open(flac_read,flac_seek,flac_tell,&input,NULL);controls.opening=false;
- if(!f||f->channels<1||f->channels>8||f->sampleRate<8000||f->sampleRate>192000||f->bitsPerSample>32){if(f)drflac_close(f);puts("{\"formatError\":true}");return 1;}
+ if(input.failed||!f||f->channels<1||f->channels>8||f->sampleRate<8000||f->sampleRate>192000||f->bitsPerSample>32){if(f)drflac_close(f);flac_error(&input,true);return 1;}
  unsigned rate=f->sampleRate,channels=f->channels,bits=f->bitsPerSample;uint64_t samples=0,last=0,seek_frame=(uint64_t)initial_seek*f->sampleRate/1000;int failed=0;
- /* Approximately six seconds of compressed audio, bounded even for malformed
-  * duration metadata. Audio stays on disk; decoded blocks remain 512 frames. */
- input.refill=f->totalPCMFrameCount?input.size*rate*6/f->totalPCMFrameCount:262144;
- if(input.refill<262144)input.refill=262144;if(input.refill>4194304)input.refill=4194304;
- uint64_t lead=input.refill;input.refill=0;
- if(!initial_seek&&!flac_wait(&input,lead<input.size?lead:input.size,false)){
-  if(!controls.seek_pending){drflac_close(f);return !stopping;}
+ flac_set_lead(&input,f->firstFLACFramePosInBytes,rate,f->totalPCMFrameCount);
+ uint64_t lead=input.refill;
+ if(!initial_seek&&!flac_prime(&input)){
+  if(!controls.seek_pending){flac_error(&input,false);drflac_close(f);return !stopping;}
  }
- input.refill=lead;
  if(initial_seek&&!controls.seek_pending){controls.seek_ms=initial_seek;controls.seek_pending=true;}
  bool ranged_seek=false;controls.rate=rate;
  int32_t decoded[512*8],stereo[512*2];int16_t wire[3072*2];struct pcm_resampler rs={0};struct flac_filter filter;flac_filter_init(&filter,rate);
@@ -79,19 +82,24 @@ static int play_flac(int fd,const char*path){
   if(controls.seek_pending){
    az_epoch++;
    seek_frame=(uint64_t)controls.seek_ms*rate/1000;if(f->totalPCMFrameCount&&seek_frame>f->totalPCMFrameCount)seek_frame=f->totalPCMFrameCount;
-   controls.seek_pending=false;input.interrupted=false;input.failed=false;
+   controls.seek_pending=false;input.interrupted=false;input.failed=input.timed_out=false;
    /* Reopening discards buffered old-position bytes. Range-aware callbacks
     * let dr_flac use its seek table/binary search while the download is live. */
    unsigned long got=0,expected=0;int complete=available(path,&got,&expected)==1;
    struct stream_ranges map;int mapped=ranges_load(path,total,&map);if(mapped<0){failed=1;break;}
    drflac_close(f);input.pos=0;input.refill=0;controls.opening=true;f=drflac_open(flac_read,flac_seek,flac_tell,&input,NULL);controls.opening=false;samples=0;
-   if(!f){failed=!stopping;break;}
+   if(input.failed||!f){failed=!stopping;flac_error(&input,true);break;}
    if(complete||mapped){
-    if(drflac_seek_to_pcm_frame(f,seek_frame)){samples=seek_frame;seek_frame=0;ranged_seek=mapped!=0;}
+    if(drflac_seek_to_pcm_frame(f,seek_frame)&&!input.failed&&!input.interrupted){samples=seek_frame;seek_frame=0;ranged_seek=mapped!=0;}
     else if(input.interrupted&&controls.seek_pending)continue;
-    else {failed=!stopping;puts("{\"cacheError\":true}");break;}
+    else {failed=!stopping;flac_error(&input,false);break;}
    }
    input.refill=lead;memset(&rs,0,sizeof(rs));flac_filter_init(&filter,rate);
+   /* Wait at the destination only, never build a lead for a binary-search probe. */
+   if(!complete&&mapped&&input.pos<input.size&&!flac_prime(&input)){
+    if(controls.seek_pending)continue;
+    failed=!stopping;flac_error(&input,false);break;
+   }
   }
   if(stopping)break;uint64_t t=clock_ms();
   if(t-last>=250){uint64_t played=controls.resume_pending?controls.resume_frame:wired_played(samples);
@@ -100,8 +108,8 @@ static int play_flac(int fd,const char*path){
   if(controls.paused){usleep(10000);continue;}
   unsigned frames=(unsigned)drflac_read_pcm_frames_s32(f,512,decoded);
   if(input.interrupted&&controls.seek_pending)continue;
-  if(input.failed){failed=1;puts("{\"cacheError\":true}");break;}
-  if(!frames){if(!stopping&&samples<f->totalPCMFrameCount){failed=1;puts("{\"formatError\":true}");}else if(!stopping&&!ranged_seek&&!flac_wait(&input,input.size,true)){if(controls.seek_pending)continue;failed=!stopping;if(failed)puts("{\"cacheError\":true}");}break;}
+  if(input.failed){failed=1;flac_error(&input,false);break;}
+  if(!frames){if(!stopping&&samples<f->totalPCMFrameCount){failed=1;puts("{\"formatError\":true}");}else if(!stopping&&!ranged_seek&&!flac_wait(&input,input.size,true)){if(controls.seek_pending)continue;failed=!stopping;flac_error(&input,false);}break;}
   if(seek_frame>samples){unsigned skip=seek_frame-samples<frames?(unsigned)(seek_frame-samples):frames;samples+=skip;frames-=skip;if(!frames)continue;memmove(decoded,decoded+skip*channels,frames*channels*sizeof(*decoded));}
   seek_frame=0;
   while(controls.paused&&!stopping&&!controls.seek_pending){flac_commands(&controls);usleep(10000);}

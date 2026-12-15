@@ -5,9 +5,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 struct stream_start {
-    uint64_t since,last;
-    unsigned base,seen,rate,seconds;
-    bool sampled,holding,early;
+    uint64_t since,last,playable_at;
+    unsigned base,seen,rate;
+    bool sampled,holding,timing,flac;
 };
 
 /* The worker publishes whole 64 KiB blocks. Measure between publications,
@@ -31,19 +31,18 @@ static inline void stream_measure(struct stream_start *m,uint64_t now,unsigned b
     m->since=now;m->base=bytes;
 }
 
-/* Keep 15% of measured capacity in reserve. Once enough has arrived to
- * cover the predicted deficit the decoder streams the rest as usual. */
-static inline bool stream_hold(struct stream_start *m,unsigned bytes,unsigned total,int duration){
-    m->seconds=0;
-    if(m->early||duration<=0||duration>86400000||!total||bytes>=total)return false;
+/* A slow link cannot be fixed by delaying playback for the entire
+ * predicted deficit. Allow up to three seconds from the first ready block,
+ * independently of the sliding rate sample and the decoder watchdog. */
+static inline bool stream_hold(struct stream_start *m,uint64_t now,unsigned bytes,unsigned total,int duration){
+    if(m->flac||duration<=0||duration>86400000||!total||bytes>=total)return false;
+    if(now-m->playable_at>=3000)return false;
     uint64_t floor=(uint64_t)total*3000/(unsigned)duration;
     if(floor>total)floor=total;
     if(!m->rate)return true;
     uint64_t future=(uint64_t)m->rate*(unsigned)duration*85/100000;
     unsigned target=future>=total?0:total-(unsigned)future;
     if(target<floor)target=(unsigned)floor;
-    if(bytes>=target)return false;
-    m->seconds=(target-bytes+m->rate-1)/m->rate;
-    return true;
+    return bytes<target;
 }
 #endif

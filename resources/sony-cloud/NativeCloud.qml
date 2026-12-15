@@ -2,6 +2,14 @@
 import QtQuick 2.3
 Rectangle {
  id: app; objectName: "ZX300NativeCloud"; width: 480; height: 800; z: 150; color: app.baseInk; visible: false
+ // A late Qt 5.3 paint can outlive the Loader or a list delegate.
+ // getContext() itself uses the window, so guard it before making the call.
+ function canvasAttached(canvas){
+  if(!canvas||!canvas.available||!canvas.visible||!app.visible||!app.parent)return false;
+  for(var item=canvas;item;item=item.parent)if(item===app)return true;
+  return false;
+ }
+ function paintContext(canvas){return canvasAttached(canvas)?canvas.getContext("2d"):null;}
  property string api: ""
  property bool shellReady:false
  property bool closing:false
@@ -46,7 +54,7 @@ Rectangle {
   for(var i=0;i<lyrics.length;i++){if(lyrics[i].at<=elapsed)at=i;else break;}
   activeLine=at;
   if(page==="lyrics"&&lyricFollowing&&!lyricEntering)lyricList.currentIndex=at;
-  else if(page==="player"&&visible&&!catalogMedia&&lyricPreparedLine!==at)lyricWarmup.restart();
+  else if(page==="player"&&visible&&!boundedArtwork&&lyricPreparedLine!==at)lyricWarmup.restart();
  }
  function enterLyrics(animate){
   if(animate){lyricTransitionPending=true;lyricPageMotion.stop();resetLyricVisuals();lyricReveal=0;}
@@ -62,7 +70,7 @@ Rectangle {
  // Align once before revealing the text. The transition only changes scene
  // opacity/transforms; it never re-rasterizes the cover or resizes lyric text.
  Timer {id:lyricEntry;interval:0;onTriggered:{if(page==="lyrics"){alignLyrics();lyricEntering=false;if(lyricTransitionPending){lyricPageMotion.start();lyricTransitionPending=false;}else{lyricList.y=448;lyricList.opacity=1;}}}}
- Timer {id:lyricWarmup;interval:180;onTriggered:if(app.visible&&page==="player"&&!catalogMedia&&!capsuleAnimating)alignLyrics()}
+ Timer {id:lyricWarmup;interval:180;onTriggered:if(app.visible&&page==="player"&&!boundedArtwork&&!capsuleAnimating)alignLyrics()}
  Timer {id:lyricReturn;interval:3200;onTriggered:{if(page==="lyrics"&&!lyricList.moving){lyricList.currentIndex=-1;lyricFollowing=true;alignLyrics();}}}
  property int seen: -1
  property int lyricSeen: -1
@@ -150,9 +158,9 @@ Rectangle {
    property bool master:design.tier>=6
    onDesignChanged:badgeSurface.requestPaint()
    // Paint only the rim and translucent fill; no opaque rectangle underneath.
-   Canvas {id:badgeSurface;anchors.fill:parent
+   Canvas {id:badgeSurface;anchors.fill:parent;onVisibleChanged:if(visible)requestPaint()
     onPaint:{
-     var c=getContext("2d"),w=width,h=height;
+     var c=app.paintContext(badgeSurface),w=width,h=height;if(!c)return;
      c.clearRect(0,0,w,h);c.beginPath();c.moveTo(5,0.5);c.lineTo(w-5,0.5);
      c.quadraticCurveTo(w-0.5,0.5,w-0.5,5);c.lineTo(w-0.5,h-5);
      c.quadraticCurveTo(w-0.5,h-0.5,w-5,h-0.5);c.lineTo(5,h-0.5);
@@ -485,6 +493,19 @@ Rectangle {
  property var cacheInfo: sessionData.cache || ({percent:-1,phase:"idle",target:"current"})
  property int cachePercent: typeof cacheInfo.percent === "number" ? cacheInfo.percent : -1
  property bool cachePending: sessionData.outputSwitching||cacheInfo.phase==="connecting"||cacheInfo.phase==="retrying"
+ // Use only the foreground playback status. The ring may already refer to
+ // the next song. Never infer a buffer from the logical length of a file.
+ readonly property bool fillingAudio:!!player.waiting&&!player.offline&&!player.paused&&
+     !sessionData.outputSwitching&&!sessionData.downloadRecovering&&
+     (player.phase==="starting"||player.phase==="buffering")
+ function bufferingText(){
+  if(!fillingAudio)return "";
+  if(!player.total)return "正在连接音源…";
+  var received=Math.max(0,Math.min(player.total,player.received||0));
+  if(received===player.total)return "正在校验音频…";
+  var amount=received>=1048576?(received/1048576).toFixed(1)+" MiB":Math.floor(received/1024)+" KiB";
+  return "缓冲中 · "+amount+" / "+(player.total/1048576).toFixed(1)+" MiB";
+ }
  property alias flowIndex:coverFlow.currentIndex
  property int settledFlowIndex:0
  property bool flowVertical:false
@@ -498,7 +519,16 @@ Rectangle {
  // A directory ticket can survive returning to the browser or switching to
  // its seven-track transport queue. Neither needs a hidden full-size canvas.
  readonly property bool catalogMedia:!!rows.catalog||!!player.catalog
- readonly property bool deferCatalogLyrics:catalogMedia&&(!visible||page!=="lyrics")
+ // Until the URL resolves, use the chosen quality. An actual format
+ // takes precedence over the request, including any server-side fallback.
+ readonly property bool streamingFlac:{
+  if(!player.song||player.offline||player.offlineOnly)return false;
+  var format=(sessionData.sourceQuality||{}).format;
+  if(format)return String(format).toLowerCase()==="flac";
+  return ["lossless","hires","jyeffect","sky","jymaster","vivid"].indexOf(sessionData.quality)>=0;
+ }
+ readonly property bool boundedArtwork:catalogMedia||streamingFlac
+ readonly property bool deferCatalogLyrics:boundedArtwork&&(!visible||page!=="lyrics"||analysisOpen)
  onDeferCatalogLyricsChanged:if(lyricReady&&(visible||deferCatalogLyrics))syncLyrics()
  property bool coverList:page==="list"||page==="queue"
  property real contentInset:coverList?0:24
@@ -901,12 +931,12 @@ Rectangle {
   else if(name==="bluetooth"){c.moveTo(-7,-7);c.lineTo(7,7);c.lineTo(0,13);c.lineTo(0,-13);c.lineTo(7,-7);c.lineTo(-7,7);c.stroke();}
   else if(name==="volume"){c.moveTo(-10,-4);c.lineTo(-5,-4);c.lineTo(1,-10);c.lineTo(1,10);c.lineTo(-5,4);c.lineTo(-10,4);c.closePath();c.stroke();c.beginPath();c.arc(1,0,9,-0.8,0.8);c.stroke();}
  }
- Component {id: glyph;Canvas {property string name: parent.symbol||"music";property color ink: parent.ink||app.primary;onNameChanged:requestPaint();onInkChanged:requestPaint();onPaint:app.icon(getContext("2d"),name,width,height,ink)}}
+ Component {id: glyph;Canvas {id:glyphCanvas;property string name: parent.symbol||"music";property color ink: parent.ink||app.primary;onNameChanged:requestPaint();onInkChanged:requestPaint();onVisibleChanged:if(visible)requestPaint();onPaint:{var c=app.paintContext(glyphCanvas);if(c)app.icon(c,name,width,height,ink);}}}
 
  Item {anchors.fill:parent;clip:true
-  Image {id:atmosphere;anchors.fill:parent;source:visible&&!app.catalogMedia?art(backgroundId):"";sourceSize.width:16;sourceSize.height:16;fillMode:Image.PreserveAspectCrop;smooth:true;asynchronous:true;opacity:0.7;onStatusChanged:if(status===Image.Error&&backgroundId===song.id)artDecodeError()}
+  Image {id:atmosphere;anchors.fill:parent;source:visible&&!app.boundedArtwork?art(backgroundId):"";sourceSize.width:16;sourceSize.height:16;fillMode:Image.PreserveAspectCrop;smooth:true;asynchronous:true;opacity:0.7;onStatusChanged:if(status===Image.Error&&backgroundId===song.id)artDecodeError()}
   Rectangle {anchors.fill:parent;color:mediaPage?"#301b1428":"#a015131f"}
-  Rectangle {anchors.fill:parent;color:app.catalogMedia?app.baseInk:mediaTint;opacity:mediaPage?(app.catalogMedia?1:0.72):0}
+  Rectangle {anchors.fill:parent;color:app.boundedArtwork?app.baseInk:mediaTint;opacity:mediaPage?(app.boundedArtwork?1:0.72):0}
  }
  Item {id:coverPosition;objectName:"CloudCoverPosition";width:480;height:800;visible:mediaPage
  // Let the retired viewport drain before fetching the new cover. The
@@ -914,9 +944,9 @@ Rectangle {
  Image {id:catalogCover;objectName:"CloudCatalogCover";width:480;height:480
   x:34*(1-playerReveal);y:capsuleOriginY*(1-playerReveal)
   transformOrigin:Item.TopLeft;scale:52/480+(1-52/480)*playerReveal
-  visible:app.catalogMedia&&!app.coverMode&&!app.analysisOpen
+  visible:app.boundedArtwork&&!app.coverMode&&!app.analysisOpen
   asynchronous:true;cache:false;fillMode:Image.PreserveAspectCrop
-  readonly property string targetArt:visible&&app.player.catalog&&app.song.id?app.art(app.song.id):""
+  readonly property string targetArt:visible&&(!!app.player.catalog||(app.streamingFlac&&app.sessionData.artState==="ready"))&&app.song.id?app.art(app.song.id):""
   property int pressure:2
   property int generation:0
   property bool checking:false
@@ -928,7 +958,7 @@ Rectangle {
     checking=false;pressure=app.coverPressure(code,text);
    });
   }
-  onTargetArtChanged:{generation++;checking=false;pressure=2;if(targetArt)coverDelay.restart();}
+  onTargetArtChanged:{generation++;checking=false;pressure=2;if(targetArt)coverDelay.restart();else coverDelay.stop();}
   Timer {id:coverDelay;interval:120;onTriggered:catalogCover.checkHealth()}
   Timer {interval:1400;running:!!catalogCover.targetArt;repeat:true;onTriggered:catalogCover.checkHealth()}
   sourceSize:pressure===0?Qt.size(480,480):Qt.size(240,240)
@@ -938,7 +968,7 @@ Rectangle {
    gradient:Gradient {GradientStop {position:0;color:Qt.rgba(app.baseInk.r,app.baseInk.g,app.baseInk.b,0)} GradientStop {position:1;color:app.baseInk}}
   }
  }
- Loader {active:app.visible&&!app.catalogMedia;sourceComponent:Component {
+ Loader {active:app.visible&&!app.boundedArtwork;sourceComponent:Component {
  Canvas {id:coverFade;objectName:"CloudCoverFade";x:34*(1-playerReveal);y:capsuleOriginY*(1-playerReveal);width:480;height:480;visible:mediaPage
   transformOrigin:Item.TopLeft;scale:52/480+(1-52/480)*playerReveal
   // Retain exactly the current cover while navigating. Clearing its source on
@@ -946,12 +976,12 @@ Rectangle {
   property string artwork:art(song.id)
   property string loadedArtwork:""
   property string sampledArtwork:""
-  function refreshCover(){if(!available)return;if(artwork&&!isImageLoaded(artwork)&&!isImageLoading(artwork))loadImage(artwork);requestPaint();}
-  onArtworkChanged:{if(loadedArtwork&&loadedArtwork!==artwork)unloadImage(loadedArtwork);loadedArtwork=artwork;refreshCover();}
+  function refreshCover(){if(!app.canvasAttached(coverFade))return;if(artwork&&!isImageLoaded(artwork)&&!isImageLoading(artwork))loadImage(artwork);requestPaint();}
+  onArtworkChanged:{if(available&&loadedArtwork&&loadedArtwork!==artwork)unloadImage(loadedArtwork);loadedArtwork=artwork;refreshCover();}
   onAvailableChanged:if(available)refreshCover()
   onVisibleChanged:if(visible)refreshCover()
-  onImageLoaded:{if(artwork&&isImageError(artwork))artDecodeError();requestPaint();}
-  onPaint:{var c=getContext("2d");c.reset();c.clearRect(0,0,width,height);if(!artwork||!isImageLoaded(artwork))return;
+  onImageLoaded:{if(app.canvasAttached(coverFade)){if(artwork&&isImageError(artwork))artDecodeError();requestPaint();}}
+  onPaint:{var c=app.paintContext(coverFade);if(!c)return;c.reset();c.clearRect(0,0,width,height);if(!artwork||!isImageLoaded(artwork))return;
    // Sample only when the album changes, never during a drag or playback tick.
    // A dominant chromatic cluster avoids turning red portrait covers into grey.
    if(sampledArtwork!==artwork){c.drawImage(artwork,0,0,16,16);var pixels=c.getImageData(0,0,16,16).data,buckets={},best=null;
@@ -991,19 +1021,22 @@ Rectangle {
    property int percent:app.cachePercent
    property real visualPercent:Math.max(0,app.cachePercent)
    Behavior on visualPercent {NumberAnimation {duration:220;easing.type:Easing.OutCubic}}
-   onVisualPercentChanged:ring.requestPaint()
+   readonly property bool drawing:visible&&!app.coverMode&&!app.analysisOpen
+   readonly property bool failed:app.cacheInfo.phase==="failed"
+   onDrawingChanged:if(drawing)ring.requestPaint()
+   onFailedChanged:if(drawing)ring.requestPaint()
+   onVisualPercentChanged:if(drawing)ring.requestPaint()
    property bool spinning:app.cachePending
+   onSpinningChanged:if(drawing)ring.requestPaint()
    property real angle:0
-   onPercentChanged:ring.requestPaint()
-   onAngleChanged:ring.requestPaint()
-   Connections {target:app;onCacheInfoChanged:ring.requestPaint()}
-   NumberAnimation on angle {from:0;to:360;duration:1200;loops:Animation.Infinite;running:app.visible&&cacheRing.spinning&&!app.coverMode}
-   Canvas {id:ring;x:5;y:0;width:54;height:54;onPaint:{var c=getContext("2d");c.reset();c.lineWidth=3;c.lineCap="round";c.strokeStyle="rgba(255,255,255,0.22)";c.beginPath();c.arc(27,27,24,0,Math.PI*2);c.stroke();
-    c.strokeStyle=app.cacheInfo.phase==="failed"?app.dangerInk:app.accent;var start=-Math.PI/2+(cacheRing.spinning?cacheRing.angle*Math.PI/180:0);var span=cacheRing.spinning?Math.PI*.6:Math.max(0,Math.min(100,cacheRing.visualPercent))*Math.PI*2/100;
+   onAngleChanged:if(drawing)ring.requestPaint()
+   NumberAnimation on angle {from:0;to:360;duration:1200;loops:Animation.Infinite;running:cacheRing.drawing&&cacheRing.spinning}
+   Canvas {id:ring;x:5;y:0;width:54;height:54;onPaint:{var c=app.paintContext(ring);if(!c)return;c.reset();c.lineWidth=3;c.lineCap="round";c.strokeStyle="rgba(255,255,255,0.22)";c.beginPath();c.arc(27,27,24,0,Math.PI*2);c.stroke();
+    c.strokeStyle=cacheRing.failed?app.dangerInk:app.accent;var start=-Math.PI/2+(cacheRing.spinning?cacheRing.angle*Math.PI/180:0);var span=cacheRing.spinning?Math.PI*.6:Math.max(0,Math.min(100,cacheRing.visualPercent))*Math.PI*2/100;
     if(span>0){c.beginPath();c.arc(27,27,24,start,start+span);c.stroke();}
    }}
    Text {font.family:app.uiFont;x:0;y:17;width:64;text:app.cachePercent>=0?app.cachePercent+"%":app.cachePending?"…":"—";color:primary;font.pixelSize:app.cachePercent===100?16:18;horizontalAlignment:Text.AlignHCenter}
-   Text {font.family:app.uiFont;x:-4;y:54;width:72;text:app.cacheInfo.phase==="retrying"?"重试中":app.cacheInfo.phase==="failed"?"缓存失败":app.sessionData.audioReconnecting?"重连中":app.sessionData.outputSwitching?"切换中":app.cachePending?"连接中":app.cacheInfo.target==="next"?"下首":"当前";color:secondary;font.pixelSize:13;horizontalAlignment:Text.AlignHCenter}
+   Text {font.family:app.uiFont;x:-4;y:54;width:72;text:app.cacheInfo.phase==="retrying"?"重试中":app.cacheInfo.phase==="failed"?"缓存失败":app.sessionData.audioReconnecting?"重连中":app.sessionData.outputSwitching?"切换中":app.cachePending?"连接中":app.cacheInfo.target==="next"?"下首":app.fillingAudio?"缓冲中":"当前";color:secondary;font.pixelSize:13;horizontalAlignment:Text.AlignHCenter}
   }
  }
  Item {id:content;visible:!mediaPage&&page!=="flow";x:contentInset;y:coverList?76:96;width:480-contentInset*2;height:(coverList?800:(song.id?658:718))-y;clip:true
@@ -1340,7 +1373,7 @@ Rectangle {
    Rectangle {anchors.horizontalCenter:parent.horizontalCenter;width:320;height:320;radius:20;color:"white"
     Canvas {id:projectQR;anchors.centerIn:parent;width:300;height:300
      onVisibleChanged:if(visible)requestPaint()
-     onPaint:{var c=getContext("2d");c.reset();c.fillStyle="white";c.fillRect(0,0,width,height);var n=Math.sqrt(projectBits.length);if(!n)return;var size=Math.floor(width/(n+8)),start=Math.floor((width-n*size)/2);c.fillStyle="black";for(var y=0;y<n;y++)for(var x=0;x<n;x++)if(projectBits[y*n+x]==="1")c.fillRect(start+x*size,start+y*size,size,size);}
+     onPaint:{var c=app.paintContext(projectQR);if(!c)return;c.reset();c.fillStyle="white";c.fillRect(0,0,width,height);var n=Math.sqrt(projectBits.length);if(!n)return;var size=Math.floor(width/(n+8)),start=Math.floor((width-n*size)/2);c.fillStyle="black";for(var y=0;y<n;y++)for(var x=0;x<n;x++)if(projectBits[y*n+x]==="1")c.fillRect(start+x*size,start+y*size,size,size);}
     }
    }
    Text {width:432;font.family:app.uiFont;font.pixelSize:22;color:primary;horizontalAlignment:Text.AlignHCenter;text:"用手机扫码查看源码"}
@@ -1483,7 +1516,7 @@ Rectangle {
   Column {visible:page==="login";width:432;spacing:20
    Text {font.family:app.uiFont;width:432;text:loginState===8821?"完成安全验证":"用网易云 App 扫码";font.pixelSize:28;font.bold:true;color:primary;horizontalAlignment:Text.AlignHCenter}
    Rectangle {width:300;height:300;anchors.horizontalCenter:parent.horizontalCenter;radius:12;color:"white"
-    Canvas {id:qr;x:14;y:14;width:272;height:272;onPaint:{var c=getContext("2d");c.reset();c.fillStyle="white";c.fillRect(0,0,width,height);var n=sessionData.qrSize||0;if(!n)return;var size=Math.floor(width/(n+8)),start=Math.floor((width-n*size)/2);c.fillStyle="black";for(var y=0;y<n;y++)for(var x=0;x<n;x++)if(sessionData.qrBits[y*n+x]==="1")c.fillRect(start+x*size,start+y*size,size,size);}}
+    Canvas {id:qr;x:14;y:14;width:272;height:272;onPaint:{var c=app.paintContext(qr);if(!c)return;c.reset();c.fillStyle="white";c.fillRect(0,0,width,height);var n=sessionData.qrSize||0;if(!n)return;var size=Math.floor(width/(n+8)),start=Math.floor((width-n*size)/2);c.fillStyle="black";for(var y=0;y<n;y++)for(var x=0;x<n;x++)if(sessionData.qrBits[y*n+x]==="1")c.fillRect(start+x*size,start+y*size,size,size);}}
    }
    Text {font.family:app.uiFont;width:432;text:loginState===802?"已扫码，请在手机上确认":loginState===8821?"请用手机系统相机扫码，在浏览器中完成验证":loginState===800?"二维码已过期":"在手机确认后，将自动返回我的音乐";color:secondary;font.pixelSize:22;wrapMode:Text.Wrap;horizontalAlignment:Text.AlignHCenter;lineHeight:1.4}
    Rectangle {width:432;height:64;radius:app.groupRadius;color:qrRefresh.pressed?secondary:accent;Text {font.family:app.uiFont;anchors.centerIn:parent;text:loginState===8821?"继续安全验证":"重新获取二维码";font.pixelSize:23;color:baseInk}MouseArea {id:qrRefresh;anchors.fill:parent;onClicked:{loginPolling=false;action(loginState===8821?"verify":"login");}}}
@@ -1499,7 +1532,7 @@ Rectangle {
   }
   Item {id:playerMetadata;objectName:"CloudPlayerMetadata";width:480;height:520
   Text {id:playerTitle;font.family:app.uiFont;x:34;y:444;width:345;text:song.name||"未知歌曲";textFormat:Text.PlainText;color:"white";font.pixelSize:29;font.bold:true;elide:Text.ElideRight}
-  Text {id:playerArtist;font.family:app.uiFont;x:34;y:483;width:345;textFormat:Text.PlainText;text:(song.artist||"")+(player.offline?" · 离线":"");color:"#ccffffff";font.pixelSize:21;elide:Text.ElideRight}
+  Text {id:playerArtist;objectName:"CloudPlayerArtist";font.family:app.uiFont;x:34;y:483;width:345;textFormat:Text.PlainText;text:app.fillingAudio?app.bufferingText():(song.artist||"")+(player.offline?" · 离线":"");color:"#ccffffff";font.pixelSize:21;elide:Text.ElideRight}
   Rectangle {id:playerMore;x:394;y:452;width:50;height:50;radius:25;color:menuSurface
    Loader {anchors.centerIn:parent;width:26;height:26;sourceComponent:glyph;property string symbol:page==="lyrics"?((player.running&&!player.paused)?"pause":"play"):"more"}
    MouseArea {objectName:"CloudPlayerMore";anchors.fill:parent;onClicked:{if(page==="lyrics")action("toggle");else playerMenu=true;}}
@@ -1535,7 +1568,7 @@ Rectangle {
     }
    }
   }
-  ListView {id:lyricList;objectName:"CloudLyrics";visible:mediaPage;enabled:page==="lyrics";opacity:0;x:34;y:480;width:412;height:322;clip:true;model:app.catalogMedia&&(!app.visible||page!=="lyrics")?[]:lyricRows;boundsBehavior:Flickable.StopAtBounds;flickDeceleration:1700
+  ListView {id:lyricList;objectName:"CloudLyrics";visible:mediaPage;enabled:page==="lyrics";opacity:0;x:34;y:480;width:412;height:322;clip:true;model:app.deferCatalogLyrics?[]:lyricRows;boundsBehavior:Flickable.StopAtBounds;flickDeceleration:1700
    highlightRangeMode:lyricFollowing?ListView.ApplyRange:ListView.NoHighlightRange
    preferredHighlightBegin:Math.max(0,(height-(currentItem?currentItem.height:94))/2)
    preferredHighlightEnd:preferredHighlightBegin+(currentItem?currentItem.height:94)

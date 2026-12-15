@@ -13,7 +13,7 @@ Item {
     var list=spec.find("CloudResults");
     spec.rowsAtPlay=list.count;spec.readingAtPlay=!!app.catalogWindow;
    }
-   spec.command=command;spec.arg=arg;spec.body=body||{};
+   spec.command=command;spec.arg=arg||"";spec.body=body||{};
   }
   function request(method,route,body,callback){
    if(method==="GET"&&route.indexOf("catalog/")===0)spec.reads.push({path:route,finish:callback});
@@ -53,6 +53,41 @@ Item {
    command="";arg="";body={};reads=[];downloads=[];answer=202;
   }
   function cleanup(){app.api="";app.visible=false;}
+  function test_online_flac_releases_cover_and_hidden_lyrics(){
+   app.api="http://fixture/";app.page="player";app.coverMode=false;app.rows=[];
+   var track=tracks(80,1,true)[0];
+   function snapshot(format,waiting,paused){
+    return {active:true,revision:18,quality:"lossless",network:"connected",artState:"ready",
+     sourceQuality:{format:format,level:"lossless"},queue:[track],lyricRevision:51,
+     lyrics:"[00:01]在线歌词",player:{volume:30,song:track,waiting:waiting,paused:paused,
+      phase:paused?"paused":waiting?"buffering":"playing",running:true,total:20971520,received:262144}};
+   }
+   app.consume(snapshot("",true,false));verify(app.streamingFlac);
+   app.consume(snapshot("flac",true,false));
+   var image=find("CloudCatalogCover"),line=find("CloudPlayerArtist");
+   compare(line.text,"缓冲中 · 256 KiB / 20.0 MiB");
+   tryVerify(function(){return !find("CloudCoverFade");});
+   compare(find("CloudLyrics").count,0);
+   tryCompare(image,"status",Image.Ready);
+   health={pressure:1};image.checkHealth();tryCompare(image,"sourceSize",Qt.size(240,240));
+   health={pressure:2};image.checkHealth();tryCompare(image,"status",Image.Null);
+   app.consume(snapshot("flac",true,true));compare(line.text,track.artist);
+   app.consume(snapshot("flac",false,false));compare(line.text,track.artist);
+   app.page="lyrics";tryCompare(find("CloudLyrics"),"count",1);
+   app.page="player";tryCompare(find("CloudLyrics"),"count",0);
+   app.consume(snapshot("mp3",false,false));verify(!app.streamingFlac);
+   tryVerify(function(){return !!find("CloudCoverFade");});
+  }
+  function test_retired_canvas_is_not_asked_for_context(){
+   var calls=0,canvas={visible:true,available:true,parent:app,
+    getContext:function(){calls++;return "context";}};
+   compare(app.paintContext(canvas),"context");
+   canvas.parent=null;compare(app.paintContext(canvas),null);
+   canvas.parent=app;canvas.visible=false;compare(app.paintContext(canvas),null);
+   canvas.visible=true;canvas.available=false;compare(app.paintContext(canvas),null);
+   canvas.available=true;app.visible=false;compare(app.paintContext(canvas),null);
+   compare(calls,1);
+  }
   function begin(n){
    app.applyCacheResult("cached",JSON.stringify({catalog:"41",bytes:7890,total:n,offset:0}));
   }

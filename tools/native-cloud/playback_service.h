@@ -317,6 +317,16 @@ static const char*native_job_error(const char*kind,const char*err){
  }
  return native_error(err);
 }
+/* The worker may name a FLAC stream .mp3. Use the same signature as
+ * player.c so its frame-aware prebuffer is the only startup gate. */
+static bool native_flac_prefix(const char *path){
+    int fd=open(path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
+    if(fd<0)return false;
+    char magic[4];
+    bool flac=pread(fd,magic,sizeof(magic),0)==4&&!memcmp(magic,"fLaC",4);
+    close(fd);
+    return flac;
+}
 #include "playback_engine.h"
 static void native_tick(void){
 #ifdef NETEASE_KEEP_SONGS
@@ -360,6 +370,8 @@ static void native_tick(void){
 #ifdef NETEASE_KEEP_SONGS
    if(!strcmp(j->kind,"like")||!strcmp(j->kind,"unlike"))
     native_companion_liked(j->arg,!strcmp(j->kind,"like"));
+#else
+   if(!strcmp(j->arg,nstr(native_song(),"id"))){if(!strcmp(j->kind,"like"))native.liked=true;if(!strcmp(j->kind,"unlike"))native.liked=false;}
 #endif
   }else{
    if(!strcmp(j->kind,"audio-output")){native.output_resume=false;native.paused=true;native.decoder_error=true;}
