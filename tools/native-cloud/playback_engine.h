@@ -136,12 +136,32 @@ static void native_poll_decoder(void){
         native_play(native.index+1);
     }
 }
+/* A completed, reaped prefetch has no writer. Recheck at point of use
+ * (UI, stall, save, queue handoff), not at the keyboard polling rate. */
+static bool native_prefetch_complete(void){
+    return !native.prefetch.pid&&!native.prefetch_failed&&native.prefetch_status==1&&
+           native.prefetch_total&&native.prefetch_received==native.prefetch_total;
+}
+static void native_refresh_prefetch(bool inspect){
+    if(!inspect&&native_prefetch_complete())return;
+    native.prefetch_status=native_stream_progress(native.prefetch_path,&native.prefetch_received,
+                                                  &native.prefetch_total);
+    if(native.prefetch_status==-1)native.prefetch_failed=true;
+}
 static void native_playback_tick(void){
     decoder_power_tick();
+    bool producer=native.stream.pid>0;
     native_poll_download();
     native_resume_output();
     native_download_recovery_tick();
-    int progress=native_stream_progress(native.stream_path,&native.received,&native.total);
+    /* Read once more on producer exit, even if the previous publication
+     * already reported every byte. A decoder launch (including a retry or
+     * output switch) always checks the actual file. Never infer status 1
+     * from a byte count. Save and UI paths perform their own checks. */
+    int progress=-2;
+    if(producer||native.stream.pid>0||native.waiting||native.stream_failed||
+       !native.total||native.received!=native.total)
+        progress=native_stream_progress(native.stream_path,&native.received,&native.total);
     native.start.holding=false;
     if(!native.offline&&native.stream.pid>0&&progress==0&&native.total){
         uint64_t sample=now();

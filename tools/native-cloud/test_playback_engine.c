@@ -30,7 +30,7 @@
 static uint64_t tick;
 static unsigned descriptors, advances, reconnects;
 static int fault, pipes, finished, worker_done, missing, tampered, sink_blocked;
-static unsigned published,stream_length;
+static unsigned published,stream_length,progress_reads;
 static const char *incoming;
 static bool pan, online;
 static char command[128];
@@ -64,6 +64,7 @@ static bool native_start_stream(struct native_job *j,char *path,size_t n,const c
     native.announced=false;j->pid=42;reconnects++;return true;
 }
 static int native_stream_progress(const char *p,unsigned *a,unsigned *b){
+    progress_reads++;
     (void)p;*a=worker_done==1?100000:65536;*b=100000;
     if(stream_length){*a=published;*b=stream_length;}
     return missing?-2:(worker_done==1?1:0);
@@ -148,6 +149,43 @@ static void prepare(void){
     native.elapsed=native.start_seek=42000;
     strcpy(native.stream_path,NCACHE "/stream-7-42.mp3");
     strcpy(native.stream.out,"current");native.stream.pid=42;
+}
+static void check_progress_reads(void){
+    prepare();
+    /* A producer still owns .state even when the last byte has arrived. */
+    published=stream_length=100000;
+    progress_reads=0;
+    native_playback_tick();native_playback_tick();
+    assert(native.player&&native.stream.pid&&progress_reads==2);
+    worker_done=1;native_playback_tick();
+    assert(!native.stream.pid&&progress_reads==3);
+    published=stream_length=0;
+    progress_reads=0;
+    for(unsigned i=0;i<6000;i++){
+        tick+=50;native.elapsed+=50;native_playback_tick();
+        assert(native.player&&!native.waiting&&!native.stream_failed);
+    }
+    fprintf(stderr,"Completed stream: %u progress reads in 6000 steady ticks\n",progress_reads);
+    assert(!progress_reads);
+    /* A handoff must revalidate even the same path and previously complete size. */
+    native_suspend_output();missing=1;native_playback_tick();
+    assert(progress_reads==1&&!native.player&&native.stream_failed);
+    prepare();native.offline=true;native.stream.pid=0;worker_done=1;
+    progress_reads=0;native_playback_tick();native_playback_tick();
+    assert(progress_reads==1&&native.player&&native.received==100000);
+    prepare();native_playback_tick();
+    assert(progress_reads==2&&native.player&&native.received==65536);
+    worker_done=1;native.prefetch.pid=91;
+    progress_reads=0;native_refresh_prefetch(false);native_refresh_prefetch(false);
+    assert(progress_reads==2&&!native_prefetch_complete());
+    native.prefetch.pid=0;native_refresh_prefetch(true);
+    for(unsigned i=0;i<6000;i++)native_refresh_prefetch(false);
+    assert(progress_reads==3&&native_prefetch_complete());
+    missing=1;native_refresh_prefetch(true);
+    assert(progress_reads==4&&native.prefetch_status==-2&&!native_prefetch_complete());
+    missing=0;native_refresh_prefetch(false);
+    assert(progress_reads==5&&native_prefetch_complete());
+    native.prefetch_status=-2;native.prefetch_received=native.prefetch_total=0;
 }
 static void check_slow_start(void){
     /* 240 s at 1 Mbit/s on a 25 kB/s PAN. Only the contiguous prefix
@@ -317,6 +355,7 @@ static void check_mode_lease(void){
 int main(void){
     native.queue=cJSON_Parse("[{\"id\":\"7\"},{\"id\":\"8\"}]");assert(native.queue);
     check_slow_start();
+    check_progress_reads();
     check_pcm_power();
     prepare();native_playback_tick();
     incoming="{\"pcm4Open\":true,\"idleBefore\":1}\n";native_playback_tick();

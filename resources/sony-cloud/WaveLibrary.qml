@@ -53,16 +53,21 @@ Item {
   return row&&row.id?(host.cachedArt?host.cachedArt(row):host.art(row.id)):"";
  }
  function visibleArtIds(){
+  var rows=visibleArtRows(),ids=[];
+  for(var i=0;i<rows.length;i++)ids.push(String(rows[i].id));
+  return ids;
+ }
+ function visibleArtRows(){
   if(!body.item||section!==0||screenOff||turning||pressure===2||!visible)return [];
-  if(showWall)return body.item.visibleIds();
-  var ids=[],strip=body.item,len=tracks.length;
-  if(!len||strip.moving)return ids;
+  if(showWall)return body.item.visibleRows();
+  var rows=[],strip=body.item,len=tracks.length;
+  if(!len||strip.moving)return rows;
   var order=[0,1,-1,2,-2,3,-3];
   for(var i=0;i<Math.min(order.length,len);i++){
    var song=strip.boundSong(Math.round(strip.position)+order[i]);
-   if(song&&song.id)ids.push(String(song.id));
+   if(song&&song.id)rows.push(song);
   }
-  return ids;
+  return rows;
  }
  property var chosen:trackAt(selected)
  property var playing:host?host.player:({})
@@ -356,8 +361,8 @@ Item {
    // Bound outstanding HTTP/decoder requests even on a cold wall.
    // Discover candidates on the live delegates, never retain a queue of
    // song objects or delegates after a layout change.
-   function visibleIds(){
-    var result=[];
+   function visibleRows(){
+    var result=[],seen={};
     for(var i=0;i<lanes.count;i++){
      var col=lanes.itemAt(i);
      if(!col||!col.visible)continue;
@@ -365,7 +370,7 @@ Item {
       var tile=col.tileAt(j);
       if(tile&&tile.song.id&&tile.y<shelf.height&&tile.y+tile.height>0){
        var id=String(tile.song.id);
-       if(result.indexOf(id)<0)result.push(id);
+       if(!seen[id]){seen[id]=true;result.push(tile.song);}
       }
      }
     }

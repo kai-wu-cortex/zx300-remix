@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Check the opt-in ARM binaries against the device runtime."""
+"""Check the ARM binaries against the device runtime."""
 from pathlib import Path
 import re
 import subprocess

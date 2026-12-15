@@ -10,6 +10,8 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     unsafe { abort() }
 }
 
+mod tempo;
+
 const MIB: u32 = 1024;
 const LOW: u32 = 1;
 const LARGE: u32 = 2;

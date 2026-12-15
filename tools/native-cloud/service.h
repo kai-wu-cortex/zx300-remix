@@ -104,6 +104,7 @@ static cJSON*native_state(void){
   cJSON_AddNumberToObject(p,"catalogTotal",catalog.file.count);
  }
  cJSON *cache=cJSON_AddObjectToObject(j,"cache");bool next=*native.prefetch_id!=0&&!native.download_recovering&&!native.stream_failed;
+ if(next&&native_prefetch_complete())native_refresh_prefetch(true);
  unsigned received=next?native.prefetch_received:native.received,total=next?native.prefetch_total:native.total;
  const char*phase=next?(native.prefetch_failed?"failed":native.prefetch_status==1?"complete":total?"downloading":"connecting"):
      (native.download_recovering?"retrying":native.stream_failed?"failed":native.waiting&&!total?"connecting":total&&received==total&&native_stream_progress(native.stream_path,&native.received,&native.total)==1?"complete":total?"downloading":"idle");

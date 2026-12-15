@@ -36,7 +36,30 @@ static inline int ranges_has(const struct stream_ranges*m,uint64_t pos){
  if(pos>=m->total)return 0;unsigned b=(unsigned)(pos/STREAM_BLOCK);return !!(m->bits[b/8]&(1u<<(b%8)));
 }
 static inline uint64_t ranges_end(const struct stream_ranges*m,uint64_t pos){
- if(pos>m->total)return pos;while(pos<m->total&&ranges_has(m,pos)){pos=(pos/STREAM_BLOCK+1)*STREAM_BLOCK;if(pos>m->total)pos=m->total;}return pos;
+ if(pos>=m->total||m->total>CLOUD_AUDIO_MAX||!ranges_has(m,pos))return pos;
+ unsigned block=(unsigned)(pos/STREAM_BLOCK),limit=(m->total+STREAM_BLOCK-1)/STREAM_BLOCK;
+ unsigned byte=block/8;
+ /* Ignore holes before the cursor, never after. Scan complete words with
+  * memcpy (possibly unaligned), then at most one byte bit by bit. Comparing
+  * all-ones words is independent of host byte order. */
+ unsigned char mask=(unsigned char)(255u<<(block%8));
+ if((m->bits[byte]&mask)==mask){
+  ++byte;
+  while(byte+32<=limit/8){
+   uint64_t words[4];memcpy(words,m->bits+byte,sizeof(words));
+   if((words[0]&words[1]&words[2]&words[3])!=UINT64_MAX)break;
+   byte+=32;
+  }
+  while(byte+8<=limit/8){
+   uint64_t word;memcpy(&word,m->bits+byte,sizeof(word));
+   if(word!=UINT64_MAX)break;
+   byte+=8;
+  }
+  while(byte<limit/8&&m->bits[byte]==255)++byte;
+  block=byte*8;
+ }
+ while(block<limit&&(m->bits[block/8]&(1u<<(block%8))))++block;
+ return block>=limit?m->total:(uint64_t)block*STREAM_BLOCK;
 }
 static inline void ranges_mark(struct stream_ranges*m,uint64_t start,uint64_t end){
  if(start> end||end>m->total)return;
@@ -47,9 +70,9 @@ static inline void ranges_mark(struct stream_ranges*m,uint64_t start,uint64_t en
 }
 static inline uint64_t ranges_next(const struct stream_ranges*m,uint64_t cursor){
  cursor=cursor/STREAM_BLOCK*STREAM_BLOCK;
- for(uint64_t p=cursor;p<m->total;p+=STREAM_BLOCK)if(!ranges_has(m,p))return p;
- for(uint64_t p=0;p<cursor&&p<m->total;p+=STREAM_BLOCK)if(!ranges_has(m,p))return p;
- return m->total;
+ if(cursor>=m->total)cursor=0;
+ uint64_t next=ranges_end(m,cursor);
+ return next==m->total&&cursor?ranges_end(m,0):next;
 }
 /* Keep Windows host tests on the same publication protocol. Device writes use
  * O_NOFOLLOW and atomic rename; no URLs, account data or keys in these files. */

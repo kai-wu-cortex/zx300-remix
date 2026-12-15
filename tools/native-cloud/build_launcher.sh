@@ -13,7 +13,8 @@ src=$root/tools/native-cloud/rust-lite
 obj=$out/rust-lite
 flags="-std=c11 -O2 -Wall -Wextra -Wno-misleading-indentation"
 set --
-case ${ZX300_RUST_LITE:-0} in
+policy=${ZX300_RUST_LITE:-1}
+case "$policy" in
     0) ;;
     1)
         mkdir -p "$obj"
@@ -30,6 +31,6 @@ esac
 "$cc" $flags -I"$json" -c "$json/cJSON.c" -o "$rel/cJSON.o"
 "$cc" $flags -c "$qr/qrcodegen.c" -o "$rel/qrcodegen.o"
 "$cc" "$rel/launcher.o" "$rel/cJSON.o" "$rel/qrcodegen.o" "$@" -lm -lrt -o "$out/launcher"
-if [ "${ZX300_RUST_LITE:-0}" = 1 ]; then
+if [ "$policy" = 1 ]; then
     LC_ALL=C python3 "$src/check_abi.py" "$out/launcher" "$obj/smoke"
 fi

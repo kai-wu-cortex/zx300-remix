@@ -53,6 +53,21 @@ Item {
    command="";opts={};paths=[];app.openFlow();wait(300);
   }
   function cleanup(){app.api="";app.visible=false;}
+  function test_thumbnail_poll_only_reads_bound_songs(){
+   app.back();
+   var songs=[],reads=0;
+   for(var i=0;i<500;i++)songs.push({id:String(i+1),name:"Track",artLocal:true});
+   app.rows=songs;app.openFlow();
+   var w=item("WaveLibrary"),strip=item("CloudCoverFlow");
+   strip.position=482;w.selected=482;
+   compare(w.visibleArtRows()[0],songs[482]);
+   Object.defineProperty(songs[10],"id",{get:function(){reads++;return "11";}});
+   app.sessionData={active:true,network:"connected",player:{}};
+   app.api="http://fixture/";app.fetchVisibleArtwork();
+   compare(reads,0,"do not scan offscreen songs to fetch visible artwork");
+   w.showWall=true;verify(w.visibleArtRows().length>0);
+   w.screenOff=true;compare(w.visibleArtRows().length,0);
+  }
   function indexed(ready){
    feed.probe={ready:ready,missing:-1,reads:[],played:[]};
    var w=item("WaveLibrary");w.host=feed;

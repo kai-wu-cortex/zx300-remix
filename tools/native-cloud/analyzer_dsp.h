@@ -82,6 +82,12 @@ static void az_push(struct az_meter *a,float left,float right,int channels){
         a->prev=env;a->sum=0;a->peak=0;a->sub=0;a->ticks++;
     }
 }
+#ifdef ZX300_RUST_LITE
+#include "rust-lite/policy.h"
+static int az_tempo(const struct az_meter *a){
+    return zx_rust_tempo(a->onset,AZ_TICKS,a->ticks);
+}
+#else
 static int az_tempo(const struct az_meter *a){
     if(a->ticks<400)return 0;
     int len=a->ticks<AZ_TICKS?(int)a->ticks:AZ_TICKS;
@@ -98,6 +104,7 @@ static int az_tempo(const struct az_meter *a){
     }
     return bpm;
 }
+#endif
 static int az_tonality(const float *chroma){
     /* Major/minor triads with a small weight for the other scale degrees. */
     double sum=0,best=0,second=0;int key=-1,n=0;

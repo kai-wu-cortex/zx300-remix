@@ -428,7 +428,7 @@ static void native_prefetch_tick(void){
  cJSON*next=cJSON_GetArrayItem(native.queue,native.index+1);const char*id=nstr(next,"id");
  if(*native.prefetch_id && strcmp(native.prefetch_id,id))native_drop_prefetch();
  if(*native.prefetch_id){
-  native.prefetch_status=native_stream_progress(native.prefetch_path,&native.prefetch_received,&native.prefetch_total);
+  native_refresh_prefetch(stalled);
   /* Yield bandwidth immediately, but keep verified audio for Next. Dropping
    * it would start a cache copy during a stall and lose the direct handoff. */
   if(stalled&&native.prefetch_status!=1){native_drop_prefetch();return;}
@@ -440,9 +440,8 @@ static void native_prefetch_tick(void){
    native_drop_prefetch();return;
   }
 #endif
-  if(native.prefetch_status==-1)native.prefetch_failed=true;
   if(native.prefetch.pid){int status;pid_t p=native_poll_child(native.prefetch.pid,&status);if(p){native.prefetch.pid=0;
-   native.prefetch_status=native_stream_progress(native.prefetch_path,&native.prefetch_received,&native.prefetch_total);
+   native_refresh_prefetch(true);
    native.prefetch_failed=p<0||!WIFEXITED(status)||WEXITSTATUS(status)!=0||native.prefetch_status!=1;
   }}return;
  }

@@ -3,6 +3,9 @@
 #include <stdio.h>
 
 int main(void) {
+    float ring[800]={0};
+    for(int i=0;i<800;i+=50)ring[i]=1;
+    if(zx_rust_tempo(ring,800,934)!=120)return 2;
     const unsigned char high[] = "MemFree: 80000 kB\nMemAvailable: 90000 kB\nDirty: 0 kB\n";
     const unsigned char low[] = "MemFree: 4000 kB\nMemAvailable: 20000 kB\nDirty: 0 kB\n";
     if (zx_rust_pressure(high, sizeof(high)-1, ZX_PRESSURE_LOW | ZX_PRESSURE_UNKNOWN) != 0 ||

@@ -50,8 +50,18 @@ Rectangle {
  function resetLyricVisuals(){playerMetadata.y=0;coverPosition.y=0;coverPosition.opacity=1;playerControls.opacity=1;lyricList.y=480;lyricList.opacity=0;emptyLyrics.opacity=0;}
  function updateActiveLyric(){
   if(lyricAnimating&&!lyricEntering)return;
-  var at=-1,elapsed=player.elapsed||0;
-  for(var i=0;i<lyrics.length;i++){if(lyrics[i].at<=elapsed)at=i;else break;}
+  var lines=lyrics,elapsed=player.elapsed||0,at=activeLine;
+  // Most polls are inside the same lyric. After a seek or lyric replacement,
+  // find the last timestamp <= elapsed, including duplicate timestamps.
+  if(at<0||at>=lines.length||lines[at].at>elapsed||
+     (at+1<lines.length&&lines[at+1].at<=elapsed)){
+   var lo=0,hi=lines.length;
+   while(lo<hi){
+    var mid=Math.floor((lo+hi)/2);
+    if(lines[mid].at<=elapsed)lo=mid+1;else hi=mid;
+   }
+   at=lo-1;
+  }
   activeLine=at;
   if(page==="lyrics"&&lyricFollowing&&!lyricEntering)lyricList.currentIndex=at;
   else if(page==="player"&&visible&&!boundedArtwork&&lyricPreparedLine!==at)lyricWarmup.restart();
@@ -427,10 +437,6 @@ Rectangle {
   return art(id);
  }
  function cacheTrack(id){
-  if(!rows.catalog){
-   for(var i=0;i<rows.length;i++)if(String(rows[i].id)===id)return rows[i];
-   return null;
-  }
   var bank=catalogWindow;
   if(!bank)return null;
   for(var b=0;b<=bank.pages.length;b++){
@@ -463,9 +469,11 @@ Rectangle {
   if(waveActive){
    var wave=waveView.item;
    if(!wave||wave.moving)return;
-   var ids=wave.visibleArtIds();
-   if(!ids.length)return;
-   for(var j=0;j<ids.length;j++)if(fetchThumbnail(cacheTrack(ids[j]),t))return;
+   // Delegates already hold the current rows. Don't rescan the library for
+   // each visible ID or retain those rows past this synchronous poll.
+   var sleeves=wave.visibleArtRows();
+   if(!sleeves.length)return;
+   for(var j=0;j<sleeves.length;j++)if(fetchThumbnail(sleeves[j],t))return;
   }else if(page==="flow"){
    if(coverFlow.moving)return;
    start=Math.max(0,flowIndex-3);end=Math.min(rows.length,flowIndex+4);
