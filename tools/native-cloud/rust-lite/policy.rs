@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: MIT
+#![cfg_attr(not(test), no_std)]
+// No heap, threads, async runtime or external crates. All sizes are KiB unless noted.
+#[cfg(not(test))]
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
+    extern "C" {
+        fn abort() -> !;
+    }
+    unsafe { abort() }
+}
+
+const MIB: u32 = 1024;
+const LOW: u32 = 1;
+const LARGE: u32 = 2;
+const BUSY: u32 = 4;
+const INCOMPLETE: u32 = 8;
+const NOT_DUE: u32 = 16;
+const UNKNOWN: u32 = 32;
+
+#[derive(Default, Debug)]
+struct Mem {
+    free: Option<u32>,
+    available: Option<u32>,
+    cached: u32,
+    reclaim: u32,
+    shmem: u32,
+    dirty: u32,
+    writeback: u32
+}
+
+fn parse(data: &[u8]) -> Mem {
+    let mut m = Mem::default();
+    for line in data.split(|&b| b == b'\n') {
+        let Some(colon) = line.iter().position(|&b| b == b':') else { continue };
+        let mut it = line[colon + 1..].iter().copied().skip_while(|b| b.is_ascii_whitespace());
+        let mut n = 0u32;
+        let mut digits = false;
+        for b in &mut it {
+            if !b.is_ascii_digit() {
+                break;
+            }
+            digits = true;
+            n = n.saturating_mul(10).saturating_add((b - b'0') as u32);
+        }
+        if !digits { continue; }
+        match &line[..colon] {
+            b"MemFree" => m.free = Some(n),
+            b"MemAvailable" => m.available = Some(n),
+            b"Cached" => m.cached = n,
+            b"SReclaimable" => m.reclaim = n,
+            b"Shmem" => m.shmem = n,
+            b"Dirty" => m.dirty = n,
+            b"Writeback" => m.writeback = n,
+            _ => {}
+        }
+    }
+    m
+}
+
+// Return low-memory latch; missing data blocks background work. Use conservative
+// fallback on old kernels without MemAvailable. Hysteresis avoids thrashing.
+fn pressure(m: &Mem, was_low: bool) -> u32 {
+    let Some(free) = m.free else { return UNKNOWN | LOW; };
+    let clean = m.cached
+        .saturating_add(m.reclaim)
+        .saturating_sub(m.shmem)
+        .saturating_sub(m.dirty)
+        .saturating_sub(m.writeback);
+    let avail = m.available.unwrap_or(free.saturating_add(clean / 2));
+    let low = if was_low {
+        avail < 64 * MIB || free < 24 * MIB || m.dirty >= 8 * MIB || m.writeback >= 4 * MIB
+    } else {
+        avail < 48 * MIB || free < 16 * MIB || m.dirty >= 16 * MIB || m.writeback >= 8 * MIB
+    };
+    if low { LOW } else { 0 }
+}
+
+/// # Safety
+/// A non-null input of 1..=4096 bytes must be readable for this call.
+#[no_mangle]
+pub unsafe extern "C" fn zx_rust_pressure(data: *const u8, len: usize, prev: u32) -> u32 {
+    if data.is_null() || len == 0 || len > 4096 { return UNKNOWN | LOW; }
+    pressure(&parse(unsafe { core::slice::from_raw_parts(data, len) }), prev & LOW != 0)
+}
+
+// Keep original last-quarter/max-30s prefetch scheduling, with a stricter
+// policy: require the current file fully verified, no cache copy in flight,
+// and avoid prefetch for large current tracks (>=48 MiB).
+#[no_mangle]
+pub extern "C" fn zx_rust_prefetch(
+    pressure: u32,
+    total: u32,
+    received: u32,
+    status: i32,
+    elapsed: u32,
+    duration: i32,
+    saves: u32
+) -> u32 {
+    let mut why = pressure & (LOW | UNKNOWN);
+    if total >= 48 * 1024 * 1024 { why |= LARGE; }
+    if saves != 0 { why |= BUSY; }
+    if status != 1 || total == 0 || total != received { why |= INCOMPLETE; }
+    if duration <= 0 || elapsed >= duration as u32
+        || (duration as u32).saturating_sub(elapsed) > core::cmp::min(duration as u32 / 4, 30000)
+    {
+        why |= NOT_DUE;
+    }
+    why
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_kernel() {
+        let m = parse(b"MemFree: 33100 kB\nCached: 78672 kB\nDirty: 0 kB\n");
+        assert_eq!(pressure(&m, false), 0);
+    }
+
+    #[test]
+    fn pressure_hysteresis() {
+        let m = parse(b"MemFree: 26000 kB\nMemAvailable: 55000 kB\n");
+        assert_eq!(pressure(&m, false), 0);
+        assert_eq!(pressure(&m, true), LOW);
+    }
+
+    #[test]
+    fn dirty_and_unknown() {
+        assert_eq!(pressure(&parse(b"MemFree: 80000 kB\nDirty: 17000 kB\n"), false), LOW);
+        assert_eq!(pressure(&parse(b"bad"), false), LOW | UNKNOWN);
+    }
+
+    #[test]
+    fn admission() {
+        assert_eq!(zx_rust_prefetch(0, 20_000_000, 20_000_000, 1, 190000, 200000, 0), 0);
+        assert_eq!(zx_rust_prefetch(0, 50_331_648, 50_331_648, 1, 190000, 200000, 0), LARGE);
+        assert_eq!(zx_rust_prefetch(0, 20_000_000, 19_000_000, 0, 190000, 200000, 1), BUSY | INCOMPLETE);
+        assert_eq!(zx_rust_prefetch(LOW, 20_000_000, 20_000_000, 1, 0, 200000, 0), LOW | NOT_DUE);
+    }
+
+    #[test]
+    fn edge_cases() {
+        assert_ne!(zx_rust_prefetch(0, 0, 0, 1, 0, 0, 0), 0);
+        assert_ne!(zx_rust_prefetch(0, 1, 1, 1, u32::MAX, i32::MAX, 0), 0);
+    }
+}
