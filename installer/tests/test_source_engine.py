@@ -25,7 +25,8 @@ class Generation(unittest.TestCase):
         code = eng.generate(IDENT, ROWS, "true", SHA(b"pending"))
         self.assertNotIn(b"/bin/nvpflag", code)
         self.assertNotIn(b"reboot", code)
-        self.assertNotIn(b"kill ", code)
+        self.assertEqual([line.strip() for line in code.splitlines() if b"kill " in line],
+                         [b'$B kill -15 "$pid"'])
         self.assertEqual(code.count(b"B=/system/xbin/busybox"), 3)
         old = eng.transaction.script(ROWS, transaction="/tmp/test")
         self.assertIn("B=/xbin/busybox\n", old)
@@ -52,6 +53,23 @@ bb() {
   id) echo 0;;
   sync) :;;
   flock) echo "$2" >> locks; test ! -e "locked-$2";;
+  pidof)
+   test "$1" = launcher || return 98
+   test -e running || return 1
+   cat running;;
+  readlink)
+   test "$1" = ./device/proc/4242/exe || return 98
+   if test -e swapped; then cat swapped > ./device/proc/4242/stat; fi
+   cat exe-path;;
+  kill)
+   test "$1" = -15 && test "$2" = 4242 || return 99
+   echo "$*" >> signals
+   test ! -e refuse || return 1
+   if test -e linger; then return 0; fi
+   command mv ./device/proc/4242 ./device/proc/exited
+   command mv ./device/tmp/zx300-launcher.pid old-pid
+   command mv running stopped;;
+  usleep) test "$1" = 100000;;
   stat)
    case "$2" in
     %a:%u:%h) echo 600:0:1;;
@@ -66,6 +84,7 @@ bb() {
    case "$2" in
     remount,rw) test -f ./device/data/zx300-remix-source-abcdef1234567890/enabled.saved || return 97
                 test ! -e ./device/data/rockbox-zx300/enabled || return 97
+                test ! -e running || return 97
                 echo '/emmc@android ./device/system ext4 rw,noatime' > ./device/proc/mounts;;
     remount,ro) echo '/emmc@android ./device/system ext4 ro,noatime' > ./device/proc/mounts;;
     *) return 95;;
@@ -99,6 +118,7 @@ class Fixture(unittest.TestCase):
         for filename, data in (
             ("contents/.zx300-native-update.lock", b""),
             ("data/zx300-remix-first.lock", b""),
+            ("tmp/zx300-launcher.lock", b""),
             ("proc/asound/card0/pcm0p/sub0/status", b"closed\n"),
             ("sys/class/android_usb/android0/f_mass_storage/lun/file", b""),
             ("proc/mounts", b"/emmc@android ./device/system ext4 ro,noatime\n"),
@@ -112,6 +132,15 @@ class Fixture(unittest.TestCase):
             for path, data in ((self.device / name, b"before"), (self.stage / "new" / name, b"after")):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
+
+    def launch(self):
+        proc = self.device / "proc/4242"
+        proc.mkdir(exist_ok=True)
+        (proc / "exe").write_bytes((self.device / eng.PATHS[3]).read_bytes())
+        (proc / "stat").write_bytes(b"4242 (launcher) S " + b"0 "*18 + b"1234\n")
+        (self.root / "exe-path").write_bytes(("./device/" + eng.PATHS[3] + "\n").encode())
+        (self.device / "tmp/zx300-launcher.pid").write_bytes(b"4242\n")
+        (self.root / "running").write_bytes(b"4242\n")
 
     def execute(self, rollback=False, guards="test -f locks", interrupt=False):
         code = eng.generate(IDENT, ROWS, guards, SHA(b"pending"), rollback).decode()
@@ -141,18 +170,55 @@ class Fixture(unittest.TestCase):
             self.assertEqual((self.device / p).read_bytes(), expected)
 
     def test_commit_and_rollback_without_stage(self):
+        self.launch()
         p = self.execute()
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("SOURCE_COMMITTED", p.stdout)
         self.assertEqual((self.tx / "state").read_bytes(), b"committed\n")
-        self.assertEqual((self.root / "locks").read_text().splitlines(), ["7", "6", "9"])
+        self.assertEqual((self.root / "locks").read_text().splitlines(), ["7", "6", "4", "9"])
+        self.assertEqual((self.root / "signals").read_text().splitlines(), ["-15 4242"])
         self.assert_safe(b"after")
         self.assertNotEqual(self.execute().returncode, 0)
         self.stage.rename(self.stage.with_name("discarded-stage"))
+        (self.device / "proc/exited").rename(self.device / "proc/initial")
+        self.launch()
         p = self.execute(rollback=True)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("SOURCE_ROLLED_BACK", p.stdout)
         self.assertEqual((self.tx / "state").read_bytes(), b"rolled-back\n")
+        self.assert_safe(b"before")
+        self.launch()
+        self.assertEqual(self.execute(rollback=True).returncode, 0)
+        self.assertEqual((self.root / "signals").read_text().splitlines(), ["-15 4242"] * 2)
+
+    def test_launcher_identity_and_stop_fail_closed(self):
+        for path, data in (
+            ("running", b"4242 309\n"),
+            ("device/tmp/zx300-launcher.pid", b"1\n"),
+            ("device/proc/4242/exe", b"unexpected"),
+            ("device/proc/self/fd/4", b"held"),
+            ("exe-path", b"/foreign/launcher\n"),
+            ("swapped", b"4242 (launcher) S " + b"0 "*18 + b"1235\n"),
+        ):
+            with self.subTest(path=path):
+                self.launch()
+                f = self.root / path
+                f.parent.mkdir(exist_ok=True, parents=True)
+                f.write_bytes(data)
+                self.assertNotEqual(self.execute().returncode, 0)
+                self.assertFalse((self.root / "signals").exists())
+                f.unlink()
+        self.launch()
+        (self.device / "tmp/zx300-launcher.pid").unlink()
+        self.assertNotEqual(self.execute().returncode, 0)
+        self.assertFalse((self.root / "signals").exists())
+        for fault in ("refuse", "linger"):
+            self.launch()
+            (self.root / fault).touch()
+            self.assertNotEqual(self.execute().returncode, 0)
+            (self.root / fault).unlink()
+        self.assertEqual((self.root / "signals").read_text().splitlines(), ["-15 4242"] * 2)
+        self.assertFalse(self.tx.exists())
         self.assert_safe(b"before")
 
     def test_reject_before_writes(self):

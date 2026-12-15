@@ -75,6 +75,43 @@ class BootVerification(unittest.TestCase):
             with self.assertRaises(ValueError):
                 upgrade.payload(self.previous,meta,invalid)
 
+    def test_preserve_adb_socket_only_and_stop_if_system_transaction_exists(self):
+        import source_upgrade as upgrade
+        from unittest.mock import Mock
+        device=Mock()
+        stage,state,tx=upgrade.paths(ID)
+        upgrade.run_engine(device,stage,b'original')
+        command=device.shell.call_args.args[0]
+        self.assertIn(sha(b'original'), command)
+        self.assertIn('socket:',command)
+        self.assertIn('test ! -L /proc/self/fd/5',command)
+        self.assertIn('5>&9 9>&-',command)
+        with tempfile.TemporaryDirectory() as tmp:
+            work=Path(tmp)
+            (work/'apply-requested').write_text('{"boot":"'+BEFORE+'"}')
+            meta=dict(id=ID,boot=BEFORE,pending='e'*64)
+            device.digest.return_value=meta['pending']
+            device.shell.side_effect=ValueError('Already started')
+            with patch.object(upgrade,'load_plan',return_value=(self.previous,meta)), \
+                 patch.object(upgrade,'run_engine') as launch:
+                with self.assertRaisesRegex(ValueError,'Already started'):
+                    upgrade.resume_staged(device,work)
+                self.assertIn('test ! -e '+tx, device.shell.call_args.args[0])
+                launch.assert_not_called()
+
+    def test_retained_history_requires_exact_evidence(self):
+        import source_upgrade as upgrade
+        _,state,_=upgrade.paths(ID)
+        prefix=b'/data/original\ndirectory\n'
+        link={'id':ID,'pending':sha(b'prior')}
+        extra=(state+'\ndirectory\n'+link['pending']+'  '+state+'/pending\n').encode()
+        raw=b''.join(sorted((prefix+extra).splitlines(keepends=True)))
+        self.assertEqual(upgrade.retained_history(raw,sha(prefix),link),sha(raw))
+        for bad in (prefix,raw+b'unknown\n',raw.replace(b'original',b'other'),
+                    raw.replace(b'/pending',b'/extra'),raw+extra):
+            with self.assertRaises(ValueError):
+                upgrade.retained_history(bad,sha(prefix),link)
+
     def test_binds_original_receipts_and_files_without_rewriting_rx(self):
         before = deepcopy(self.previous)
         script = self.generate().decode('ascii')

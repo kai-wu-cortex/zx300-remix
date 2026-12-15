@@ -17,10 +17,14 @@ python -B installer/source_upgrade.py restart --adb <adb> --work <private-dir>
 python -B installer/source_upgrade.py verify --adb <adb> --work <private-dir>
 ```
 
-每步只在前一步确认完成后继续。prepare 只读检查设备并在电脑创建备份。apply 取得更新锁，复核供电、接口、回执、空间、空闲和摘要，暂时移开 enabled 标记。文件事务在 /system 同一文件系统内备份和原子替换，回读验证并恢复只读及启动标记。restart 检查标记和当前开机 ID 后只发送一次正常重启。等 Sony 回到首页、ADB 和内置盘就绪，再执行 verify。需要独立的 ZXS-R1 回执、原 RX、全量文件、服务和新开机 ID 一致。另看 ZRAM_BOOT 和 /proc/swaps 判断交换区状态。
+每步只在前一步确认完成后继续。prepare 只读检查设备并在电脑创建备份。apply 取得更新锁，复核供电、接口、回执、空间、空闲和摘要，在写入前核对空闲启动器的路径、摘要和进程启动时间，正常退出启动器并暂时移开 enabled 标记。文件事务在 /system 同一文件系统内备份和原子替换，回读验证并恢复只读及启动标记。restart 检查标记和当前开机 ID 后只发送一次正常重启。等 Sony 回到首页、ADB 和内置盘就绪，再执行 verify。需要独立的 ZXS-R1 回执、原 RX、全量文件、服务和新开机 ID 一致。另看 ZRAM_BOOT 和 /proc/swaps 判断交换区状态。
 
 ## 中断与回退
 
 断线时保留所有记录，先检查设备状态和事务阶段。不要再提交、重复重启或重跑首装。电脑以 plan.json 记录增量和来源，originals/0 到 5 依次保存 cloud-music、cloud-player、界面脚本、启动器、原验收脚本和校验表。设备对应的旧件在 /system/vendor/rockbox-zx300/source-<id>/backup，私有记录在 /data/zx300-remix-source-<id>。中断后保留 enabled.saved 时避免启动混合版本。
 
+如果在暂存完成后、首次写入前停止，先确认没有仍在运行的引擎。同一次开机可使用 resume-staged，参数为原 --adb 和 --work。它只读取原计划和暂存，要求系统事务目录尚未创建、启动标记仍在、六个原文件及暂存文件哈希不变、历史链一致，且重建的引擎必须逐字节匹配原请求。任何条件不符都停止。该入口不能用于重复激活。
+
 确认没有仍在运行的写入任务后，在相同源码提交、原事务目录和同一播放器上使用 rollback。只在原件及现状可核实时恢复，拒绝未知内容，保留历史证据。确认旧文件恢复后用 restart-old 和 verify-old 完成回退验收。三个子命令均使用相同的 --adb 和 --work。若只完成电脑备份或仍在预备阶段且没有写入，先核对现有记录，无需重启。
+
+若首笔尝试已回退且需要重新部署，先核对原目录内 rollback-checked，旧件、设备回退记录、备份和只读挂载必须都匹配。在新的私有目录执行 prepare 时增加 --after-rollback <上次私有目录>。当前支持关联一笔完整回退，要求还原后的历史与原 1.3 完全一致，且新增记录只有这一笔。所有旧文件保留原位。

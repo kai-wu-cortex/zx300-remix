@@ -43,7 +43,59 @@ def original(d):
     return previous
 
 
-def identity(previous, ident, rollback=False):
+def retained_history(raw,approved,link):
+    """An audited roll-back adds exactly one directory and pending hash.
+    Match all of its entries, then require the complete original history.
+    """
+    _,state,_=paths(link['id'])
+    extra=[(state+'\n').encode(), b'directory\n',
+           (token(link['pending'])+'  '+state+'/pending\n').encode()]
+    lines=raw.splitlines(keepends=True)
+    for line in extra:
+        need(line in lines, 'Missing evidence of rolled-back source attempt')
+        lines.remove(line)
+    need(sha(b''.join(lines))==approved, 'Unexpected additional installation history')
+    return sha(raw)
+
+
+def link_proof(d,prev,meta):
+    link=meta.get('retained')
+    baseline=prev['profile']['history_sha256']
+    if not link:
+        return baseline
+    need(link['id']!=meta['id'])
+    _,old_state,old_tx=paths(link['id'])
+    _,state,_=paths(meta['id'])
+    need(d.digest(old_state+'/pending')==link['pending'])
+    need(d.digest(old_tx+'/state')==sha(b'rolled-back\n'))
+    need(d.digest(old_tx+'/engine-id')==sha((token(link['engine'])+'\n').encode()))
+    d.shell('test ! -e '+old_state+'/enabled.saved\ntest ! -L '+old_state+'/enabled.saved\n'
+            'test ! -e '+old_state+'/result\ntest ! -L '+old_state+'/result')
+    for i,path in enumerate(PATHS):
+        need(d.digest(old_tx+'/backup/'+str(i))==prev['files'][path]['sha256'])
+    raw=d.raw('TX='+state+'\n'+HISTORY_NATIVE)
+    return retained_history(raw,baseline,link)
+
+
+def admit_before(d,prev,meta):
+    if 'retained' not in meta:
+        return installed_source(d,prev)
+    facts,count=check_prior(d,prev,meta['id'],meta)
+    need(d.digest('/'+CHECKS)==prev['prior']['checks'])
+    d.shell('cd /\n$B sha256sum -c /'+CHECKS+' >/dev/null',600)
+    return dict(facts,transactions=count)
+
+
+def previous_rollback(d,work):
+    prev,meta=load_plan(d,work)
+    need('retained' not in meta)
+    need(readfile(work/'rollback-checked')==sha(readfile(work/'plan.json')).encode())
+    engine=sha(json.dumps(meta['rows'],sort_keys=True).encode())
+    return dict(id=meta['id'],pending=meta['pending'],engine=engine,
+                plan=sha(readfile(work/'plan.json')))
+
+
+def identity(previous, ident, rollback=False, history=None):
     p = previous['profile']
     # Execute inside a subshell. The engine owns the two independent locks.
     # Only the current source state is excluded, never another transaction.
@@ -72,7 +124,7 @@ def identity(previous, ident, rollback=False):
     lines.extend(hash_guard(path, value) for path, value in sorted(p['normal'].items()))
     lines.extend([f'TX=/data/zx300-remix-source-{token(ident,16)}',
                   'actual=$(\n'+HISTORY_NATIVE+' | $B sha256sum | $B cut -d " " -f1\n)',
-                  'test "$actual" = '+token(p['history_sha256'])])
+                  'test "$actual" = '+token(history or p['history_sha256'])])
     if not rollback:
         lines.extend([hash_guard('/'+CHECKS, previous['prior']['checks']),
                       '$B sha256sum -c /'+CHECKS+' >/dev/null'])
@@ -110,13 +162,14 @@ def paths(ident):
             '/system/vendor/rockbox-zx300/source-'+ident)
 
 
-def check_prior(d, previous, ident):
+def check_prior(d, previous, ident, meta):
     facts = basic(d)
     p = previous['profile']
     need(p['device_sha256'] == d.serial_digest and facts['model'] == p['model_id'])
     prior, count = audit_rx(d, p['usb_serial_sha256'], p['id'])
     need(prior.pop('boot') == p['normal']['/emmc@bootimg'] and prior == previous['prior'])
-    d.shell(identity(previous, ident, rollback=True), 600)
+    linked=link_proof(d,previous,meta)
+    d.shell(identity(previous, ident, rollback=True, history=linked), 600)
     return facts, count
 
 
@@ -125,7 +178,7 @@ def readfile(path):
     return path.read_bytes()
 
 
-def prepare(d, work, build, commit):
+def prepare(d, work, build, commit, retained=None):
     need(not work.exists() and not work.is_symlink(), 'Do not overwrite a source transaction')
     need(ROOT not in work.parents, 'Keep device archives outside the repository')
     need(token(commit,40) == source_head())
@@ -135,16 +188,22 @@ def prepare(d, work, build, commit):
     need(proof['source_commit'] == commit)
     for n, data in zip(PATHS,inputs):
         need(proof[Path(n).name] == {'bytes':len(data),'sha256':sha(data)})
-    facts = installed_source(d, previous)
     ident = secrets.token_hex(8)
-    meta = dict(id=ident, commit=commit, boot=facts['boot'], challenge=secrets.token_hex(32),
+    meta = dict(id=ident, commit=commit, challenge=secrets.token_hex(32),
                 parent=sha(canonical(previous)), system_backup='explicit-skip')
+    if retained is not None:
+        meta['retained']=previous_rollback(d,retained)
+    facts=admit_before(d,previous,meta)
+    meta['boot']=facts['boot']
     artifacts, pending, rows = payload(previous, meta, inputs)
     meta['rows'] = rows
     meta['pending'] = sha(pending)
     meta['transactions'] = facts['transactions']
-    d.shell('for x in /system/vendor/rockbox-zx300/source-* /data/zx300-remix-source-*; do '
-            'test ! -e "$x"; test ! -L "$x"; done\n'+identity(previous,ident,True), 600)
+    folders=d.shell('for x in /system/vendor/rockbox-zx300/source-* /data/zx300-remix-source-*; do '
+                    'if test -e "$x" || test -L "$x"; then test ! -L "$x"; test -d "$x"; echo "$x"; fi; done')
+    expected=set(paths(meta['retained']['id'])[1:]) if retained is not None else set()
+    need(set(folders.splitlines())==expected, 'Preserve unknown source transactions')
+    d.shell(identity(previous,ident,True,link_proof(d,previous,meta)),600)
     space = [int(n) for n in d.shell('for x in /tmp /data /system; do $B df -k "$x" | $B awk \'END{print $4}\'; done').split()]
     size = sum(r['size']+r['before_size'] for r in rows)
     need(len(space)==3 and space[0]*1024 > size+4*1024**2 and space[1]>=1024
@@ -195,6 +254,50 @@ def marker(work,name,text):
         write_new(path,text)
 
 
+def run_engine(d,stage,code):
+    path=stage+'/engine.sh'
+    # The stock adb daemon passes an open socket on fd 9. Preserve it on
+    # a free descriptor in just this child, so the engine can own 9. Never
+    # redirect a lock, property workspace or an unrecognized descriptor.
+    command = hash_guard(path,sha(code))+'\n'+r'''ENGINE='''+path+r'''
+if test -L /proc/self/fd/9; then
+    case "$($B readlink /proc/self/fd/9)" in socket:\[*) ;; *) exit 51;; esac
+    case "${ANDROID_PROPERTY_WORKSPACE:-}" in 5,*|9,*) exit 52;; esac
+    test ! -L /proc/self/fd/5
+    $B sh "$ENGINE" 5>&9 9>&-
+else
+    $B sh "$ENGINE"
+fi'''
+    return d.shell(command,900)
+
+
+def resume_staged(d,work):
+    """Only the same boot, same byte stream, before the first system write."""
+    prev, meta = load_plan(d,work)
+    ident=meta['id']
+    stage,state,tx=paths(ident)
+    need(not (work/'apply-checked').exists() and not (work/'apply-reboot').exists())
+    requested=json.loads(readfile(work/'apply-requested'))
+    need(requested['boot']==meta['boot'] and d.digest(state+'/pending')==meta['pending'])
+    d.shell('test ! -e '+tx+'\ntest ! -L '+tx+'\ntest ! -e '+state+'/enabled.saved\n'
+            'test -f /data/rockbox-zx300/enabled\ntest ! -e '+state+'/result\n'
+            'test "$($B cat /proc/sys/kernel/random/boot_id)" = '+meta['boot'])
+    guards=identity(prev,ident,False,link_proof(d,prev,meta))+'\ntest "$($B cat /proc/sys/kernel/random/boot_id)" = '+meta['boot']
+    code=source_engine.generate(ident,meta['rows'],guards,meta['pending'])
+    need(code==readfile(work/'apply.sh') and sha(code)==requested['engine'])
+    need(d.digest(stage+'/engine.sh')==sha(code))
+    for row in meta['rows']:
+        need(d.digest(stage+'/new/'+row['path'])==row['after'])
+        need(d.digest('/'+row['path'])==row['before'])
+    facts,count=check_prior(d,prev,ident,meta)
+    need(count==meta['transactions'] and facts['boot']==meta['boot'])
+    print('SOURCE_RESUME_CHECKED',ident,flush=True)
+    result=run_engine(d,stage,code)
+    need(result.endswith('SOURCE_COMMITTED'))
+    print('SOURCE_COMMITTED',flush=True)
+    activation_checks(d,work,meta,False)
+
+
 def migrate(d, work, rollback):
     prev, meta = load_plan(d,work)
     ident = meta['id']
@@ -202,17 +305,17 @@ def migrate(d, work, rollback):
     pending = meta['pending']
     if rollback:
         need(d.digest(state+'/pending') == pending)
-        facts,count = check_prior(d,prev,ident)
+        facts,count = check_prior(d,prev,ident,meta)
         need(count==meta['transactions'])
         stage += '-undo-'+secrets.token_hex(4)
     else:
         need(meta['commit']==source_head())
-        facts = installed_source(d,prev)
+        facts = admit_before(d,prev,meta)
         need(facts['boot']==meta['boot'] and facts['transactions']==meta['transactions'])
         d.shell('test ! -e '+tx+'\ntest ! -L '+tx)
     if not rollback:
         need(not (work/'apply-requested').exists(), 'Transaction already requested')
-    guards = identity(prev,ident,rollback)
+    guards = identity(prev,ident,rollback,link_proof(d,prev,meta))
     if not rollback:
         guards += '\ntest "$($B cat /proc/sys/kernel/random/boot_id)" = '+facts['boot']
     code = source_engine.generate(ident,meta['rows'],guards,pending,rollback=rollback)
@@ -233,7 +336,7 @@ def migrate(d, work, rollback):
         d.shell('$B chmod 600 '+state+'/pending\n$B sync')
     marker(work,tag+'-requested',canonical(dict(boot=facts['boot'],engine=sha(code))))
     print('SOURCE_RUNNING',tag,flush=True)
-    result = d.shell(hash_guard(stage+'/engine.sh',sha(code))+'\n$B sh '+stage+'/engine.sh',900)
+    result = run_engine(d,stage,code)
     status = 'SOURCE_ROLLED_BACK' if rollback else 'SOURCE_COMMITTED'
     need(result.endswith(status),'Check source transaction state before any further action')
     print(status,flush=True)
@@ -289,7 +392,7 @@ def finish(d,work,rollback):
             need(verified_boot==boot)
         marker(work,'result',receipt)
     activation_checks(d,work,meta,rollback)
-    facts,count = check_prior(d,prev,meta['id'])
+    facts,count = check_prior(d,prev,meta['id'],meta)
     need(count==meta['transactions'] and facts['boot']==boot)
     d.shell('''test -n "$($B pidof HgrmMediaPlayerApp)"
 pid=$($B cat /tmp/zx300-launcher.pid)
@@ -307,18 +410,21 @@ test "$($B sha256sum /proc/$pid/exe | $B cut -d " " -f1)" = '''+meta['rows'][3][
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('action',choices=['prepare','apply','restart','verify','rollback','restart-old','verify-old'])
+    ap.add_argument('action',choices=['prepare','apply','resume-staged','restart','verify','rollback','restart-old','verify-old'])
     ap.add_argument('--adb',type=Path,required=True)
     ap.add_argument('--work',type=Path,required=True)
     ap.add_argument('--build',type=Path)
     ap.add_argument('--commit')
+    ap.add_argument('--after-rollback',type=Path)
     ap.add_argument('--skip-system-backup',action='store_true')
     args=ap.parse_args()
     d=unique(args.adb.absolute())
     work=args.work.resolve()
     if args.action=='prepare':
         need(args.build and args.commit and args.skip_system_backup,'Explicit backup policy required')
-        prepare(d,work,args.build.resolve(),args.commit)
+        prepare(d,work,args.build.resolve(),args.commit,args.after_rollback)
+    elif args.action=='resume-staged':
+        resume_staged(d,work)
     elif args.action in ('apply','rollback'):
         migrate(d,work,args.action=='rollback')
     elif args.action.startswith('restart'):

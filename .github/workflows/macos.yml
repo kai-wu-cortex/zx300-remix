@@ -18,7 +18,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python3 -m unittest discover -s installer/tests -v
+      - name: Test the installer with GNU file utilities for the BusyBox fixtures
+        run: |
+          python3 -m pip install -r tools/upg-requirements.txt
+          brew list --versions coreutils >/dev/null 2>&1 || brew install coreutils
+          export PATH="$(brew --prefix coreutils)/libexec/gnubin:$PATH"
+          stat -c %s /dev/null
+          sha256sum --version
+          python3 -m unittest discover -s installer/tests -v
       - run: python3 scripts/package_macos.py
       - name: Verify complete preparation with network and USB blocked
         run: '"dist/0.5.7/ZX300 Remix Installer.app/Contents/Resources/runtime/python-$(uname -m)/bin/python3" -B "dist/0.5.7/ZX300 Remix Installer.app/Contents/Resources/installer/offline_self_test.py"'

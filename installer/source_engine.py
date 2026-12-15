@@ -50,8 +50,13 @@ STAGE=/tmp/zx-source-{ident}
 PRIVATE=/data/zx300-remix-source-{ident}
 IDENTITY={engine_id}
 PENDING_SHA={pending_hash}
+LAUNCHER=/{PATHS[3]}
+LAUNCHER_OLD={rows[3]['before']}
+LAUNCHER_NEW={rows[3]['after']}
 """ + r"""EN=/data/rockbox-zx300/enabled
 SAVED=$PRIVATE/enabled.saved
+PIDFILE=/tmp/zx300-launcher.pid
+LAUNCH_LOCK=/tmp/zx300-launcher.lock
 absent() { test ! -e "$1" && test ! -L "$1"; }
 regular() { test -f "$1" && test ! -L "$1"; }
 dir() { test -d "$1" && test ! -L "$1"; }
@@ -84,6 +89,71 @@ idle() {
  lun=$($B cat /sys/class/android_usb/android0/f_mass_storage/lun*/file)
  test -z "$lun"
  for pcm in /proc/asound/card0/pcm*p/sub0/status; do test "$($B cat "$pcm")" = closed; done
+}
+launcher_absent() {
+ absent "$PIDFILE"
+ pid_rc=0
+ running=$($B pidof launcher) || pid_rc=$?
+ test "$pid_rc" = 1
+ test -z "$running"
+}
+launcher_stamp() {
+ $B awk -v pid="$pid" '$1==pid && $2=="(launcher)" && $22 ~ /^[0-9]+$/ {print $22}' "$proc/stat"
+}
+quiesced=0
+quiesce_launcher() {
+ # An open deleted executable holds /system busy on a read-only remount.
+ # Only signal the unique, idle launcher, never a player or an orphaned PID.
+ idle
+ if test "$quiesced" = 1; then launcher_absent; return; fi
+ regular "$LAUNCHER"
+ current=$(digest "$LAUNCHER")
+ case "$current" in "$LAUNCHER_OLD"|"$LAUNCHER_NEW") :;; *) exit 45;; esac
+ lock_open=0
+ test ! -L "$LAUNCH_LOCK"
+ if ! absent "$LAUNCH_LOCK"; then
+  regular "$LAUNCH_LOCK"
+  absent /proc/self/fd/4
+  case "${ANDROID_PROPERTY_WORKSPACE:-}" in 4,*) exit 42;; esac
+  exec 4<"$LAUNCH_LOCK"
+  lock_open=1
+ fi
+ if ! absent "$PIDFILE"; then
+  regular "$PIDFILE"
+  pid=$($B cat "$PIDFILE")
+  case "$pid" in ''|0*|*[!0-9]*) exit 46;; esac
+  test "$pid" -gt 1
+  test "$($B stat -c %s "$PIDFILE")" = "$((${#pid}+1))"
+  test "$($B pidof launcher)" = "$pid"
+  proc=/proc/$pid
+  stamp=$(launcher_stamp)
+  test -n "$stamp"
+  test "$($B readlink "$proc/exe")" = "$LAUNCHER"
+  test "$(digest "$proc/exe")" = "$current"
+  idle
+  regular "$PIDFILE"
+  test "$($B cat "$PIDFILE")" = "$pid"
+  test "$($B pidof launcher)" = "$pid"
+  test "$($B readlink "$proc/exe")" = "$LAUNCHER"
+  test "$(launcher_stamp)" = "$stamp"
+  $B kill -15 "$pid"
+  n=0
+  while ! absent "$proc"; do
+   n=$((n+1))
+   test "$n" -le 50
+   $B usleep 100000
+  done
+ fi
+ launcher_absent
+ if test "$lock_open" = 1; then
+  regular "$LAUNCH_LOCK"
+  $B flock -n 4
+ else
+  absent "$LAUNCH_LOCK"
+ fi
+ launcher_absent
+ idle
+ quiesced=1
 }
 private_ok() {
  dir "$PRIVATE"
@@ -176,6 +246,7 @@ undo() {
  inspect_transaction
  case "$phase" in
   prepared|writing|rolling-back|committed)
+   quiesce_launcher
    writable
    result=0
    undo_engine || result=$?
@@ -228,7 +299,7 @@ inspect_transaction
 if absent "$SAVED"; then
  marker "$EN"
  case "$phase" in
-  committed) save_enabled;;
+  committed) quiesce_launcher; save_enabled;;
   rolled-back) echo SOURCE_ROLLED_BACK; exit 0;;
   *) exit 43;;
  esac
@@ -255,7 +326,7 @@ before
 free=$($B df -k /system | $B awk 'END {print $4}')
 case "$free" in ''|*[!0-9]*) exit 44;; esac
 """, f'test "$free" -ge {(reserve + 1023) // 1024}', r"""
-idle
+quiesce_launcher
 armed=1
 save_enabled
 writable
@@ -264,6 +335,7 @@ $B mkdir -p "$TX/new/system/vendor/rockbox-zx300/network"
 copy_new
 $B sync
 idle
+launcher_absent
 """, embedded(False), r"""
 read_only
 test "$($B cat "$TX/state")" = committed
