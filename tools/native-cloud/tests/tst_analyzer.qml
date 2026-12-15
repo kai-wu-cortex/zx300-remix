@@ -61,6 +61,19 @@ Item {
   function panel(){return findChild(scene,"AudioAnalyzer");}
   function dataPoint(seq){return {series:1,seq:seq,live:true,bpm:126,lufs:-14.2,peak:-1.3,key:18,
    left:[-10],right:[-15],corr:.82,width:30,trace:[-1,20,12,17],buffer:8.4,output:"balanced",drops:0};}
+  function test_player_shortcut(){
+   var symbols=["lyrics","coverflow","volume","analysis"];
+   for(var i=0;i<symbols.length;i++){
+    var icon=findChild(app,"CloudPlayerUtilityIcon"+i);
+    verify(!!icon);compare(icon.symbol,symbols[i]);
+    compare(icon.x*2+icon.width,icon.parent.width);
+   }
+   var shortcut=findChild(app,"V3AnalysisShortcut");
+   verify(!!shortcut&&shortcut.visible&&shortcut.enabled);
+   mouseClick(shortcut);verify(app.analysisOpen);verify(!app.playerMenu);
+   verify(panel().visible);
+   mouseClick(findChild(panel(),"AnalyzerBack"));verify(!app.analysisOpen);compare(app.page,"player");
+  }
   function test_menu(){
    mouseClick(findChild(app,"CloudPlayerMore"));verify(app.playerMenu);
    mouseClick(findChild(app,"CloudAnalysisAction"));verify(app.analysisOpen);verify(!app.playerMenu);

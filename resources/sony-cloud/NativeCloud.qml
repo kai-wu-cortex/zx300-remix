@@ -506,7 +506,7 @@ Rectangle {
  // The cached browser paints its own opaque background. Preserve the existing
  // ambient art behind it instead of loading another size of the first jacket.
  property string backgroundId:page==="flow"&&!waveActive?flowSong.id:song.id
- property int artThumbnailSize:160
+ property int artThumbnailSize:128
  property color mediaTint:"#51465e"
  property int waveStartIndex:0
  function openFlow(){
@@ -1526,11 +1526,11 @@ Rectangle {
      MouseArea {objectName:"CloudTransport"+index;anchors.fill:parent;onClicked:{if(index===0)action(player.liked?"unlike":"like",song.id);else if(index===2)action("toggle");else if(index===4){go("queue","播放队列");rows=sessionData.queue||[];}else action(modelData);}}
     }
    }
-   Row {y:174;spacing:30
-    Repeater {model:[{label:"歌词",symbol:"lyrics"},{label:"封面浏览",symbol:"coverflow"},{label:"音量",symbol:"volume"}]
-     Rectangle {width:117;height:48;radius:24;color:smallHit.pressed?"#30ffffff":"#0dffffff";Accessible.role:Accessible.Button;Accessible.name:modelData.label
+   Row {y:174;spacing:12
+    Repeater {model:[{label:"歌词",symbol:"lyrics"},{label:"封面浏览",symbol:"coverflow"},{label:"音量",symbol:"volume"},{label:"分析",symbol:"analysis"}]
+     Rectangle {width:94;height:48;radius:24;color:smallHit.pressed?"#30ffffff":"#0dffffff";Accessible.role:Accessible.Button;Accessible.name:modelData.label
       Loader {objectName:"CloudPlayerUtilityIcon"+index;anchors.centerIn:parent;width:28;height:28;sourceComponent:glyph;property string symbol:modelData.symbol;property color ink:"#ddffffff"}
-      MouseArea {id:smallHit;anchors.fill:parent;onClicked:{if(index===0)go("lyrics","歌词");else if(index===1)openFlow();else showVolume(player.volume);}}
+      MouseArea {id:smallHit;objectName:index===3?"V3AnalysisShortcut":"";anchors.fill:parent;onClicked:{if(index===0)go("lyrics","歌词");else if(index===1)openFlow();else if(index===2)showVolume(player.volume);else app.openAnalyzer(null);}}
      }
     }
    }
@@ -1578,7 +1578,7 @@ Rectangle {
     transform:Rotation {origin.x:152;origin.y:152;axis.x:app.flowVertical?1:0;axis.y:app.flowVertical?0:1;axis.z:0;angle:flowCard.PathView.turn}
     Rectangle {x:3;y:7;width:304;height:306;color:"#33000000";radius:4}
     Rectangle {width:304;height:304;color:"#50464f";Loader {anchors.centerIn:parent;width:50;height:50;sourceComponent:glyph;property string symbol:"music"}}
-    Image {width:304;height:304;source:art(modelData.id);fillMode:Image.PreserveAspectCrop;asynchronous:true;sourceSize.width:320;sourceSize.height:320;onStatusChanged:if(status===Image.Error)queueArtRetry(modelData.id)}
+    Image {width:304;height:304;source:art(modelData.id);fillMode:Image.PreserveAspectCrop;asynchronous:true;sourceSize.width:256;sourceSize.height:256;onStatusChanged:if(status===Image.Error)queueArtRetry(modelData.id)}
     Rectangle {y:304;width:304;height:14;color:index%3===0?"#b99066":index%3===1?"#9f687f":"#758f9d";Text {font.family:app.uiFont;anchors.centerIn:parent;width:286;text:modelData.name;color:"white";font.pixelSize:10;elide:Text.ElideRight;horizontalAlignment:Text.AlignHCenter}}
     MouseArea {objectName:"CloudFlowCard"+index;anchors.fill:parent;onClicked:{if(coverFlow.currentIndex===index)playFlow(index);else coverFlow.currentIndex=index;}}
    }
@@ -2033,7 +2033,7 @@ Rectangle {
  Rectangle {id:coverView;objectName:"ZX300FullCover";anchors.fill:parent;z:35;color:"#000000";visible:coverMode
   opacity:coverMode?1:0
   Behavior on opacity {NumberAnimation {duration:160}}
-  Image {id:fullArt;anchors.fill:parent;cache:false;source:visible?art(song.id):"";fillMode:Image.PreserveAspectFit;asynchronous:true;sourceSize.width:480;sourceSize.height:480}
+  Image {id:fullArt;anchors.fill:parent;cache:false;source:visible?art(song.id):"";fillMode:Image.PreserveAspectFit;asynchronous:true;sourceSize.width:384;sourceSize.height:384}
   Text {font.family:app.uiFont;anchors.centerIn:parent;visible:fullArt.status!==Image.Ready;text:sessionData.artState==="failed"?"封面暂不可用":"正在加载封面";color:secondary;font.pixelSize:24}
   MouseArea {anchors.fill:parent;onClicked:app.coverMode=false}
   Rectangle {x:140;y:630;width:200;height:56;radius:4;color:"#25272b";visible:fullArt.status===Image.Error&&sessionData.artState==="failed"
