@@ -35,6 +35,17 @@ def elf(name=b'file.c', ro_flags=0x32, load_flags=4, overlap=False):
 
 
 class ReleasePayload(unittest.TestCase):
+    def test_network_overlay_requires_all_three_reviewed_builds(self):
+        self.assertEqual(set(release.NETWORK),
+                         {'network/client','network/client-audio','network/cloud-music'})
+        with tempfile.TemporaryDirectory() as td:
+            for name in release.NETWORK:
+                with self.assertRaisesRegex(ValueError, 'Missing regular ARM input'):
+                    release.network_input(Path(td), name)
+                (Path(td)/Path(name).name).write_bytes(b'old build')
+                with self.assertRaisesRegex(ValueError, 'Wrong ARM build'):
+                    release.network_input(Path(td), name)
+
     def scrub(self, raw, count=3):
         with patch.dict(release.BINARIES, {'demo':(count, {'file.c'})}):
             return release.scrub(raw, 'demo')

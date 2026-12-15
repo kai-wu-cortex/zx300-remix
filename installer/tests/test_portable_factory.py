@@ -172,6 +172,18 @@ class Factory(unittest.TestCase):
         self.assertIn('启动会话未变化',report)
         self.assertEqual(d.shell.call_count,1)
 
+    def test_receipt_wait_distinguishes_export_from_mount_without_confirming(self):
+        for state, reason in [('shared','共享仍在使用'),('mounting','等待 Sony 挂载内置盘')]:
+            d=Mock(serial_digest='a'*64)
+            d.shell.side_effect=['next-boot',state]
+            report,title=self._wait_timeout([d],first=False)
+            self.assertIn(reason,report)
+            self.assertIn(reason,title)
+            command=d.shell.call_args.args[0]
+            self.assertIn('host-confirmed.txt',command)
+            self.assertIn('f_mass_storage',command)
+            self.assertNotIn('setprop',command)
+
     def test_other_player_stops_reconnect_before_shell(self):
         import portable_commit as commit
         other=Mock(serial_digest='PRIVATE')

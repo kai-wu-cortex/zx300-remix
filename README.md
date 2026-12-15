@@ -2,19 +2,21 @@
 
 Sony Walkman ZX300 系列的社区适配工程：保留 Sony 原生界面，加入网易云音乐、手机蓝牙网络共享、wiliwili，以及可切换的 AstraPod / Rockbox 播放体验。
 
-## Remix 1.2 · Windows 本地候选版
+## Remix 1.3 · Windows 安装包
 
-**1.2 尚未公开发布，未在真机刷写验证。** 仅适用于 Sony 2.02 的 NW-ZX300A。标准 NW-ZX300（包括 64 GB 版）、Walkman One、旧版 0.5.7 和来源不明的安装暂不支持。
+**仅适用于 Sony 2.02 的 NW-ZX300A（16 GB）。原厂首装尚未完成真机验证。** 标准 NW-ZX300（包括 64 GB 版）、Walkman One、旧版 0.5.7 和来源不明的安装暂不支持。
 
-**请勿下载 v1.1 附件进行原厂首装。** 旧包在恢复环境缺少 `/opt2` 时会提前退出，可能停在更新画面。若已在更新中，请保持连接，勿重启或重刷，按[管理员只读检查](docs/UPDATE_STALLED.md)核对原电脑记录。保留原 EXE 和所有事务，不能用 1.2 接续未完成的旧安装。
+下载 [ZX300-Remix-1.3-Sony-Windows.exe](https://github.com/kai-wu-cortex/zx300-remix/releases/download/v1.3/ZX300-Remix-1.3-Sony-Windows.exe) 和 [SHA256SUMS.txt](https://github.com/kai-wu-cortex/zx300-remix/releases/download/v1.3/SHA256SUMS.txt)，按[安装指南](docs/UNIFIED_WINDOWS.md)核对完整 SHA-256。安装助手显示的版本为 `1.3.0`。详见 [v1.3 发布说明](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v1.3)。
 
-本地测试使用 `ZX300-Remix-1.2-Sony-Windows.exe`（内部版本 `1.2.0`）和同批 `SHA256SUMS.txt`。首装改用恢复环境已有的 `/dev/shm` 临时目录，助手会提示是否曾识别到目标播放器以及最后一次回连检查结果。详见[候选版说明](docs/releases/v1.2.md)和[校验与安装步骤](docs/UNIFIED_WINDOWS.md)。
+1.3 调整了手机蓝牙热点（PAN）的连接调度，以及同时使用热点和蓝牙耳机时的音频分包。网易云流式下载中断后，若同一任务仍在下载同一数据块，会从下一个未写入的字节续传。下载时限随文件大小调整，为慢速连接留出更多时间。实际速度取决于手机、无线环境和网络。详见[下载恢复机制](docs/DOWNLOAD_RECOVERY.md)。
+
+**请勿下载 v1.1 附件进行原厂首装。** 旧包在恢复环境缺少 `/opt2` 时会提前退出，可能停在更新画面。若已在更新中，请保持连接，勿重启或重刷，按[管理员只读检查](docs/UPDATE_STALLED.md)核对原电脑记录。保留原 EXE 和所有事务，不能用 1.3 接续未完成的旧安装。
 
 | 当前状态 | 双击 EXE 前的准备 |
 | --- | --- |
 | 从未改装的原厂机 | **开启**内置 USB 存储共享，等 WALKMAN 盘出现。无需 SD 卡、历史恢复档案或预装 ADB |
-| 本机已核验的便携版 0.5.8、1.0.0、1.1.0 或 1.1.1 | **关闭**共享，保持 ADB 连接，使用原 Windows 用户升级 |
-| 本机已核验的 1.2.0 | **关闭**共享，可选同版重装。保留原件和旧事务 |
+| 本机已核验的便携版 0.5.8、1.0.0、1.1.0、1.1.1 或 1.2.0 | **关闭**共享，保持 ADB 连接，使用原 Windows 用户升级 |
+| 本机已核验的 1.3.0 | **关闭**共享，可选同版重装。保留原件和旧事务 |
 | 曾通过本项目恢复原厂 | **关闭**共享，备好原电脑上的完整恢复目录，按提示核对记录 |
 
 程序在连接时识别设备，不预置个人序列号。Sony 原版更新窗口负责传输和发起更新，Remix 助手负责检查、备份与验收。社区重打包的 EXE 未获 Sony 签名。
@@ -39,11 +41,11 @@ v0.4.0 已包含 [Sony 蓝牙耳机输出与锁屏播放](docs/BLUETOOTH_AUDIO.m
 
 ## 给使用者
 
-先核对 SHA-256，只连接目标播放器并停止播放。按上表选择 USB 模式，确保 Windows 能在引导后识别 ADB。Sony 窗口显示完成后点「退出」，不要拔线，按提示关闭共享，等助手核验回执和应用文件。如遇「正在准备」，请按[当前阶段处理](docs/FACTORY_WINDOWS.md)。
+先核对 SHA-256，确保电量至少 50%，只连接目标播放器并停止播放。按上表选择 USB 模式，确保 Windows 能在引导后识别 ADB。Sony 窗口显示完成后点「退出」，不要拔线，按提示关闭共享，等助手核验回执和应用文件。如遇「正在准备」，请按[当前阶段处理](docs/FACTORY_WINDOWS.md)。
 
 若 Sony 报 `0x80045214`，只退出报错的 Sony 窗口，保留 Remix 助手等待回执。**WALKMAN 仍显示更新进度条时，切勿操作播放器、拔线或重启。**
 
-建议保留完整系统分区备份，音乐和个人文件另行备份。遇到异常请保留电脑和设备上的全部记录，勿反复启动更新。1.2 没有一键回滚功能。请勿使用历史安装包或 BOUND-PREVIEW。
+建议保留完整系统分区备份，音乐和个人文件另行备份。遇到异常请保留电脑和设备上的全部记录，勿反复启动更新。1.3 没有一键回滚功能。请勿使用历史安装包或 BOUND-PREVIEW。
 
 [备份与维护](docs/PUBLIC_WINDOWS_DISTRIBUTION.md) · [Windows 兼容范围](docs/WINDOWS_HOST_COMPAT.md) · [Agent 安装指导](Agent_Install_Gudie.md)
 

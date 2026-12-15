@@ -24,7 +24,7 @@ from package_sony_windows import LANGUAGES, MEMBERS, PINNED, RUNTIME, inventory,
 from sony_exe_shell import parse, reference, repack
 from windows_compat import compiler, import_header, requirements, resources
 
-DISPLAY_VERSION = '1.2'
+DISPLAY_VERSION = '1.3'
 PRODUCT = 'Remix '+DISPLAY_VERSION
 ENTRY = 'RemixStart.exe'
 UPG = 'Data/Device/NW_WM_FW.UPG'
