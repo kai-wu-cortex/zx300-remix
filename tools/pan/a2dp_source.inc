@@ -105,13 +105,13 @@ static void audio_timer(btstack_timer_source_t*t){
  if(audio.eof&&!audio.ring.used){audio_input_close();return;}
  unsigned frames=audio.encoder->num_audio_frames(&audio.encoder_state);
  unsigned bytes=audio.encoder->sbc_buffer_length(&audio.encoder_state);
- unsigned mtu=a2dp_max_media_payload_size(audio.cid,audio.seid);
- if(mtu>sizeof(audio.packet))mtu=sizeof(audio.packet);
- if(!frames||frames>256||!bytes||bytes+1>mtu){audio_status("codec-error");audio_input_close();return;}
- unsigned batch=(mtu-1)/bytes;if(batch>8)batch=8;
+ int mtu=a2dp_max_media_payload_size(audio.cid,audio.seid);
+ if(mtu>(int)sizeof(audio.packet))mtu=sizeof(audio.packet);
+ unsigned batch=audio_sbc_batch(mtu,hci_max_acl_data_packet_length(),bytes);
+ if(!frames||frames>256||!batch){audio_status("codec-error");audio_input_close();return;}
  if(audio.budget<batch*frames&&!audio.eof)return;
  audio.packet_size=1;audio.packet_frames=0;
- while(audio.packet_frames<batch&&audio.budget>=frames&&audio.packet_size+bytes<=mtu){
+ while(audio.packet_frames<batch&&audio.budget>=frames&&audio.packet_size+bytes<=(unsigned)mtu){
   int16_t pcm[512];
   if(audio.eof&&audio.ring.used<frames*4){
    size_t left=audio.ring.used;if(!left)break;

@@ -31,8 +31,9 @@ static void transport_failure(const char *why) {
 }
 static void read_ready(btstack_data_source_t *ds, btstack_data_source_callback_type_t type) {
     (void)ds; (void)type;
-    uint8_t *b = rx + HCI_INCOMING_PRE_BUFFER_SIZE;
-    ssize_t n = read(radio_fd, b + used, 4096 - used);
+    uint8_t *const start = rx + HCI_INCOMING_PRE_BUFFER_SIZE;
+    uint8_t *b = start;
+    ssize_t n = read(radio_fd, start + used, 4096 - used);
     if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
     if (n <= 0) transport_failure("read");
     used += (size_t)n;
@@ -44,10 +45,10 @@ static void read_ready(btstack_data_source_t *ds, btstack_data_source_callback_t
         case HCI_SCO_DATA_PACKET: header = 4; break;
         default: transport_failure("H4_type"); return;
         }
-        if (used < header) return;
+        if (used < header) break;
         len = header + (b[0] == HCI_ACL_DATA_PACKET ? (size_t)(b[3] | b[4] << 8) : b[header - 1]);
         if (len > 4096) transport_failure("H4_length");
-        if (used < len) return;
+        if (used < len) break;
 #ifdef ZX300_PAN_AUDIO
         if (b[0] == HCI_ACL_DATA_PACKET && len >= 13 && (b[2] & 0x30) != 0x10 &&
             b[7] == 1 && b[8] == 0) {
@@ -67,9 +68,12 @@ static void read_ready(btstack_data_source_t *ds, btstack_data_source_callback_t
             printf("hci_connection_status=%u handle=%u type=%u\n", b[3], b[4] | b[5] << 8, b[12]);
 #endif
         receive_packet(b[0], b + 1, (uint16_t)(len - 1));
+        b += len;
         used -= len;
-        memmove(b, b + len, used);
     }
+    /* BTstack consumes each frame synchronously. Its Ethernet pre-buffer
+     * may overlap consumed frames. Only retain the final partial H4 frame. */
+    if (used && b != start) memmove(start, b, used);
 }
 static int open_radio(void) {
     void *lib = dlopen("/system/lib/libbtdrv.so", RTLD_NOW | RTLD_LOCAL);

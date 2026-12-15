@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * Experimental PANU client; --scan never initiates pairing.
  */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,12 +40,13 @@ static uint8_t panu_record[256];
 #ifdef ZX300_PAN_AUDIO
 #include "a2dp_source.inc"
 #else
-static hci_con_handle_t pan_handle = HCI_CON_HANDLE_INVALID;
-static bool active_requested;
-
 static void configure_pan_link(void) {
     /* Keep scheduling best-effort on devices that restrict negative nice values. */
-    if (setpriority(PRIO_PROCESS, 0, -8) == 0)
+    errno = 0;
+    int current = getpriority(PRIO_PROCESS, 0);
+    if (!errno && current <= -8)
+        printf("PAN_FAST priority=%d\n", current);
+    else if (setpriority(PRIO_PROCESS, 0, -8) == 0)
         puts("PAN_FAST priority=-8");
     else
         perror("PAN_FAST setpriority");
@@ -53,6 +55,48 @@ static void configure_pan_link(void) {
     gap_set_default_link_policy_settings(LM_LINK_POLICY_ENABLE_ROLE_SWITCH);
 }
 #endif
+
+/* Track only the phone ACL. The shared client also receives events from
+ * the headset, and must not change controller-wide policy for that peer. */
+static struct pan_link {
+    hci_con_handle_t handle;
+    bool sniff, requested;
+    unsigned attempts;
+    uint32_t last_request;
+} phone = { .handle = HCI_CON_HANDLE_INVALID };
+
+static void pan_link_opened(hci_con_handle_t handle) {
+    if (handle != phone.handle) phone = (struct pan_link){ .handle = handle };
+    network_up = 1;
+}
+
+static void pan_mode_changed(const uint8_t *packet, uint16_t size) {
+    if (size < 8 || phone.handle == HCI_CON_HANDLE_INVALID ||
+        hci_event_mode_change_get_handle(packet) != phone.handle) return;
+    uint8_t status = hci_event_mode_change_get_status(packet);
+    uint8_t mode = hci_event_mode_change_get_mode(packet);
+    printf("PAN_FAST mode=%u status=%u interval=%u\n", mode, status,
+           hci_event_mode_change_get_interval(packet));
+    if (status) return;
+    phone.sniff = mode == ACL_CONNECTION_MODE_SNIFF;
+    if (mode == ACL_CONNECTION_MODE_ACTIVE) phone.attempts = 0;
+}
+
+static void pan_traffic(uint16_t size) {
+    /* Ignore small frames such as the service's periodic gateway ping.
+     * A queued command does not confirm Active. Retry on
+     * demand after 2 s and 8 s, then wait for a confirmed mode change.
+     * Even rapid Active/Sniff transitions keep the minimum spacing. */
+    if (!phone.sniff || size < 128 || !network_up || phone.attempts >= 3) return;
+    uint32_t now = btstack_run_loop_get_time_ms();
+    uint32_t delay = phone.attempts < 2 ? 2000u : 8000u;
+    if (phone.requested && now - phone.last_request < delay) return;
+    phone.requested = true;
+    phone.last_request = now;
+    ++phone.attempts;
+    printf("PAN_FAST exit_sniff=%u\n", gap_sniff_mode_exit(phone.handle));
+}
+
 static void handler(uint8_t, uint16_t, uint8_t *, uint16_t);
 static void sdp_result(uint8_t, uint16_t, uint8_t *, uint16_t);
 static void start_discovery(void) {
@@ -78,6 +122,7 @@ static void begin_connection(void) {
 static void finish(btstack_timer_source_t *timer) { (void)timer; puts(connect_mode?"test_finished":"inquiry_timeout"); exit(connect_mode?0:4); }
 static void network_cleanup(void) { if (network_up) btstack_network_down(); }
 static void outgoing_packet(const uint8_t *packet, uint16_t size) {
+    pan_traffic(size);
     outgoing = packet; outgoing_size = size;
     bnep_request_can_send_now_event(bnep_cid);
 }
@@ -139,7 +184,11 @@ static void sdp_result(uint8_t type, uint16_t channel, uint8_t *p, uint16_t size
 }
 static void handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16_t size) {
     (void)channel;
-    if (type == BNEP_DATA_PACKET) { btstack_network_process_packet(packet, size); return; }
+    if (type == BNEP_DATA_PACKET) {
+        btstack_network_process_packet(packet, size);
+        pan_traffic(size);
+        return;
+    }
     if (type != HCI_EVENT_PACKET || size < 2) return;
     switch (hci_event_packet_get_type(packet)) {
     case BTSTACK_EVENT_STATE:
@@ -207,48 +256,38 @@ static void handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16_t si
     case HCI_EVENT_AUTHENTICATION_COMPLETE:
         if (size >= 5) printf("authentication_status=%u\n", hci_event_authentication_complete_get_status(packet));
         break;
-#ifdef ZX300_PAN_AUDIO
     case HCI_EVENT_CONNECTION_COMPLETE: {
+        if (!connect_mode || size < 13) break;
         bd_addr_t addr;hci_event_connection_complete_get_bd_addr(packet,addr);
+        /* Sniff may be negotiated during SDP, before BNEP opens. A new
+         * connection (even with a recycled handle) starts in Active. */
+        if (!network_up && !hci_event_connection_complete_get_status(packet) &&
+            hci_event_connection_complete_get_link_type(packet) == HCI_LINK_TYPE_ACL &&
+            !memcmp(addr, target, sizeof(target)))
+            phone = (struct pan_link){ .handle = hci_event_connection_complete_get_connection_handle(packet) };
+#ifdef ZX300_PAN_AUDIO
         printf("acl_peer=%s handle=%u status=%u\n", !memcmp(addr,target,6)?"phone":audio_peer_matches(addr)?"headphone":"other",
             hci_event_connection_complete_get_connection_handle(packet),hci_event_connection_complete_get_status(packet));
-        break;
-    }
-#else
-    case HCI_EVENT_MODE_CHANGE: {
-        if (!network_up || size < 8) break;
-        if (hci_event_mode_change_get_handle(packet) != pan_handle) break;
-        uint8_t status = hci_event_mode_change_get_status(packet);
-        uint8_t mode = hci_event_mode_change_get_mode(packet);
-        printf("PAN_FAST mode=%u status=%u interval=%u\n", mode, status,
-               hci_event_mode_change_get_interval(packet));
-        /* Limit the exit request to one per connection, even if the peer
-         * repeatedly requests sniff mode. */
-        if (!status && mode == ACL_CONNECTION_MODE_SNIFF && !active_requested) {
-            active_requested = true;
-            printf("PAN_FAST exit_sniff=%u\n", gap_sniff_mode_exit(pan_handle));
-        }
-        break;
-    }
 #endif
+        break;
+    }
+    case HCI_EVENT_MODE_CHANGE:
+        pan_mode_changed(packet, size);
+        break;
     case BNEP_EVENT_CHANNEL_OPENED: {
-#ifndef ZX300_PAN_AUDIO
         /* The connection handle occupies event bytes 17 and 18. */
         if (size < 19) exit(6);
-#endif
         unsigned status = bnep_event_channel_opened_get_status(packet);
         printf("bnep_open_status=%u\n", status);
         if (status) exit(6);
         bnep_cid = bnep_event_channel_opened_get_bnep_cid(packet);
-#ifndef ZX300_PAN_AUDIO
-        pan_handle = bnep_event_channel_opened_get_con_handle(packet);
-        active_requested = false;
-        printf("PAN_FAST mtu=%u acl_mask=%04x\n",
-               bnep_event_channel_opened_get_mtu(packet), hci_usable_acl_packet_types());
-#endif
+        printf("PAN_FAST mtu=%u acl_mask=%04x acl_bytes=%u\n",
+               bnep_event_channel_opened_get_mtu(packet), hci_usable_acl_packet_types(),
+               hci_max_acl_data_packet_length());
         bd_addr_t local; gap_local_bd_addr(local);
         if (btstack_network_up(local)) exit(7);
-        network_up = 1; atexit(network_cleanup);
+        pan_link_opened(bnep_event_channel_opened_get_con_handle(packet));
+        atexit(network_cleanup);
         printf("pan_interface=%s\n", btstack_network_get_name());
         FILE *f = fopen("/tmp/zx300-pan-r22/interface", "w");
         if (f) { fprintf(f, "%s\n", btstack_network_get_name()); fclose(f); }

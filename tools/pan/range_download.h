@@ -6,6 +6,16 @@ struct range_transfer {
  long status;bool valid,redirected,io_error;
 };
 static uint64_t range_clock(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
+/* One monotonic budget per track, including seeks, reconnects and backoff.
+ * Allow 24 KiB/s plus two minutes of overhead, within 30 min to 6 h.
+ * ranges_init has already bounded total to CLOUD_AUDIO_MAX. */
+static uint64_t range_budget_ms(uint64_t total){
+ const uint64_t rate=24u*1024u;
+ uint64_t seconds=(total+rate-1)/rate+120;
+ if(seconds<1800)seconds=1800;
+ if(seconds>21600)seconds=21600;
+ return seconds*1000;
+}
 static size_t range_header(char*data,size_t n,size_t m,void*opaque){
  struct range_transfer*r=opaque;if(n&&m>SIZE_MAX/n)return 0;size_t size=n*m;if(size>=256)return size;
  char line[256];memcpy(line,data,size);line[size]=0;long status;
@@ -30,13 +40,17 @@ static size_t range_receive(void*data,size_t n,size_t m,void*opaque){
  if(fwrite(data,1,size,r->file)!=size){r->io_error=true;return 0;}r->pos+=size;
  return range_publish(r)?size:0;
 }
+static uint64_t range_demand(const struct range_transfer*r){
+ uint64_t p=ranges_requested(stream_path,r->map.total);
+ return p<r->map.total&&!ranges_has(&r->map,p)?p:r->map.total;
+}
 static int range_progress(void*opaque,curl_off_t dt,curl_off_t dn,curl_off_t ut,curl_off_t un){
  (void)dt;(void)dn;(void)ut;(void)un;struct range_transfer*r=opaque;if(cancelled)return 1;
  uint64_t now=range_clock();if(now-r->checked<50)return 0;r->checked=now;
- uint64_t p=ranges_requested(stream_path,r->map.total);
- /* Reading near the network cursor needs no reconnect. A new distant demand
-  * cancels just this transfer, not the stream or already published blocks. */
- if(p<r->map.total&&!ranges_has(&r->map,p)&&(p<r->start||p>=r->end||p>r->pos+2*STREAM_BLOCK)){
+ uint64_t p=range_demand(r);
+ /* A decoder asks for whole blocks. The current one may begin before
+  * the exact HTTP retry offset and still be served by this transfer. */
+ if(p<r->map.total&&(p<r->published||p>=r->end||p>r->pos+2*STREAM_BLOCK)){
   r->redirected=true;return 1;
  }
  return 0;
@@ -44,7 +58,7 @@ static int range_progress(void*opaque,curl_off_t dt,curl_off_t dn,curl_off_t ut,
 static int fetch_ranges(const char*url,FILE*file,size_t total){
  struct range_transfer r={.file=file};if(!ranges_init(&r.map,total)||!ranges_save(stream_path,&r.map))return 0;
  CURL*c=curl_easy_init();if(!c)return 0;int ok=0;unsigned failures=0;
- uint64_t deadline=range_clock()+1800000,cursor=0;
+ const uint64_t deadline=range_clock()+range_budget_ms(total);
  curl_easy_setopt(c,CURLOPT_URL,url);
 #ifndef CLOUD_HOST_TEST
  curl_easy_setopt(c,CURLOPT_INTERFACE,"bnep0");
@@ -59,24 +73,44 @@ static int fetch_ranges(const char*url,FILE*file,size_t total){
  curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,range_receive);curl_easy_setopt(c,CURLOPT_WRITEDATA,&r);
  curl_easy_setopt(c,CURLOPT_XFERINFOFUNCTION,range_progress);curl_easy_setopt(c,CURLOPT_XFERINFODATA,&r);
  while(!cancelled&&range_clock()<deadline){
-  uint64_t demand=ranges_requested(stream_path,total);
-  if(demand<total&&!ranges_has(&r.map,demand))cursor=demand;
-  r.start=ranges_next(&r.map,cursor);if(r.start==total){ok=1;break;}
-  r.end=r.start+STREAM_BLOCK;while(r.end<total&&!ranges_has(&r.map,r.end))r.end+=STREAM_BLOCK;if(r.end>total)r.end=total;
-  r.pos=r.published=r.start;r.status=0;r.valid=false;r.redirected=false;r.checked=0;
+  uint64_t demand=range_demand(&r);
+  uint64_t block=ranges_next(&r.map,demand<total?demand:r.pos);
+  if(block==total){ok=1;break;}
+  /* Keep an unfinished block only while this worker is still filling it.
+   * A retry starts at the next unwritten byte, even after a zero-byte
+   * failure. The bitmap and publication boundary remain block-aligned. */
+  if(r.pos/STREAM_BLOCK!=block/STREAM_BLOCK)r.pos=block;
+  r.start=r.pos;r.published=block;
+  r.end=block+STREAM_BLOCK;while(r.end<total&&!ranges_has(&r.map,r.end))r.end+=STREAM_BLOCK;if(r.end>total)r.end=total;
+  r.status=0;r.valid=false;r.redirected=false;r.checked=0;
   if(fseek(file,(long)r.start,SEEK_SET)){err="cache_write_failed";break;}
   char range[64];snprintf(range,sizeof(range),"%llu-%llu",(unsigned long long)r.start,(unsigned long long)r.end-1);
   uint64_t now=range_clock();if(now>=deadline){err="audio_download_timeout";break;}
-  curl_easy_setopt(c,CURLOPT_RANGE,range);curl_easy_setopt(c,CURLOPT_TIMEOUT,(long)((deadline-now)/1000+1));
-  CURLcode result=curl_easy_perform(c);cursor=r.pos/STREAM_BLOCK*STREAM_BLOCK;
+  /* Never set a zero (unlimited) timeout, nor round the remaining budget up. */
+  if(curl_easy_setopt(c,CURLOPT_RANGE,range)!=CURLE_OK||
+     curl_easy_setopt(c,CURLOPT_TIMEOUT_MS,(long)(deadline-now))!=CURLE_OK){
+   err="audio_download_failed";last_download_retryable=false;break;
+  }
+  CURLcode result=curl_easy_perform(c);
   if(r.io_error){err="cache_write_failed";break;}
-  if(r.redirected){cursor=ranges_requested(stream_path,total);continue;}
-  if(result==CURLE_OK&&r.pos==r.end){failures=0;cursor=r.end;continue;}
+  if(r.redirected)continue;
+  if(result==CURLE_OK&&r.status==206&&r.valid){
+   if(r.pos==r.end){failures=0;continue;}
+   /* A short Content-Length can end cleanly before Content-Range does. */
+   result=CURLE_PARTIAL_FILE;
+  }
   bool retry=result==CURLE_OPERATION_TIMEDOUT||result==CURLE_COULDNT_CONNECT||result==CURLE_COULDNT_RESOLVE_HOST||result==CURLE_INTERFACE_FAILED||result==CURLE_GOT_NOTHING||result==CURLE_SSL_CONNECT_ERROR||result==CURLE_RECV_ERROR||result==CURLE_SEND_ERROR||result==CURLE_PARTIAL_FILE||r.status==429||r.status==502||r.status==503||r.status==504;
   last_download_retryable=retry||r.status==401||r.status==403;
   if(!retry||++failures>=8){err=r.status==200||r.status==206?"audio_range_rejected":"audio_download_failed";break;}
-  for(unsigned i=0;i<10&&!cancelled;i++){if(range_progress(&r,0,0,0,0))break;usleep(100000);}
+  for(unsigned i=0;i<10&&!cancelled;i++){
+   /* No live connection to preserve. Even a nearby seek takes priority. */
+   demand=range_demand(&r);
+   if(demand<total&&demand/STREAM_BLOCK!=r.pos/STREAM_BLOCK)break;
+   now=range_clock();if(now>=deadline)break;
+   usleep((unsigned)(deadline-now<100?deadline-now:100)*1000);
+  }
  }
- if(cancelled)err="request_cancelled";else if(!ok&&range_clock()>=deadline)err="audio_download_timeout";
+ if(cancelled)err="request_cancelled";
+ else if(!ok&&range_clock()>=deadline){err="audio_download_timeout";last_download_retryable=false;}
  curl_easy_cleanup(c);return ok;
 }

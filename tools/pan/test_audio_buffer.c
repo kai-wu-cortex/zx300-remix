@@ -4,6 +4,17 @@
 #include "audio_ring.h"
 #include "../native-cloud/pcm_resample.h"
 int main(void){
+ /* 88-byte SBC at bitpool 38. Do not change the encoder to fit the radio. */
+ assert(audio_sbc_batch(1024,679,88)==7);
+ assert(audio_sbc_batch(1024,720,88)==7);
+ assert(audio_sbc_batch(1024,721,88)==8);
+ assert(audio_sbc_batch(1024,1021,88)==8);
+ assert(audio_sbc_batch(529,679,88)==6);
+ assert(audio_sbc_batch(1024,369,88)==8);
+ assert(audio_sbc_batch(1024,0,88)==8);
+ assert(!audio_sbc_batch(88,679,88));
+ assert(!audio_sbc_batch(-1,679,88));
+ assert(!audio_sbc_batch(1024,679,0));
  struct audio_ring r={0};unsigned char data[4096],out[4096];
  for(unsigned j=0;j<10000;j++){
   size_t n=1+(j*71)%sizeof(data);memset(data,j,n);

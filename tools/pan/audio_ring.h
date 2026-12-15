@@ -5,6 +5,18 @@
 #include <stddef.h>
 #include <string.h>
 #define AUDIO_RING_BYTES 65536
+/* The peer MTU here already excludes RTP. The controller's ACL payload
+ * still has to fit L2CAP (4), RTP (12) and the SBC frame count (1).
+ * Avoid a second ACL credit only if doing so improves frames per credit.
+ * Leave room to catch up after a late 5 ms tick at 375 frames/second. */
+static inline unsigned audio_sbc_batch(int mtu, unsigned acl, unsigned frame_bytes){
+ if(mtu<=1||!frame_bytes)return 0;
+ unsigned batch=((unsigned)mtu-1)/frame_bytes;
+ if(batch>8)batch=8;
+ unsigned single=acl>17?(acl-17)/frame_bytes:0;
+ if(single>=4&&single<batch&&2*single>batch)return single;
+ return batch;
+}
 struct audio_ring { unsigned char data[AUDIO_RING_BYTES];size_t head,used; };
 static size_t audio_ring_write(struct audio_ring*r,const void*data,size_t n){
  if(n>AUDIO_RING_BYTES-r->used)return 0;
