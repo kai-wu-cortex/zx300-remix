@@ -1,5 +1,7 @@
 # 构建和第三方依赖
 
+新安装请先按 [AI 安装指南](../Agent_Install_Gudie.md) 核对远程 `main` 的完整提交，再阅读[源码首装流程](FIRST_INSTALL.md)。使用新的构建目录，仅使用同一提交的工具、补丁和本轮产物。上游依赖继续遵守仓库内的锁文件。`scripts/package_ui.py` 只生成界面资源。
+
 ## 可独立复现的部分
 
 Python 3.10+、Git：
@@ -39,19 +41,23 @@ wiliwili 在建立 sysroot 后使用 tools/wiliwili-zx300/configure.sh，再 `cm
 
 Sony 的 libMali_linux.so、音频服务、平台插件和设备接口从用户自己的兼容设备获取/调用，不由本仓库分发。原生服务地址和结构版本有严格限制，修改型号检查不能获得其他固件兼容性。
 
-v0.4.0 首次安装实现见 [FIRST_INSTALL.md](FIRST_INSTALL.md)。源码构建核心包使用 `scripts/build_first_install_native.sh` 与 `scripts/package_first_install.py`；安装器从 `runtime.lock.json` 固定的 Ubuntu 包组装库，与现有开发机运行库逐字节一致。锁定 Wampy v1.14.1，不能直接改成 latest。
+源码首装流程见 [FIRST_INSTALL.md](FIRST_INSTALL.md)。源码构建核心包使用 `scripts/build_first_install_native.sh` 与 `scripts/package_first_install.py`；安装器从 `runtime.lock.json` 固定的 Ubuntu 包组装库，与现有开发机运行库逐字节一致。锁定 Wampy v1.14.1，不能直接改成 latest。
 
-Release 附有应用对应源码快照、BTstack/cJSON/curl/mbedTLS、ALSA 源码以及 native ALSA 静态链接的可重链接对象。`scripts/package_corresponding_source.py` 只打包必要源码/构建输入，不包括提取的 Apple 字体、Sony 驱动或账号数据。Ubuntu 库由 prepare 直接从 Canonical 获取，core 不再分发这些库。
+历史发布流程涉及应用对应源码快照、BTstack/cJSON/curl/mbedTLS、ALSA 源码以及 native ALSA 静态链接的可重链接对象。`scripts/package_corresponding_source.py` 只打包必要源码/构建输入，不包括提取的 Apple 字体、Sony 驱动或账号数据。Ubuntu 库由 prepare 直接从 Canonical 获取，core 不再分发这些库。
 
 仍需 Linux ARM 交叉工具链；这些构建脚本不是免配置的整机固件生成器。源码包内 README 说明重建和 LGPL 重链接路径。BTstack 限非商业用途。干净原厂设备的首次安装还没有硬件闭环验证，不能从脚本测试推断所有机型可用。
 
-## v0.4.0 核心包
+## 从当前提交构建首装核心包
+
+`scripts/package_first_install.py` 写入的 `version` 可能仍为 `0.4.0`。本次源码修订由 `source_commit` 标识。不要从历史 Release 补取同名核心包。
 
 先用 `scripts/build_first_install_native.sh` 重建 native，再分别执行 `tools/build_pan_client.sh` 和 `ZX300_PAN_AUDIO=1 tools/build_pan_client.sh`，生成普通 PAN 和 PAN+A2DP 两个客户端。打包时必须通过 `--pan-client`、`--pan-audio` 显式传入本次产物，避免遗漏耳机共存功能。`--native` 指向本次 native 目录，`--build-workspace` 指向含锁定依赖和既有 AstraPod/wiliwili 构建产物的工作区。
 
-对应源码包包含 BTstack 的 `3rd-party/bluedroid` SBC 编码器，保留上游版权声明。先提交运行源码并生成 core，再将其 SHA256 写入安装器后提交分发元数据；禁止在更新 SHA256 后重打不同来源的同名 core。全部附件构建后统一生成 SHA256SUMS。
+对应源码包包含 BTstack 的 `3rd-party/bluedroid` SBC 编码器，保留上游版权声明。本地源码安装记录 `source_commit` 和构建产物的 SHA-256。无需编辑仓库里的分发元数据或历史包摘要。
 
-## 离线安装包（Windows v0.5.7，Mac / CLI v0.5.7）
+## 历史离线安装包（Windows v0.5.7，Mac / CLI v0.5.7）
+
+> 以下仅供复核旧版发布流程。历史离线构建器会使用旧版 Remix 输入，不用于当前源码安装。
 
 `python3 scripts/package_windows.py`、`python3 scripts/package_macos.py` 和 `python3 scripts/package_installer_tools.py` 在发布构建时调用 `scripts/offline_payload.py`，从锁定来源组装完整包；默认缓存为 `build/first-install/assembly-cache`。只有构建机需要联网。缓存中的每个输入仍校验 SHA256，预组装包必须匹配当前核心、全部文件和运行库锁。发布安装器设置 `offline-required` 标记，准备过程禁止网络回退。
 

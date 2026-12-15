@@ -1,8 +1,10 @@
 # Remix 1.3 · 原厂首装与异常处理
 
+> **历史资料，仅供核对已有安装与事务。** 当前安装与更新请从远程 `main` 获取源码，遵循 [AI 调用规则](../AGENTS.md)和[源码安装指南](../Agent_Install_Gudie.md)。请勿按下文启动旧版安装或下载历史 Remix 包。
+
 **更新条长时间不动时请先看[原电脑管理员只读检查](UPDATE_STALLED.md)。** 请勿下载 v1.1 附件进行原厂首装。旧包在 `/opt2` 缺失时会提前退出，可能留下更新画面。反馈设备的具体失败原因仍待日志确认。保留原 EXE 和所有旧事务，不能用 1.3 接续旧包未完成的安装。
 
-下载 [ZX300-Remix-1.3-Sony-Windows.exe](https://github.com/kai-wu-cortex/zx300-remix/releases/download/v1.3/ZX300-Remix-1.3-Sony-Windows.exe) 和同批 [SHA256SUMS.txt](https://github.com/kai-wu-cortex/zx300-remix/releases/download/v1.3/SHA256SUMS.txt)，按 [Windows 指南](UNIFIED_WINDOWS.md) 核验完整 SHA-256。社区封装的 EXE 未经 Sony 签名，使用 Sony 原版更新窗口。
+如需核对旧包，使用原有的 `ZX300-Remix-1.3-Sony-Windows.exe` 和同批 `SHA256SUMS.txt`，按 [Windows 指南](UNIFIED_WINDOWS.md) 核验完整 SHA-256。社区封装的 EXE 未经 Sony 签名，使用 Sony 原版更新窗口。
 
 **原厂首装尚未完成真机验证。** 首装引导使用恢复环境 `/dev/shm` 下的独立临时目录。设备检查挂载能否写入和执行、可用空间是否至少 64 MiB，以及该目录是否已被占用。请勿在内置盘或 SD 卡手动创建临时目录。更新中断可能导致播放器无法启动，本版没有一键回滚。
 

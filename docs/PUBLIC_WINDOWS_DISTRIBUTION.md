@@ -1,6 +1,8 @@
 # Remix 1.3 的适用范围、备份与恢复
 
-**原厂首装尚未完成真机验证。请勿下载 v1.1 附件进行原厂首装。** 按 [Windows 安装步骤](UNIFIED_WINDOWS.md) 核对 [ZX300-Remix-1.3-Sony-Windows.exe](https://github.com/kai-wu-cortex/zx300-remix/releases/download/v1.3/ZX300-Remix-1.3-Sony-Windows.exe) 和同批 [SHA256SUMS.txt](https://github.com/kai-wu-cortex/zx300-remix/releases/download/v1.3/SHA256SUMS.txt)。安装器使用 Sony 原版更新组件，由社区重新封装，未经 Sony 签名。应用清单和电脑端验收记录中的版本为 `1.3.0`。版本号 `2.02` 指播放器上的 Sony 固件。
+> **历史资料，仅供核对已有安装与事务。** 当前安装与更新请从远程 `main` 获取源码，遵循 [AI 调用规则](../AGENTS.md)和[源码安装指南](../Agent_Install_Gudie.md)。请勿按下文启动旧版安装或下载历史 Remix 包。
+
+**原厂首装尚未完成真机验证。请勿下载 v1.1 附件进行原厂首装。** 按 [Windows 历史记录](UNIFIED_WINDOWS.md) 核对本地保留的 `ZX300-Remix-1.3-Sony-Windows.exe` 和同批 `SHA256SUMS.txt`。安装器使用 Sony 原版更新组件，由社区重新封装，未经 Sony 签名。应用清单和电脑端验收记录中的版本为 `1.3.0`。版本号 `2.02` 指播放器上的 Sony 固件。
 
 ## 哪些设备需要原来的记录
 

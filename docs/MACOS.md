@@ -1,5 +1,7 @@
 # macOS 图形化安装器
 
+> **历史资料，仅供核对已有安装与事务。** 当前安装与更新请从远程 `main` 获取源码，遵循 [AI 调用规则](../AGENTS.md)和[源码安装指南](../Agent_Install_Gudie.md)。请勿按下文启动旧版安装或下载历史 Remix 包。
+
 版本：0.5.7（复用 v0.4.0 核心包），SwiftUI 原生 App，macOS 13 或更新，通用二进制支持 Apple Silicon / Intel。App 内置 Python 3.14.10 和 ADB 37.0.3，无需 Homebrew、Python、Android SDK 或命令行配置。完整应用、ARM 运行库与 Wampy 配套文件均已内置，安装准备不需要联网。
 
 ## 支持边界：请先读这一段

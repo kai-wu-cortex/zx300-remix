@@ -1,18 +1,18 @@
 # Remix EXE for Windows：预览版安装与续验
 
-> 历史文档：这里的旧安装入口不用于新的 Windows 发布。0.5.7 自制向导已作废为新安装入口；请使用 [Sony 原版窗口路线](UNIFIED_WINDOWS.md)，并核对实际包的适用设备和状态。保留本文用于旧事务核对及恢复。
+> **历史资料，仅供核对已有安装与事务。** 当前安装与更新请从远程 `main` 获取源码，遵循 [AI 调用规则](../AGENTS.md)和[源码安装指南](../Agent_Install_Gudie.md)。请勿按下文启动旧版安装或下载历史 Remix 包。
 
-对应 [v0.5.6-windows-exe-preview.1](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v0.5.6-windows-exe-preview.1)。包内版本为 `0.5.6-stock-first-seek-local`。这是绑定**单台测试 NW-ZX300A、指定 Sony 2.02 状态和既有事务历史**的实验包；不是通用安装器，也不是 Sony 签名或认证的官方升级程序。
+对应 `v0.5.6-windows-exe-preview.1`。包内版本为 `0.5.6-stock-first-seek-local`。这是绑定**单台测试 NW-ZX300A、指定 Sony 2.02 状态和既有事务历史**的实验包；不是通用安装器，也不是 Sony 签名或认证的官方升级程序。
 
-其他用户请使用 [v0.5.7 通用安装器](ONE_CLICK.md)。仅型号相同不能使用本包，**原测试设备完成安装后也不能重放本包作为升级**。未来升级须重新核对当前文件和历史事务，不能修改设备身份、接口哈希或删除旧记录来放行。
+仅型号相同不能使用本包，**原测试设备完成安装后也不能重放本包作为升级**。未来升级须重新核对当前文件和历史事务，不能修改设备身份、接口哈希或删除旧记录来放行。
 
 ## 下载与校验
 
 从同一预发布页面下载三个附件，保存到专用、可写的本地目录，不放进公共仓库或云同步目录：
 
-- [ZX300-Remix-Stock-First-0.5.6-26384f288b464f6f.exe](https://github.com/kai-wu-cortex/zx300-remix/releases/download/v0.5.6-windows-exe-preview.1/ZX300-Remix-Stock-First-0.5.6-26384f288b464f6f.exe)
-- [SHA256SUMS.txt](https://github.com/kai-wu-cortex/zx300-remix/releases/download/v0.5.6-windows-exe-preview.1/SHA256SUMS.txt)
-- [README-Windows-EXE.md](https://github.com/kai-wu-cortex/zx300-remix/releases/download/v0.5.6-windows-exe-preview.1/README-Windows-EXE.md)
+- `ZX300-Remix-Stock-First-0.5.6-26384f288b464f6f.exe`
+- `SHA256SUMS.txt`
+- `README-Windows-EXE.md`
 
 本发布不带通用 ZIP 的 `VALIDATION.json`，验证范围在上述 README 中。不要下载 GitHub 自动生成的 Source code ZIP 代替安装器，也不要把通用安装器的运行时或脚本覆盖进本包。
 

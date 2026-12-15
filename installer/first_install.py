@@ -153,7 +153,7 @@ def prepare(base,core,out,cache):
   if full.exists():require(inspect(full)==inspect(prepared),'Existing prepared payload differs; preserve it for recovery')
   else:shutil.copyfile(prepared,full)
  else:
-  require(core is not None,'Source checkout needs --core; use the offline release ZIP for installation without downloads')
+  require(core is not None,'Source checkout needs --core built from the verified main commit. See docs/FIRST_INSTALL.md.')
   full=assemble(core,out/'zx300-remix-full.zip',cache)
  (out/'SHA256SUMS').write_text(''.join(file_sha(p)+'  '+p.name+'\n' for p in sorted(out.iterdir()) if p.is_file() and p.name!='SHA256SUMS'))
  print('Prepared complete payload:',full)
@@ -163,7 +163,7 @@ def prepare(base,core,out,cache):
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--serial',default=os.getenv('ZX300_SERIAL'));p.add_argument('--adb',default='adb')
  sub=p.add_subparsers(dest='action',required=True)
- a=sub.add_parser('prepare');a.add_argument('--base',choices=['stock','walkman-one'],required=True,help='stock: factory Sony ZX300 (recommended); walkman-one: only if already installed');a.add_argument('--core',type=Path,help='Only required for a source checkout; release ZIP includes the complete payload');a.add_argument('--out',type=Path,required=True);a.add_argument('--cache',type=Path,default=Path.home()/'.cache/zx300-remix')
+ a=sub.add_parser('prepare');a.add_argument('--base',choices=['stock','walkman-one'],required=True,help='stock: factory Sony ZX300 (recommended); walkman-one: only if already installed');a.add_argument('--core',type=Path,help='For source installs, supply the core built from the verified main commit. See docs/FIRST_INSTALL.md.');a.add_argument('--out',type=Path,required=True);a.add_argument('--cache',type=Path,default=Path.home()/'.cache/zx300-remix')
  sub.add_parser('doctor')
  a=sub.add_parser('install');a.add_argument('bundle',type=Path);a.add_argument('--backup-dir',type=Path,required=True);a.add_argument('--apply',action='store_true')
  a=sub.add_parser('resume-install');a.add_argument('bundle',type=Path);a.add_argument('--backup-dir',type=Path,required=True);a.add_argument('--apply',action='store_true')

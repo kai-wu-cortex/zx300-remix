@@ -1,19 +1,21 @@
 # Remix 1.3 · Windows 首装、升级与重装
 
+> **历史资料，仅供核对已有安装与事务。** 当前安装与更新请从远程 `main` 获取源码，遵循 [AI 调用规则](../AGENTS.md)和[源码安装指南](../Agent_Install_Gudie.md)。请勿按下文启动旧版安装或下载历史 Remix 包。
+
 **原厂首装尚未完成真机验证。请勿下载 v1.1 附件进行原厂首装。** 若播放器仍在更新，请保持连接，按[管理员只读检查说明](UPDATE_STALLED.md)核对原电脑记录。保留原 EXE 和全部事务，不能用 1.3 接续未完成的旧安装。
 
 **只适用于 Sony 2.02 的 NW-ZX300A（16 GB）。** 先核对机身型号和播放器系统信息。标准 NW-ZX300（包括 64 GB 版）、Walkman One、已装 0.5.7 和来源不明的固件不在本版支持范围内。请先阅读[原厂首装及异常处理](FACTORY_WINDOWS.md)。
 
-## 1. 下载并校验安装包
+## 1. 核对原安装包
 
-将 [ZX300-Remix-1.3-Sony-Windows.exe](https://github.com/kai-wu-cortex/zx300-remix/releases/download/v1.3/ZX300-Remix-1.3-Sony-Windows.exe) 和 [SHA256SUMS.txt](https://github.com/kai-wu-cortex/zx300-remix/releases/download/v1.3/SHA256SUMS.txt) 下载到同一个文件夹。在该文件夹打开 PowerShell，运行以下命令。
+将 `ZX300-Remix-1.3-Sony-Windows.exe` 和 `SHA256SUMS.txt` 的本地副本放到同一个文件夹。在该文件夹打开 PowerShell，运行以下命令。
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath '.\ZX300-Remix-1.3-Sony-Windows.exe' | Select-Object -ExpandProperty Hash
 Get-Content -LiteralPath '.\SHA256SUMS.txt'
 ```
 
-核对同名 EXE 的 64 个十六进制字符，忽略大小写。文件缺失或任何一位不符都请停止。社区安装器带有 Sony 原版更新组件、Python 和 ADB，外层 EXE 未获 Sony 签名。安装助手中的版本号为 `1.3.0`，Sony 基础固件仍为 `2.02`。有关蓝牙热点和下载续传的改动，见 [v1.3 发布说明](https://github.com/kai-wu-cortex/zx300-remix/releases/tag/v1.3)。
+核对同名 EXE 的 64 个十六进制字符，忽略大小写。文件缺失或任何一位不符都请停止。社区安装器带有 Sony 原版更新组件、Python 和 ADB，外层 EXE 未获 Sony 签名。安装助手中的版本号为 `1.3.0`，Sony 基础固件仍为 `2.02`。有关蓝牙热点和下载续传的改动，见 `v1.3 发布说明`。
 
 ## 2. 按播放器现状准备 USB
 
