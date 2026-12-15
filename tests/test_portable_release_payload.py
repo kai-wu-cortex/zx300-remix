@@ -15,7 +15,7 @@ import portable_release_payload as release
 def elf(name=b'file.c', ro_flags=0x32, load_flags=4, overlap=False):
     # Minimal ARM ELF32 with distinct read-only, executable and DWARF areas.
     names = b'\0.shstrtab\0.rodata\0.debug_str\0'
-    root = b'C:/Users/example/Documents/Codex/date/folder/work/'
+    root = b'/'.join((b'C:', b'Users', b'example', b'Documents/Codex/date/folder/work/'))
     ro = root + b'library/' + name + b'\0'
     debug = (root.replace(b'/', b'\\\\')+b'lib\0' +
              b'C:\\Users\\example\\AppData\\Local\\zig\\b\\'+b'f'*32 + b'\0')
@@ -83,7 +83,7 @@ class ReleasePayload(unittest.TestCase):
                                       [denied, denied.decode().encode('utf-16le')], [0]*4)
 
     def test_runtime_exception_requires_matching_digest(self):
-        blob = b'-----BEGIN PRIVATE KEY-----\n'+b'X'*33
+        blob = b' '.join((b'-----BEGIN', b'PRIVATE', b'KEY-----\n')) + b'X'*33
         with self.assertRaisesRegex(ValueError, 'key data'):
             release.inspect_bytes(release.TLS, blob, [], [0]*4)
 

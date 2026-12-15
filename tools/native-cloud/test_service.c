@@ -91,7 +91,14 @@ static void check_output_resume(void){
  assert(native.queue==queue&&!strcmp(native.stream_path,NCACHE "/stream-123-test.mp3")&&native.received==4096);
  native.jobs[0].pid=123;native_resume_output();assert(native.output_resume&&!native.waiting);native.jobs[0].pid=0;
  native_toggle();assert(native.paused);native_resume_output();assert(native.waiting&&!native.output_resume&&native.paused);
- int fds[2];assert(!pipe(fds));assert(native_prime_player(fds[1]));char commands[96]={0};assert(read(fds[0],commands,sizeof(commands)-1)>0);assert(!strcmp(commands,"seek 65432\npause 1\n"));close(fds[0]);close(fds[1]);
+ /* A resumed decoder starts a fresh pause generation. It must acknowledge
+  * pause before the service can release the audio wake lock. */
+ int fds[2];assert(!pipe(fds));assert(native_prime_player(fds[1]));close(fds[1]);
+ const char expected[]="seek 65432\npause 1\npause-confirm 1\n";
+ char commands[96]={0};
+ assert(read(fds[0],commands,sizeof(commands))==(ssize_t)sizeof(expected)-1);
+ assert(!memcmp(commands,expected,sizeof(expected)-1));
+ assert(read(fds[0],commands,sizeof(commands))==0);close(fds[0]);
  native_suspend_output();native.output_deadline=now()-1;native_resume_output();assert(!native.output_resume&&native.paused&&!native.waiting&&native.elapsed==65432);
  native.waiting=true;native_suspend_output();native_close();assert(!native.output_resume&&!native.waiting&&!native.active);native.elapsed=0;native.message[0]=0;
 }

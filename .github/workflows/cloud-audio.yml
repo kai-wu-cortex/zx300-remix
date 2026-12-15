@@ -4,15 +4,37 @@ on:
     paths: ['resources/sony-cloud/**', 'resources/astrapod/Sony*.qml',
             'tools/build_sony_cloud_script.py', 'tools/test_sony_cloud_init.py',
             'tests/sony_cloud_init.*', 'tests/test_sony_page_motion.py',
-            'tools/native-cloud/**', 'tools/music-plus/**', 'tools/zx300_launcher.c', 'tests/test_playback_runtime.py', 'tests/test_stream_power.py', 'tools/pan/**', 'tools/prepare_sony_session_bundle.py', 'tests/test_sony_session_bundle.py', 'tests/tst_sony_playback_session.qml', 'tests/test_pan*.py', 'tools/upgrade_session.py', 'tests/test_upgrade_session.py', 'tests/test_headphone_name.py', 'tests/test_cloud_quality.py', 'tests/test_cloud_artwork.py', 'tests/test_cloud_stream.py', 'tests/test_stream_ranges.py', 'tests/test_range_http.py', 'tests/test_cloud_resume.py', 'tests/test_cloud_publish.py', 'tests/test_flac_stream.py', 'tests/test_quality_cache.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
+            'tools/native-cloud/**', 'tools/build_native_cloud.sh', 'scripts/build_first_install_native.sh', 'tools/music-plus/**', 'tools/zx300_launcher.c', 'tests/test_playback_runtime.py', 'tests/test_stream_power.py', 'tools/pan/**', 'tools/prepare_sony_session_bundle.py', 'tests/test_sony_session_bundle.py', 'tests/tst_sony_playback_session.qml', 'tests/test_pan*.py', 'tools/upgrade_session.py', 'tests/test_upgrade_session.py', 'tests/test_headphone_name.py', 'tests/test_cloud_quality.py', 'tests/test_cloud_artwork.py', 'tests/test_cloud_stream.py', 'tests/test_stream_ranges.py', 'tests/test_range_http.py', 'tests/test_cloud_resume.py', 'tests/test_cloud_publish.py', 'tests/test_flac_stream.py', 'tests/test_quality_cache.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
   pull_request:
     paths: ['resources/sony-cloud/**', 'resources/astrapod/Sony*.qml',
             'tools/build_sony_cloud_script.py', 'tools/test_sony_cloud_init.py',
             'tests/sony_cloud_init.*', 'tests/test_sony_page_motion.py',
-            'tools/native-cloud/**', 'tools/music-plus/**', 'tools/zx300_launcher.c', 'tests/test_playback_runtime.py', 'tests/test_stream_power.py', 'tools/pan/**', 'tools/prepare_sony_session_bundle.py', 'tests/test_sony_session_bundle.py', 'tests/tst_sony_playback_session.qml', 'tests/test_pan*.py', 'tools/upgrade_session.py', 'tests/test_upgrade_session.py', 'tests/test_headphone_name.py', 'tests/test_cloud_quality.py', 'tests/test_cloud_artwork.py', 'tests/test_cloud_stream.py', 'tests/test_stream_ranges.py', 'tests/test_range_http.py', 'tests/test_cloud_resume.py', 'tests/test_cloud_publish.py', 'tests/test_flac_stream.py', 'tests/test_quality_cache.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
+            'tools/native-cloud/**', 'tools/build_native_cloud.sh', 'scripts/build_first_install_native.sh', 'tools/music-plus/**', 'tools/zx300_launcher.c', 'tests/test_playback_runtime.py', 'tests/test_stream_power.py', 'tools/pan/**', 'tools/prepare_sony_session_bundle.py', 'tests/test_sony_session_bundle.py', 'tests/tst_sony_playback_session.qml', 'tests/test_pan*.py', 'tools/upgrade_session.py', 'tests/test_upgrade_session.py', 'tests/test_headphone_name.py', 'tests/test_cloud_quality.py', 'tests/test_cloud_artwork.py', 'tests/test_cloud_stream.py', 'tests/test_stream_ranges.py', 'tests/test_range_http.py', 'tests/test_cloud_resume.py', 'tests/test_cloud_publish.py', 'tests/test_flac_stream.py', 'tests/test_quality_cache.py', 'scripts/prepare_audio_test_deps.py', '.github/workflows/cloud-audio.yml']
 permissions:
   contents: read
 jobs:
+  rust-lite:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exercise the opt-in Rust policy with the real C playback service
+        run: |
+          python3 scripts/prepare_audio_test_deps.py
+          src=tools/native-cloud/rust-lite
+          rustc --edition=2021 --test "$src/policy.rs" -o build/policy-test
+          build/policy-test
+          rustc --edition=2021 --crate-type staticlib -C panic=abort -C opt-level=s "$src/policy.rs" -o build/libpolicy.a
+          cc -std=c11 -O1 -UNDEBUG -DZX300_RUST_LITE -Ibuild/audio-test-deps \
+            tools/native-cloud/test_prefetch.c build/audio-test-deps/cJSON.c build/audio-test-deps/qrcodegen.c \
+            "$src/eh_abort.c" build/libpolicy.a -Wl,--gc-sections -ldl -lpthread -lm -lrt -o build/test-prefetch-lite
+          timeout 45s build/test-prefetch-lite
+      - name: Probe the ARM hard-float C and Rust interface under emulation
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y gcc-arm-linux-gnueabihf libc6-dev-armhf-cross qemu-user
+          rustup target add armv7-unknown-linux-gnueabihf
+          sh tools/native-cloud/rust-lite/build_arm.sh arm-linux-gnueabihf-gcc build/rust-lite
+          qemu-arm -cpu cortex-a7 -L /usr/arm-linux-gnueabihf build/rust-lite/smoke
   cloud-audio:
     # Keep the Qt 5/device-ABI test dependencies on a known available image.
     runs-on: ubuntu-24.04
