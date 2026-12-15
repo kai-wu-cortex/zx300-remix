@@ -35,8 +35,10 @@ def validate(files):
         raise ValueError('Payload exceeds capacity')
 
 
-def script(files, *, root='/', transaction, rollback=False, checkpoint=None):
+def script(files, *, root='/', transaction, rollback=False, checkpoint=None, busybox='/xbin/busybox'):
     validate(files)
+    if busybox not in ('/xbin/busybox', '/system/xbin/busybox'):
+        raise ValueError('Unsupported transaction runtime')
     for path in (root, transaction):
         if not isinstance(path, str) or not re.fullmatch(r'/[A-Za-z0-9_./-]*', path) or '..' in path:
             raise ValueError('Unsafe root')
@@ -47,7 +49,7 @@ def script(files, *, root='/', transaction, rollback=False, checkpoint=None):
         raise ValueError('Fault injection is restricted to isolated fixtures')
     identity = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
     suffix = '.rx-' + identity[:12]
-    out = ['#!/bin/sh', 'set -eu', 'umask 077', 'B=/xbin/busybox',
+    out = ['#!/bin/sh', 'set -eu', 'umask 077', 'B='+busybox,
            'TX='+transaction, 'ROOT='+root,
            'test -d "$TX"', 'test ! -L "$TX"',
            'test ! -L "$TX/engine.lock"', 'exec 9>"$TX/engine.lock"', '$B flock -n 9',

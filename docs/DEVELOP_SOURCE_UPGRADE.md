@@ -1,0 +1,26 @@
+# develop 的 1.3 源码增量验证
+
+此开发入口只接受有同一台电脑完整安装链、已通过核验的 portable 1.3.0。它只迁移一次。原厂首装、缺失回执、旧事务未结束、已迁移或降级的机器不能使用。正式安装仍按仓库根目录的安装指南执行。
+
+通过 ADB 传送从指定提交构建的四个文件，另生成独立的启动验收脚本和完整文件摘要表。保留 Sony 系统、Wampy、音乐、原 RX 及其确认记录。不使用 Sony EXE、UPG 或 recovery 刷写。升级需要正常重启一次。没有在真机上做物理断电试验。
+
+## 构建与准入
+
+使用干净且已同步的 develop 工作区。按 [构建说明](BUILD.md) 从同一提交构建带 Rust 的 launcher、cloud-player、cloud-music 和 sony-cloud-body.js。检查 ARM hard-float、动态库、glibc 上限、Rust 符号和 ABI 探针。不要混用其他版本的二进制。在本机构建目录保留 build.json，包含 source_commit 的 40 位 Git 提交号，以及以四个文件名为键、含 bytes 和 sha256 的构建结果。它用来发现构建后字节变化，不能独立证明代码来源。不得接受第三方自报的清单。
+
+电脑需要上次安装的本地记录和 ADB。只连一台播放器，关闭 USB 共享，退出应用，停止播放并保持供电。在仓库外为这次事务选择不存在的私有目录。下列示例只适用于明确选择跳过完整系统区域备份的设备所有者。六个被替换文件仍在电脑和设备两侧备份。未选择跳过时停止，此开发入口不执行整区备份。
+
+```text
+python -B installer/source_upgrade.py prepare --adb <adb> --work <private-dir> --build <build-dir> --commit <commit> --skip-system-backup
+python -B installer/source_upgrade.py apply --adb <adb> --work <private-dir>
+python -B installer/source_upgrade.py restart --adb <adb> --work <private-dir>
+python -B installer/source_upgrade.py verify --adb <adb> --work <private-dir>
+```
+
+每步只在前一步确认完成后继续。prepare 只读检查设备并在电脑创建备份。apply 取得更新锁，复核供电、接口、回执、空间、空闲和摘要，暂时移开 enabled 标记。文件事务在 /system 同一文件系统内备份和原子替换，回读验证并恢复只读及启动标记。restart 检查标记和当前开机 ID 后只发送一次正常重启。等 Sony 回到首页、ADB 和内置盘就绪，再执行 verify。需要独立的 ZXS-R1 回执、原 RX、全量文件、服务和新开机 ID 一致。另看 ZRAM_BOOT 和 /proc/swaps 判断交换区状态。
+
+## 中断与回退
+
+断线时保留所有记录，先检查设备状态和事务阶段。不要再提交、重复重启或重跑首装。电脑以 plan.json 记录增量和来源，originals/0 到 5 依次保存 cloud-music、cloud-player、界面脚本、启动器、原验收脚本和校验表。设备对应的旧件在 /system/vendor/rockbox-zx300/source-<id>/backup，私有记录在 /data/zx300-remix-source-<id>。中断后保留 enabled.saved 时避免启动混合版本。
+
+确认没有仍在运行的写入任务后，在相同源码提交、原事务目录和同一播放器上使用 rollback。只在原件及现状可核实时恢复，拒绝未知内容，保留历史证据。确认旧文件恢复后用 restart-old 和 verify-old 完成回退验收。三个子命令均使用相同的 --adb 和 --work。若只完成电脑备份或仍在预备阶段且没有写入，先核对现有记录，无需重启。
