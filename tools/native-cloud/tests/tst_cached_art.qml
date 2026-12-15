@@ -52,17 +52,18 @@ Item {
   function test_same_artwork_url_across_views(){
    var list=item("CloudRowArt0");tryCompare(list,"status",Image.Ready);
    var url=String(list.source),size=list.sourceSize.width;
-   verify(list.cache);compare(size,160);app.openFlow();
+   verify(list.cache);compare(size,128);compare(list.sourceSize.height,size);app.openFlow();
    var jacket=item("WaveArt0");verify(!!jacket);verify(jacket.cache);
    compare(String(jacket.source),url);verify(jacket.sourceSize.width>=200);
    verify(jacket.sourceSize.height>=200);tryCompare(jacket,"status",Image.Ready);
    compare(app.backgroundId,"");
    var mini=item("WaveMiniArt");verify(mini.cache);compare(mini.sourceSize.width,size);compare(String(mini.source),url);
    var w=item("WaveLibrary");w.showWall=true;
-   var tile=item("WaveTileArt0");verify(!!tile);verify(tile.cache);compare(tile.sourceSize.width,size);
+   // The five-lane wall still needs 800 / 5 pixels per tile in landscape.
+   var tile=item("WaveTileArt0");verify(!!tile);verify(tile.cache);compare(tile.sourceSize.width,160);
    tryCompare(tile,"status",Image.Ready);
    compare(tile.parent.color.a,0,"do not paint the placeholder behind a decoded cover");
-   compare(tile.sourceSize.height,size);compare(String(tile.source),url);
+   compare(tile.sourceSize.height,160);compare(String(tile.source),url);
    app.thumbnailVersions={"1":3};tryVerify(function(){return String(tile.source)!==url;});tryCompare(tile,"status",Image.Ready);
   }
   function test_landscape_detail_during_motion(){
