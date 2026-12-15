@@ -24,7 +24,7 @@ def _proof(*fields):
     return sha256(('\n'.join(fields) + '\n').encode('ascii')).hexdigest()
 
 
-def generate(ident, commit, previous, paths, boot_before, challenge):
+def generate(ident, commit, previous, paths, boot_before, challenge, sources=()):
     """Return ASCII shell code. The predecessor must be verified before use."""
     _hex(ident, 16)
     _hex(commit, 40)
@@ -56,8 +56,28 @@ def generate(ident, commit, previous, paths, boot_before, challenge):
         '$OLD/system-backup-policy': _proof(prior['policy']),
         '$TX/state': _proof('committed'),
     }
-    for index, path in enumerate(PATHS):
-        proofs['$TX/backup/%d' % index] = previous['files'][path]['sha256']
+    # Keep the original RX contract intact. Only the six before-images move
+    # forward. With no sources the 1.3 migration script stays byte-identical.
+    before = [previous['files'][path]['sha256'] for path in PATHS]
+    seen = {ident, old}
+    for link in sources:
+        source = _hex(link['id'], 16)
+        if source in seen or tuple(r['path'] for r in link['rows']) != PATHS:
+            raise ValueError('Unexpected source predecessor')
+        seen.add(source)
+        state = '/data/zx300-remix-source-' + source
+        tx = '/' + BASE + 'source-' + source
+        proofs[state + '/pending'] = _hex(link['pending'])
+        proofs[state + '/result'] = _hex(link['result'])
+        proofs[tx + '/state'] = _proof('committed')
+        proofs[tx + '/engine-id'] = _hex(link['engine'])
+        for index, row in enumerate(link['rows']):
+            if row['before'] != before[index]:
+                raise ValueError('Discontinuous source inventory')
+            proofs[tx + '/backup/%d' % index] = before[index]
+            before[index] = _hex(row['after'])
+    for index, digest in enumerate(before):
+        proofs['$TX/backup/%d' % index] = digest
     values = {
         'ID': ident, 'COMMIT': commit, 'CHALLENGE': challenge, 'OLD': old,
         'BOOT': boot, 'BEFORE': boot_before, 'MODEL': profile['model_id'],

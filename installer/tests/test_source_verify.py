@@ -112,6 +112,86 @@ class BootVerification(unittest.TestCase):
             with self.assertRaises(ValueError):
                 upgrade.retained_history(bad,sha(prefix),link)
 
+    def test_source_chain_requires_exact_history_across_rollback(self):
+        import source_upgrade as u
+        def append(raw, link):
+            folder = u.paths(link['id'])[1]
+            new = [folder, 'directory', link['pending']+'  '+folder+'/pending']
+            if 'result' in link:
+                new.append(link['result']+'  '+folder+'/result')
+            return b''.join(sorted(raw.splitlines(True)+[(s+'\n').encode() for s in new]))
+        baseline = b'/data/first\ndirectory\n'
+        rollback = dict(id='1'*16,pending='2'*64)
+        a = dict(id='3'*16,pending='4'*64,result='5'*64)
+        b = dict(id='6'*16,pending='7'*64,result='8'*64)
+        first = append(append(baseline,rollback),a)
+        a['history'] = sha(first)
+        both = append(first,b)
+        b['history'] = sha(both)
+        self.assertEqual(u.source_history(both,sha(baseline),[a,b],rollback),sha(both))
+        for bad in ([b,a], [b], [dict(a,history='9'*64),b], [a,dict(b,result=a['result'])]):
+            with self.assertRaises(ValueError):
+                u.source_history(both,sha(baseline),bad,rollback)
+        with self.assertRaises(ValueError):
+            u.source_history(both+b'unexpected\n',sha(baseline),[a,b],rollback)
+
+    def test_verified_source_plan_binds_backup_chain_and_commit(self):
+        import source_upgrade as u
+        arm=bytearray(64)
+        arm[:6]=b'\x7fELF\x01\x01'
+        arm[18]=40
+        arm[37]=4
+        blob=bytes(arm)
+        inputs=[blob,blob,b'ZX300NativeCloud.qml visibleArtRows',
+                blob+b'ZRAM_BOOT disabled-by-build RUST_LITE_PRESSURE']
+        meta=dict(id=ID,commit=COMMIT,challenge=CHALLENGE,boot=BEFORE,
+                  parent=sha(canonical(self.previous)),system_backup='explicit-skip')
+        assets,pending,rows=u.payload(self.previous,meta,inputs)
+        meta.update(rows=rows,pending=sha(pending))
+        with tempfile.TemporaryDirectory() as tmp:
+            work=Path(tmp).resolve()/'prior'
+            new=work.parent/'next'
+            (work/'new').mkdir(parents=True)
+            (work/'originals').mkdir()
+            proof=dict(source_commit=COMMIT)
+            for i,path in enumerate(sv.PATHS):
+                (work/'new'/str(i)).write_bytes(assets[path])
+                (work/'originals'/str(i)).write_bytes(self.old[path])
+                if i<4:
+                    proof[Path(path).name]=dict(bytes=len(inputs[i]),sha256=sha(inputs[i]))
+            plan=canonical(meta)
+            receipt=('ZXS-R1\n%s\n%s\n%s\n%s\n%s\n'%(ID,COMMIT,CHALLENGE,rows[-1]['after'],AFTER)).encode()
+            verified=dict(phase='verified',id=ID,parent=meta['parent'],source_commit=COMMIT,
+                          history='7'*64,installed=sha(plan),system_backup=meta['system_backup'])
+            request=canonical(dict(boot=BEFORE,engine=sha(b'engine')))
+            archive={'plan.json':plan,'build.json':canonical(proof),'pending':pending,
+                     'apply.sh':b'engine','apply-requested':request,'apply-reboot':request,
+                     'apply-checked':sha(plan).encode(),'apply-verified.json':canonical(verified),
+                     'result':receipt}
+            for name, content in archive.items():
+                (work/name).write_bytes(content)
+            links, rb=u.verified_parent(None,new,work.name,self.previous)
+            self.assertIsNone(rb)
+            args=dict(meta,id='9'*16,sources=links,boot=AFTER,challenge='a'*64)
+            _,_,changes=u.payload(self.previous,args,inputs)
+            for old,current in zip(rows,changes):
+                self.assertEqual(current['before'],old['after'])
+                self.assertEqual(current['before_size'],old['size'])
+            with self.assertRaises(ValueError):
+                u.payload(self.previous,args,inputs[:3]+[inputs[3]+b'/dev/block/zram0'])
+            for name in ('apply-checked','apply-reboot','apply.sh','result','originals/1','new/5'):
+                path=work/name
+                good=path.read_bytes()
+                path.write_bytes(good+b'x')
+                with self.assertRaises(ValueError):
+                    u.verified_parent(None,new,work.name,self.previous)
+                path.write_bytes(good)
+            (work/'rollback-requested').write_bytes(request)
+            with self.assertRaises(ValueError):
+                u.verified_parent(None,new,work.name,self.previous)
+            with self.assertRaises(ValueError):
+                u.verified_parent(None,new,'../prior',self.previous)
+
     def test_binds_original_receipts_and_files_without_rewriting_rx(self):
         before = deepcopy(self.previous)
         script = self.generate().decode('ascii')
@@ -154,6 +234,39 @@ class BootVerification(unittest.TestCase):
 
     @unittest.skipUnless(SH, 'requires a POSIX shell')
     def test_receipt_once_and_fail_closed(self):
+        self._check_boot_receipt()
+
+    @unittest.skipUnless(SH, 'requires a POSIX shell')
+    def test_receipt_after_verified_source(self):
+        ident = '7'*16
+        state = 'data/zx300-remix-source-'+ident+'/'
+        tx = sv.BASE+'source-'+ident+'/'
+        installed = dict(self.old)
+        records = {tx+'state': b'committed\n'}
+        for i, path in enumerate(sv.PATHS):
+            records[tx+'backup/'+str(i)] = self.old[path]
+            installed[path] += b'previous-source'
+        installed[sv.PATHS[-1]] = checks(installed)
+        rows = [dict(path=p, before=sha(self.old[p]), after=sha(installed[p])) for p in sv.PATHS]
+        fields = '\n'.join([ident, '8'*40, '9'*64, sha(installed[sv.PATHS[-1]])])+'\n'
+        records[state+'pending'] = ('ZXS1\n'+fields).encode()
+        records[state+'result'] = ('ZXS-R1\n'+fields+BEFORE+'\n').encode()
+        records[tx+'engine-id'] = (sha(canonical(rows))+'\n').encode()
+        link = dict(id=ident, rows=rows, pending=sha(records[state+'pending']),
+                    result=sha(records[state+'result']), engine=sha(records[tx+'engine-id']))
+        with self.assertRaises(ValueError):
+            self.generate(sources=[link, link])
+        bad = deepcopy(link)
+        bad['rows'][0]['before'] = sha(b'wrong predecessor')
+        with self.assertRaises(ValueError):
+            self.generate(sources=[bad])
+        self._check_boot_receipt([link], installed, records,
+                                 [state+'result', tx+'backup/3', tx+'engine-id', tx+'state'])
+
+    def _check_boot_receipt(self, sources=(), installed=None, records=None, damaged=()):
+        if installed is None:
+            installed = self.old
+        records = records or {}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             def put(path, data):
@@ -166,8 +279,10 @@ class BootVerification(unittest.TestCase):
             (root/RX/'backup').mkdir(parents=True)
             for path, raw in self.records().items():
                 put(path, raw)
+            for path, raw in records.items():
+                put(path, raw)
             for i, path in enumerate(sv.PATHS):
-                put(TX+'backup/'+str(i), self.old[path])
+                put(TX+'backup/'+str(i), installed[path])
             put(TX+'state', b'committed\n')
             put('emmc@bootimg', BOOT)
             put('tmp/zx300-launcher.pid', b'1234\n')
@@ -175,8 +290,8 @@ class BootVerification(unittest.TestCase):
             put('proc/mounts', b'/emmc@android /system ext4 ro,nodev 0 0\n/emmc@contents /contents vfat rw,nodev 0 0\n')
             boot = 'proc/sys/kernel/random/boot_id'
             put(boot, BEFORE.encode()+b'\n')
-            script = self.generate()
-            content = dict(self.old)
+            script = self.generate(sources=sources)
+            content = dict(installed)
             for path in sv.PATHS[:4]:
                 content[path] += b'updated'
             content[sv.PATHS[4]] = script
@@ -188,7 +303,8 @@ class BootVerification(unittest.TestCase):
             install_table(checks(content))
             # Redirect all device paths into this fixture. SHA checks remain real.
             body = script.decode().replace('B=/system/xbin/busybox', FIXTURE).replace('/bin/nvpflag', 'nvpflag')
-            for prefix in ('/proc/', '/tmp/', '/emmc@bootimg', '=/system/', '=/data/', '=/contents/'):
+            for prefix in ('/proc/', '/tmp/', '/emmc@bootimg', '=/system/', '=/data/', '=/contents/',
+                           'check "/system/', 'check "/data/'):
                 body = body.replace(prefix, prefix.replace('/', './', 1))
             body = body.replace('do regular "$path"', 'do regular ".$path"')
             put('run.sh', body.encode())
@@ -196,6 +312,12 @@ class BootVerification(unittest.TestCase):
             run(False)
             self.assertFalse(result.exists())
             put(boot, AFTER.encode()+b'\n')
+            for path in damaged:
+                with self.subTest(damaged=path):
+                    put(path, b'bad')
+                    run(False)
+                    self.assertFalse(result.exists())
+                    put(path, records[path])
             put(RX+'host-confirmed.txt', b'bad')
             run(False)
             put(RX+'host-confirmed.txt', self.records()[RX+'host-confirmed.txt'])
@@ -214,6 +336,8 @@ class BootVerification(unittest.TestCase):
             run(False)
             self.assertEqual(result.read_bytes(), expected)
             for path, raw in self.records().items():
+                self.assertEqual((root/path).read_bytes(), raw)
+            for path, raw in records.items():
                 self.assertEqual((root/path).read_bytes(), raw)
 
 

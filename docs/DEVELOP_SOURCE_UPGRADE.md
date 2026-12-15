@@ -1,6 +1,6 @@
 # develop 的 1.3 源码增量验证
 
-此开发入口只接受有同一台电脑完整安装链、已通过核验的 portable 1.3.0。它只迁移一次。原厂首装、缺失回执、旧事务未结束、已迁移或降级的机器不能使用。正式安装仍按仓库根目录的安装指南执行。
+此开发入口只接受从同一台电脑核验通过的 portable 1.3.0 迁移，或在这条安装链上接续已验收的源码版本。原厂首装、缺失回执、旧事务未结束或降级的机器不能使用。正式安装仍按仓库根目录的安装指南执行。
 
 通过 ADB 传送从指定提交构建的四个文件，另生成独立的启动验收脚本和完整文件摘要表。保留 Sony 系统、Wampy、音乐、原 RX 及其确认记录。不使用 Sony EXE、UPG 或 recovery 刷写。升级需要正常重启一次。没有在真机上做物理断电试验。
 
@@ -18,6 +18,16 @@ python -B installer/source_upgrade.py verify --adb <adb> --work <private-dir>
 ```
 
 每步只在前一步确认完成后继续。prepare 只读检查设备并在电脑创建备份。apply 取得更新锁，复核供电、接口、回执、空间、空闲和摘要，在写入前核对空闲启动器的路径、摘要和进程启动时间，正常退出启动器并暂时移开 enabled 标记。文件事务在 /system 同一文件系统内备份和原子替换，回读验证并恢复只读及启动标记。restart 检查标记和当前开机 ID 后只发送一次正常重启。等 Sony 回到首页、ADB 和内置盘就绪，再执行 verify。需要独立的 ZXS-R1 回执、原 RX、全量文件、服务和新开机 ID 一致。另看 ZRAM_BOOT 和 /proc/swaps 确认没有自动启用 zram。
+
+## 接续已验收的源码版本
+
+为下一笔事务指定一个不存在的同级目录。上次的完整目录和更早的同级记录必须留在原位。先核对 `apply-verified.json`、`result`、旧原件和设备状态。使用最新已验收的目录作为 `--after-verified`，不能与 `--after-rollback` 并用。
+
+```text
+python -B installer/source_upgrade.py prepare --adb <adb> --work <new-private-dir> --build <build-dir> --commit <commit> --after-verified <last-verified-dir> --skip-system-backup
+```
+
+此处仍以用户明确选择跳过整区备份为例。准备成功后，对新目录依次执行上面的 apply、restart、verify。接续时只接受已排除 zram 自启的 Rust 构建，保留已有的 `zram.disabled`。本地重新核对每一笔源码计划、原件、新件、重启请求和回执，核对每一步的历史摘要及最初的 RX 记录。设备端持锁复查旧事务与备份，并用上次验收的六个文件作为新的回退基准。最多允许 16 笔已验收的源码前序记录。出现额外目录、未验收的升级或新的回退时停止，保留现场。
 
 ## 中断与回退
 
