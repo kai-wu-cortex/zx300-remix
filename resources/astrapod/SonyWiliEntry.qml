@@ -211,7 +211,8 @@ Rectangle {
   Image {id:ring;x:-26;y:-12;width:115;height:88;source:entry.homeItem?entry.homeItem.function_icon_info["dac_icon_normal"]:"";smooth:false}
   Rectangle {anchors.fill:parent;radius:32;color:"transparent";border.color:"#aaaaaa";border.width:1;visible:ring.status!==Image.Ready;antialiasing:true}
   Rectangle {x:4;y:4;width:56;height:56;radius:28;color:"black";antialiasing:true}
-  Canvas {anchors.centerIn:parent;width:36;height:36;onPaint:{var c=getContext("2d");c.reset();c.strokeStyle="#cccccc";c.fillStyle="#cccccc";c.lineWidth=2;c.lineJoin="round";c.strokeRect(3,7,30,22);c.beginPath();c.moveTo(15,12);c.lineTo(24,18);c.lineTo(15,24);c.closePath();c.fill();}}
+  Canvas {anchors.centerIn:parent;width:36;height:36;onVisibleChanged:if(visible)requestPaint();onPaint:{if(!visible||!available||!entry.homeItem||!entry.scrollingPager||entry.parent!==entry.scrollingPager.contentItem)return;
+   var c=getContext("2d");if(!c)return;c.reset();c.strokeStyle="#cccccc";c.fillStyle="#cccccc";c.lineWidth=2;c.lineJoin="round";c.strokeRect(3,7,30,22);c.beginPath();c.moveTo(15,12);c.lineTo(24,18);c.lineTo(15,24);c.closePath();c.fill();}}
  }
  Text {x:84;width:entry.width-96;anchors.verticalCenter:parent.verticalCenter;text:"wiliwili";color:"#eeeeee";font.pixelSize:24}
  MouseArea {id:hit;objectName:"SonyWiliLibraryHit";anchors.fill:parent;enabled:!entry.busy;onClicked:entry.openApp()}

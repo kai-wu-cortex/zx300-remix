@@ -148,22 +148,7 @@ static bool power_write(bool hold,const char *key){
 #include "decoder_transport.h"
 #include "playback_recovery.h"
 static cJSON*native_song(void){return cJSON_GetArrayItem(native.queue,native.index);}
-static bool native_art_start(void){
- const char*id=nstr(native_song(),"id");
- if(!native.active||!native_id(id)||native.jobs[1].pid||native.art_attempts>=3||native.art_ready)return false;
-#ifdef NETEASE_KEEP_SONGS
- if(native_bluetooth()||media_writing(id,MEDIA_ART))return false;
- if(native.offline_only){
-  char net[64];native_line("/tmp/zx300-pan-r22/status",net,sizeof(net));
-  if(strcmp(net,"connected"))return false;
- }
-#endif
- if(native.art_retry_at && now()<native.art_retry_at)return false;
- native.art_attempts++;native.art_retry_at=0;native.art_last_attempt=now();
- bool ok=native_job_start(1,"art","ui-art",id,false);
- if(!ok)native.art_retry_at=now()+3000;
- return ok;
-}
+#include "playback_companions.h"
 /* Browsing artwork has its own single worker. It must not replace the current
  * song's art job, metadata result, lyric revision or playback queue. */
 static bool native_thumbnail(const char*id){
@@ -204,6 +189,10 @@ static void native_play(int index){
  bool reuse=*native.prefetch_id&&!strcmp(id,native.prefetch_id)&&!native.prefetch_failed&&prefetched!=-1&&
      (native.prefetch.pid>0||prefetched==1);
  native_cancel(&native.jobs[4].pid);
+#ifdef NETEASE_KEEP_SONGS
+ native_companion_reset();
+#endif
+ for(int i=1;i<=3;i++)native_cancel(&native.jobs[i].pid);
  native_stop_audio();native.index=index;native.elapsed=native.received=native.total=0;native.source_rate=native.source_bits=native.source_channels=native.output_bits=0;native.ended=false;native.liked=false;native.lrc[0]=0;native.lyric_revision++;
  native.message[0]=0;
  char cached[512];native.offline=(native.offline_only||native_bluetooth()||cache_matches(id,native_quality()))&&cache_ready(id,cached,sizeof(cached));
@@ -217,20 +206,14 @@ static void native_play(int index){
  }else{
   native_drop_prefetch();native.waiting=native_start_stream(&native.stream,native.stream_path,sizeof(native.stream_path),id,"stream");
  }
- native_cancel(&native.jobs[1].pid);native_cancel(&native.jobs[2].pid);
  native.art_attempts=0;native.art_ready=false;native.art_retry_at=0;
- native_cancel(&native.jobs[3].pid);
 #ifdef NETEASE_KEEP_SONGS
  native.art_ready=media_cover(id);native.art_revision++;
  if(media_lyrics(id,native.lrc,sizeof(native.lrc)))native.lyric_revision++;
  if(native.offline||native.offline_only||native_bluetooth()){
   native.art_attempts=3;
   if(native.offline&&(!native.art_ready||!*native.lrc))media_offer(id,MEDIA_PLAY);
- }else{
-  if(!native.art_ready)native_art_start();
-  if(!*native.lrc&&!media_writing(id,MEDIA_LRC))native_job_start(2,"lyrics","ui-lyrics",id,false);
-  native_lookup_like(id);
- }
+ }else if(native.waiting)native_companion_begin(id);
 #else
  if(native.offline||native.offline_only||native_bluetooth()){char file[512];snprintf(file,sizeof(file),NCACHE "/%s.jpg",id);native.art_ready=access(file,R_OK)==0;native.art_attempts=3;native.art_revision++;snprintf(file,sizeof(file),NCACHE "/%s.lrc",id);native_read(file,native.lrc,sizeof(native.lrc));native.lyric_revision++;}
  else {native_art_start();native_job_start(2,"lyrics","ui-lyrics",id,false);native_lookup_like(id);}
@@ -246,6 +229,7 @@ static void cache_prune_queue(void);
 #endif
 static void native_close(void){
 #ifdef NETEASE_KEEP_SONGS
+ native_companion_reset();
  batch_stop();
  media_stop(MEDIA_PLAY|MEDIA_BATCH);
 #endif
@@ -373,7 +357,12 @@ static void native_tick(void){
    if(!strcmp(j->kind,"login")||!strcmp(j->kind,"verify")){
     char *url=strchr(native.result,'\t');if(url){url++;url[strcspn(url,"\r\n")]=0;native_qr(url);}
    }
+#ifdef NETEASE_KEEP_SONGS
+   if(!strcmp(j->kind,"like")||!strcmp(j->kind,"unlike"))
+    native_companion_liked(j->arg,!strcmp(j->kind,"like"));
+#else
    if(!strcmp(j->arg,nstr(native_song(),"id"))){if(!strcmp(j->kind,"like"))native.liked=true;if(!strcmp(j->kind,"unlike"))native.liked=false;}
+#endif
   }else{
    if(!strcmp(j->kind,"audio-output")){native.output_resume=false;native.paused=true;native.decoder_error=true;}
    if(!strcmp(j->kind,"clear-cache"))native.clearing=false;
@@ -388,7 +377,10 @@ static void native_tick(void){
  if(native.art_retry_at&&now()>=native.art_retry_at)native_art_start();
  native_playback_tick();
 #ifdef NETEASE_KEEP_SONGS
- media_tick();
+ native_companion_tick();
+ /* Keep reaping an existing background worker, but don't start a second
+  * metadata transfer when an audio download completes mid-request. */
+ if(media.pid||(!native.jobs[1].pid&&!native.jobs[2].pid&&!native.jobs[3].pid))media_tick();
 #endif
 }
 static bool native_prefetch_due(unsigned elapsed,int duration){

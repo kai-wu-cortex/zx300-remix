@@ -2,47 +2,83 @@
  * Requires dr_flac types, available(), and monotonic clock_ms(). */
 #include "stream_ranges.h"
 struct flac_input {
- int fd;uint64_t pos,size,refill;const char*path;
+ int fd;uint64_t pos,size,refill,minimum;const char*path;
  int (*pump)(void*);void*context;void (*buffer_event)(void*,bool);
- bool failed,interrupted,buffering;
- uint64_t ready_from,ready_until;
+ bool failed,interrupted,buffering,timed_out;
+ uint64_t ready_from,ready_until,last_underrun;
 };
 static void flac_buffering(struct flac_input*i,bool value){
  if(i->buffering!=value){i->buffering=value;if(i->buffer_event)i->buffer_event(i->context,value);}
 }
-static int flac_wait(struct flac_input*i,uint64_t needed,bool verified){
- uint64_t deadline=clock_ms()+120000,target=needed;unsigned long previous=0;bool waiting=false;
+enum { FLAC_PAUSED=2, FLAC_SOFT_MS=3000, FLAC_STALL_MS=120000 };
+/* Prefer six seconds on a fast link. On a slower link allow a smaller
+ * contiguous reserve after three seconds, still enough to prime PCM4.
+ * Do not budget embedded art or padding as music. No PCM allocation here. */
+static void flac_set_lead(struct flac_input*i,uint64_t first,unsigned rate,uint64_t frames){
+ uint64_t bps=frames&&first<i->size?(i->size-first)*rate/frames:2*STREAM_BLOCK;
+ i->minimum=bps<STREAM_BLOCK?STREAM_BLOCK:bps>1048576?1048576:bps;
+ i->refill=bps*6;
+ if(i->refill<262144)i->refill=262144;
+ if(i->refill>4194304)i->refill=4194304;
+}
+static uint64_t flac_ahead(struct flac_input*i,uint64_t start,uint64_t n){
+ return n<i->size-start?start+n:i->size;
+}
+static int flac_wait_for(struct flac_input*i,uint64_t needed,bool verified,bool prime){
+ if(i->failed||i->interrupted)return 0; /* dr_flac can retry a short read */
+ if(i->pos>i->size||needed>i->size){i->failed=true;return 0;}
+ uint64_t started=clock_ms(),progress=started,next_poll=0,previous=0;
+ uint64_t target=prime?flac_ahead(i,i->pos,i->refill):needed,reserve=i->minimum;
+ if(target<needed)target=needed;
+ bool waiting=false;
  for(;;){
-  if(i->pump&&!i->pump(i->context)){i->interrupted=true;return 0;}
+  int action=i->pump?i->pump(i->context):1;
+  if(!action){i->interrupted=true;return 0;}
+  uint64_t now=clock_ms();
+  if(action==FLAC_PAUSED){started=progress=now;usleep(20000);continue;}
   /* Blocks only become visible after flush and are immutable during this
    * decoder's lifetime. Keep pumping controls and always verify final state. */
-  if(!verified&&!waiting&&i->pos>=i->ready_from&&needed<=i->ready_until&&needed<i->size){
+  if(!verified&&!waiting&&i->pos>=i->ready_from&&target<=i->ready_until&&target<i->size){
    flac_buffering(i,false);return 1;
   }
+  /* Pump pause/seek/stop at 20 ms, but avoid reopening three files this
+   * often when waiting for another 64 KiB publication over PAN. */
+  if(now<next_poll){usleep(20000);continue;}
   unsigned long received=0,total=0;int state=available(i->path,&received,&total);
-  if(state<0||total!=i->size||needed>total){i->failed=true;return 0;}
+  if(state<0||total!=i->size){i->failed=true;return 0;}
   struct stream_ranges map;int mapped=ranges_load(i->path,total,&map);
   if(mapped<0){i->failed=true;return 0;}
-  if(mapped&&!verified){
-   uint64_t end=ranges_end(&map,i->pos);
-   if(!waiting&&end<needed){target=needed+(i->refill<i->size-needed?i->refill:i->size-needed);waiting=true;}
-   if(end>=target){i->ready_from=i->pos;i->ready_until=end;flac_buffering(i,false);return 1;}
-   /* Request the first missing block in this read, not the file prefix. Reads
-    * stay small; the worker continues ahead on the same HTTPS connection. */
-   if(state==1||!ranges_request(i->path,total,end)){i->failed=true;return 0;}
-   if(end!=previous){previous=(unsigned long)end;deadline=clock_ms()+120000;}
-   if(clock_ms()>=deadline){i->failed=true;return 0;}
-   flac_buffering(i,true);usleep(20000);continue;
+  uint64_t end=mapped&&!verified?ranges_end(&map,i->pos):received;
+  if(!verified&&!prime&&!waiting&&i->refill&&end<needed){
+   target=flac_ahead(i,needed,i->refill);
+   /* A second gap within two preferred windows indicates sustained
+    * starvation. Re-open PCM4 less often, then relax after steady play. */
+   reserve=reserve>524288?1048576:reserve*2;
+   if(i->last_underrun&&i->pos>=i->last_underrun&&
+      i->pos-i->last_underrun<2*i->refill)reserve*=2;
+   i->last_underrun=i->pos;
   }
-  /* After an underrun, build a useful lead rather than resume every tiny read.
-   * This is a disk availability threshold, never an allocation of refill bytes. */
-  if(!verified&&!waiting&&received<needed){target=needed+(i->refill<i->size-needed?i->refill:i->size-needed);waiting=true;}
-  if(received>=target&&(!verified||state==1)){i->ready_from=0;i->ready_until=received;flac_buffering(i,false);return 1;}
-  if(state==1){i->failed=true;return 0;}
-  if(received!=previous){previous=received;deadline=clock_ms()+120000;}
-  if(clock_ms()>=deadline){i->failed=true;return 0;}
+  bool ready=end>=target;
+  /* Only relax the extra reserve. Never cross the first hole, a required
+   * read or the completion/checksum barrier, even when the timer expires. */
+  if(!verified&&i->refill&&reserve&&end>=needed&&now-started>=FLAC_SOFT_MS&&
+     end>=flac_ahead(i,i->pos,reserve))ready=true;
+  if(ready&&(!verified||state==1)){
+   i->ready_from=mapped?i->pos:0;i->ready_until=end;flac_buffering(i,false);return 1;
+  }
+  if(state==1||(mapped&&!verified&&!ranges_request(i->path,total,end))){i->failed=true;return 0;}
+  if(end>previous){previous=end;progress=now;}
+  if(now-progress>=FLAC_STALL_MS){i->timed_out=i->failed=true;return 0;}
+  waiting=true;next_poll=now+100;
   flac_buffering(i,true);usleep(20000);
  }
+}
+static int flac_wait(struct flac_input*i,uint64_t needed,bool verified){
+ return flac_wait_for(i,needed,verified,false);
+}
+static int flac_prime(struct flac_input*i){
+ i->last_underrun=0;
+ return flac_wait_for(i,i->pos+(i->pos<i->size),false,true);
 }
 static size_t flac_read(void*opaque,void*out,size_t n){
  struct flac_input*i=opaque;if(i->pos>i->size){i->failed=true;return 0;}

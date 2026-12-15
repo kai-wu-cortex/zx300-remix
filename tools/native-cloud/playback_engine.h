@@ -106,6 +106,7 @@ static void native_poll_decoder(void){
         }else native.pipe_error_at=0;
         return;
     }
+    bool timed_out=native.session.buffer_timeout;
     decoder_detach();
     if(decoder_mode_blocked||decoder_mode_lease.active){
         native.waiting=native.ended=native.output_resume=false;
@@ -121,6 +122,12 @@ static void native_poll_decoder(void){
         native_decoder_failure("有线音频停止响应，已停止播放并保留进度");
     }else if(native.jack_lost){
         native_decoder_failure("请插入耳机");
+    }else if(timed_out&&native.stream.pid>0&&!native.offline){
+        /* FLAC may exhaust its read deadline before the service watchdog.
+         * Reap the old producer before refreshing the URL. A bad checksum,
+         * a local file or a retired decoder never takes this branch. */
+        native_cancel(&native.stream.pid);
+        native_stream_failure("audio_download_timeout\ndownload_retryable=1");
     }else if(native.transport_lost&&native_wireless_audio()){
         native_reconnect_audio();
     }else if(p<0||!WIFEXITED(status)||WEXITSTATUS(status)||!native.ended||native.decoder_error||native.transport_lost){

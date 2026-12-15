@@ -21,7 +21,7 @@ enum {
 struct playback_session {
     char line[1024];
     size_t used;
-    bool discard, blocked, tracking;
+    bool discard, blocked, tracking, buffer_timeout;
     unsigned invalid, pending, values[3];
     uint64_t blocked_at, started, progress;
     unsigned elapsed, received;

@@ -23,8 +23,9 @@ Rectangle {
   Image {id:ring;x:-26;y:-12;width:115;height:88;source:entry.homeItem?entry.homeItem.function_icon_info["dac_icon_normal"]:"";smooth:false}
   Rectangle {anchors.fill:parent;radius:32;color:"transparent";border.color:"#aaaaaa";border.width:1;visible:ring.status!==Image.Ready;antialiasing:true}
   Rectangle {x:4;y:4;width:56;height:56;radius:28;color:"#000000";antialiasing:true}
-  Canvas {anchors.centerIn:parent;width:36;height:36;onPaint:{
-   var c=getContext("2d");c.reset();c.strokeStyle="#cccccc";c.fillStyle="#cccccc";c.lineWidth=2;c.lineCap="round";c.lineJoin="round";
+  Canvas {anchors.centerIn:parent;width:36;height:36;onVisibleChanged:if(visible)requestPaint();onPaint:{
+   if(!visible||!available||!entry.homeItem||entry.parent!==entry.homeItem)return;
+   var c=getContext("2d");if(!c)return;c.reset();c.strokeStyle="#cccccc";c.fillStyle="#cccccc";c.lineWidth=2;c.lineCap="round";c.lineJoin="round";
    c.beginPath();c.moveTo(13,27);c.lineTo(13,8);c.lineTo(29,4);c.lineTo(29,23);c.stroke();
    c.beginPath();c.moveTo(13,12);c.lineTo(29,8);c.stroke();
    c.save();c.translate(9,28);c.scale(1.3,.85);c.beginPath();c.arc(0,0,4,0,Math.PI*2);c.fill();c.restore();

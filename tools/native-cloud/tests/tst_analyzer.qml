@@ -11,10 +11,22 @@ Item {
  }
  Item {
   id:swipe
-  Item {Item {Item {property var item:playerPage}}}
+  Item {width:480;height:542
+   Item {id:grid;x:-480;y:-542;width:1440;height:1626
+    Item {property var item:playerPage}
+    Item {property var item:oldPage}
+   }
+  }
  }
  Item {
-  id:playerPage
+  id:oldPage;x:0;y:542
+  property bool is_activated:false
+  property int currently_playing_time:0
+  property int total_playback_time:100
+ }
+ Item {
+  id:playerPage;x:480;y:542
+  function initializeSpeAnaView(){}
   property bool is_activated:true
   property int currently_playing_time:123
   property int total_playback_time:250
@@ -195,6 +207,23 @@ Item {
    verify(!v.suspended);compare(v.sample.seq,162);
    checkRows(v,161,218);
   }
+  function test_canvas_lifetime(){
+   app.openAnalyzer(null);var v=panel(),water=findChild(v,"AnalyzerWaterfall");
+   tryCompare(water,"available",true);
+   var calls=0,probe={visible:true,available:true,parent:water.parent,
+    getContext:function(name){calls++;return name;}};
+   compare(v.context2d(probe),"2d");
+   probe.visible=false;verify(!v.context2d(probe));probe.visible=true;
+   probe.available=false;verify(!v.context2d(probe));probe.available=true;
+   probe.parent=scene;verify(!v.context2d(probe));
+   probe.parent=water.parent;v.visible=false;verify(!v.context2d(probe));v.visible=true;
+   compare(calls,1,"a late callback must not enter getContext");
+   for(var i=0;i<6;i++){
+    v.accept(dataPoint(i));v.switchTab(1);app.closeAnalyzer();
+    app.openAnalyzer(null);v=panel();wait(30);
+   }
+   v.accept(dataPoint(0));tryCompare(findChild(v,"AnalyzerWaterfall"),"lastRow",0);
+  }
   function checkRows(v,last,width){
    var canvas=findChild(v,"AnalyzerWaterfall");
    verify(!!canvas);compare(canvas.width,width);
@@ -247,6 +276,7 @@ Item {
    var action=findChild(scene,"SonyAnalysisAction");verify(action.visible);mouseClick(action,120,30);
    verify(!dialog.visible);bridge.refresh();verify(app.analysisOpen);verify(!app.visible);
    var v=panel();verify(v.visible);v.refresh();wait(80);
+   verify(v.canvasReady(findChild(v,"AnalyzerWaterfall")),"Sony loader is above the hidden app");
    compare(v.sample.mono.length,12);compare(v.sample.mono[0],1);compare(v.sample.mono[9],0);
    compare(v.value(0),"31");compare(v.value(1),"31");compare(v.value(2),"10");
    compare(v.value(3),"49");compare(v.details(0)[0],"曲目测试");compare(v.details(0)[1],"Hi-Res");
@@ -256,6 +286,20 @@ Item {
    v.switchTab(2);compare(v.value(0),"3");compare(v.value(1),"9");
    playerPage.output_device_connect=4;v.refresh();verify(!v.live);compare(v.route()[0],"BLUETOOTH");
    mouseClick(findChild(v,"AnalyzerBack"));verify(!app.analysisOpen);verify(!app.visible);
+  }
+  function test_sony_transition(){
+   app.visible=false;dialog.visible=true;bridge.refresh();verify(!!bridge.panel);
+   mouseClick(findChild(scene,"SonyAnalysisAction"),120,30);
+   verify(!dialog.visible);
+   // The old page stays active until Sony commits the new selection.
+   playerPage.x=960;oldPage.x=480;oldPage.is_activated=true;
+   bridge.refresh();verify(!app.analysisOpen);
+   oldPage.x=0;oldPage.is_activated=false;playerPage.x=480;
+   grid.x=-235;bridge.refresh();verify(!app.analysisOpen);
+   grid.x=-480;bridge.refresh();verify(app.analysisOpen);
+   playerPage.x=960;bridge.refresh();verify(!app.analysisOpen);
+   verify(!bridge.meter);verify(!bridge.meterPage);
+   playerPage.x=480;bridge.refresh();verify(!app.analysisOpen);
   }
  }
 }

@@ -67,6 +67,9 @@ class PlaybackRuntime(unittest.TestCase):
     def test_engine(self):
         self.run_native("playback_engine", cjson=True)
 
+    def test_companion_scheduling(self):
+        self.run_native("playback_companions")
+
     def test_launcher_key_ownership(self):
         self.run_native("zx300_launcher_keys")
 

@@ -356,6 +356,19 @@ int main(void){
     native.jobs[0].pid=0;
     check_pause_confirmation();
     check_mode_lease();
+    prepare();native_playback_tick();
+    incoming="{\"buffering\":true}\n{\"elapsed\":46000}\n{\"bufferTimeout\":true}\n";
+    native_playback_tick();assert(native.session.buffer_timeout);
+    finished=1;incoming="{\"ended\":true,\"error\":true}\n";native_playback_tick();
+    assert(!native.stream.pid&&!native.player&&!descriptors&&!native.session.buffer_timeout);
+    assert(native_phase()==PB_RECOVERING&&native.download_attempt==1&&native.start_seek==46000);
+    tick+=2100;finished=0;native_playback_tick();
+    assert(native.player==43&&!strcmp(command,"seek 46000\npause 0\n"));
+    incoming="{\"cacheError\":true}\n{\"ended\":true,\"error\":true}\n";finished=1;
+    native_playback_tick();assert(native_phase()==PB_FAILED&&!native.download_recovering);
+    prepare();native_playback_tick();
+    incoming="{\"bufferTimeout\":true}\n";native_stop_audio();native_playback_tick();
+    assert(!native.download_recovering&&!native.session.buffer_timeout);
     for(int i=0;i<10000;i++){
         prepare();native_playback_tick();assert(descriptors==2);
         native_suspend_output();assert(!descriptors&&native.output_resume);
