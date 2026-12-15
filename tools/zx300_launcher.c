@@ -21,7 +21,11 @@
 #include <unistd.h>
 #include "zx300_launcher_keys.h"
 #include "zx300_model.h"
+/* Lab probes only. Sony 2.02 has faulted inside zram_slot_free_notify
+ * during normal UI startup. Do not initialize swap in production builds. */
+#ifdef ZX300_LAB_ZRAM
 #include "native-cloud/zram_boot.h"
+#endif
 #define BASE "/system/vendor/rockbox-zx300"
 static volatile sig_atomic_t stopping, stop_sender;
 static void stop(int sig,siginfo_t *info,void *context) { (void)context;stop_sender=info?info->si_pid:0;stopping=sig; }
@@ -150,6 +154,7 @@ int main(void)
     setvbuf(stdout, NULL, _IOLBF, 0);
     struct sigaction sa={0};sa.sa_sigaction=stop;sa.sa_flags=SA_SIGINFO;sigemptyset(&sa.sa_mask);sigaction(SIGTERM,&sa,NULL);sigaction(SIGINT,&sa,NULL);
     signal(SIGPIPE, SIG_IGN); umask(077);
+#ifdef ZX300_LAB_ZRAM
     /* Run independently of Sony injection, before opening any sockets. */
     pid_t swap_child=fork();
     if(swap_child==0){
@@ -159,6 +164,9 @@ int main(void)
         _exit(0);
     }
     if(swap_child<0)perror("zram worker");
+#else
+    fprintf(stderr,"ZRAM_BOOT disabled-by-build\n");
+#endif
     mkdir(NROOT,0700); chmod(NROOT,0700);
     native_load_volume();
     int listener=cloud_listener();
@@ -166,10 +174,12 @@ int main(void)
     int fd = -1; struct launcher_keys keys={0}; pid_t child = 0;
     puts("ZX300 launcher ready: tap volume + - + - within 4 seconds; repeat to return");
     while (!stopping) {
+#ifdef ZX300_LAB_ZRAM
         if(swap_child>0){
             pid_t p=waitpid(swap_child,NULL,WNOHANG);
             if(p==swap_child || (p<0 && errno==ECHILD))swap_child=0;
         }
+#endif
         if(inject_child) {
             int status;pid_t p=waitpid(inject_child,&status,WNOHANG);
             if(p==inject_child){if(WIFEXITED(status)&&!WEXITSTATUS(status))injected=inject_target;inject_child=0;}

@@ -50,17 +50,13 @@ CI checks the results on the host and ARM/QEMU. Timing is informational.
 
 ## Swap at startup
 
-Both configurations run the same independent, model-checked launcher worker.
-It only initializes the unused `/dev/block/zram0` when its device number
-matches sysfs, its holders directory is empty and no swap is active.
-The worker checks the kernel's configuration before formatting and reads
-`/proc/swaps` after enabling. It never resets or disables swap. The 512 MiB
-capacity is logical, backed by compressed RAM. No storage partition is used.
-The pressure policy continues to count physical memory only. Check
-`ZRAM_BOOT` in the launcher log. A failure is nonfatal and leaves the device
-alone for the rest of that boot if it has already been configured. Create
-`/data/rockbox-zx300/zram.disabled` to opt out on future boots. Removing
-that marker enables the next boot attempt. Neither action changes live swap.
+Both production configurations leave swap untouched. A Sony 2.02 player
+reported scheduling while atomic in `zram_slot_free_notify` and a nested
+panic during boot. The isolated zram fixture remains for research. It
+covers ownership and state transitions only, not the kernel fault. The
+normal build never compiles the initialization worker. Previously installed
+experimental launchers honor `/data/rockbox-zx300/zram.disabled` on restart.
+Keep the marker in place. Rust memory policy never adds swap to available RAM.
 
 ## Host integration test
 

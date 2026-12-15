@@ -37,15 +37,15 @@ wiliwili 在建立 sysroot 后使用 tools/wiliwili-zx300/configure.sh，再 `cm
 
 最新显示包装程序必须指向 `libzx300_display_r7.so`，不能用旧的 r3/r5 库名搭配新 controller。build-display.sh 已明确这个编译宏。
 
-## 默认启用 Rust-Lite 和 zram
+## 默认启用 Rust-Lite，关闭 zram 自启
 
 `tools/build_native_cloud.sh` 和 `scripts/build_first_install_native.sh` 默认启用 [Rust 内存压力检测、缓存调度和 BPM 计算](../tools/native-cloud/rust-lite/README.md)。设置 `ZX300_RUST_LITE=0` 可显式构建 C 对照版。两套配置请分别使用空输出目录。启用时需要 Rust 的 `armv7-unknown-linux-gnueabihf` 目标及 GNU readelf。任一检查失败都要停止构建。
 
-新版启动器随 Remix 启动时尝试启用 512 MiB zram。两种构建都先核对机型、内核设备号、空闲状态和既有交换区。已配置的设备保持原状。失败只记录在 `/data/rockbox-zx300/launcher.log` 的 `ZRAM_BOOT` 行。检查 `/proc/swaps` 确认实际状态。zram 使用压缩内存，容量不计入可供预取的物理内存，不占音乐存储空间。
+Rust 策略在内存紧张时暂停后台复制，优先保留当前播放。仅在当前曲目完整、文件小于 48 MiB 且接近结尾时预取下一首，大文件切换时可能多等几秒。
 
-若需关闭自动启用，在播放器创建空文件 `/data/rockbox-zx300/zram.disabled`，下次正常启动生效。移除此标记后下次启动恢复尝试。请保留现有安装回执和文件清单，按相容升级流程部署整套构建，不能直接替换已登记的启动器。
+NW-ZX300A 的 Sony 2.02 内核在释放 zram 交换页时出现过 `zram_slot_free_notify`、`scheduling while atomic` 和一次内核崩溃。默认构建不启动 zram，也不修改已有交换区。可在启动器日志中看到 `ZRAM_BOOT disabled-by-build`。Rust 的内存调度和 BPM 运算可独立运行。
 
-该策略在内存紧张时暂缓后台复制并取消未完成的预取。当前歌曲完成且小于 48 MiB 才会预取下一首，大文件可能增加切歌等待。此选项不改动设备的 swap 配置。
+此前已安装实验版的设备可保留 `/data/rockbox-zx300/zram.disabled`，正常重启后核对 `ZRAM_BOOT disabled` 和 `/proc/swaps`。不要在内存紧张时强行换出或重置 zram。
 
 ## 厂商依赖与首次安装
 

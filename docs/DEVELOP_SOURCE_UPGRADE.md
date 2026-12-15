@@ -17,7 +17,7 @@ python -B installer/source_upgrade.py restart --adb <adb> --work <private-dir>
 python -B installer/source_upgrade.py verify --adb <adb> --work <private-dir>
 ```
 
-每步只在前一步确认完成后继续。prepare 只读检查设备并在电脑创建备份。apply 取得更新锁，复核供电、接口、回执、空间、空闲和摘要，在写入前核对空闲启动器的路径、摘要和进程启动时间，正常退出启动器并暂时移开 enabled 标记。文件事务在 /system 同一文件系统内备份和原子替换，回读验证并恢复只读及启动标记。restart 检查标记和当前开机 ID 后只发送一次正常重启。等 Sony 回到首页、ADB 和内置盘就绪，再执行 verify。需要独立的 ZXS-R1 回执、原 RX、全量文件、服务和新开机 ID 一致。另看 ZRAM_BOOT 和 /proc/swaps 判断交换区状态。
+每步只在前一步确认完成后继续。prepare 只读检查设备并在电脑创建备份。apply 取得更新锁，复核供电、接口、回执、空间、空闲和摘要，在写入前核对空闲启动器的路径、摘要和进程启动时间，正常退出启动器并暂时移开 enabled 标记。文件事务在 /system 同一文件系统内备份和原子替换，回读验证并恢复只读及启动标记。restart 检查标记和当前开机 ID 后只发送一次正常重启。等 Sony 回到首页、ADB 和内置盘就绪，再执行 verify。需要独立的 ZXS-R1 回执、原 RX、全量文件、服务和新开机 ID 一致。另看 ZRAM_BOOT 和 /proc/swaps 确认没有自动启用 zram。
 
 ## 中断与回退
 
