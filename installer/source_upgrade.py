@@ -91,7 +91,14 @@ def source_checks(sources):
         lines = ['test -d '+p+'\ntest ! -L '+p for p in (state,tx,tx+'/backup')]
         lines += ['test ! -e '+state+'/enabled.saved','test ! -L '+state+'/enabled.saved']
         for path, digest in checks:
-            lines += ['test -f '+path, 'test ! -L '+path, hash_guard(path,digest)]
+            # Legacy adb rejects a 4 KiB shell request. Leave room for the
+            # transport and Player.raw wrapper. Split only BETWEEN files.
+            # identity() rejoins with LF, preserving pinned engine bytes.
+            item = ['test -f '+path, 'test ! -L '+path, hash_guard(path,digest)]
+            if len('\n'.join(lines + item).encode('ascii')) > 3600:
+                yield '\n'.join(lines)
+                lines = []
+            lines.extend(item)
         yield '\n'.join(lines)
 
 

@@ -72,6 +72,22 @@ class BootVerification(unittest.TestCase):
         link = dict(id='8'*16,rows=rows,pending='6'*64,result='4'*64,engine='3'*64)
         self.assertEqual(sha(self.generate(sources=[link])), '27f89d5939615a58a66f439b5f819497aadf3a387b58c2fd3997c6dc3800721a')
 
+    def test_eight_item_history_fits_legacy_adb_and_fails_closed(self):
+        import source_upgrade as u
+        link=dict(id='8'*16, pending='6'*64, result='4'*64, engine='3'*64,
+                  rows=[dict(before=sha(p.encode())) for p in sv.PAN_PATHS])
+        batches=list(u.source_checks([link]))
+        self.assertGreater(len('\n'.join(batches)), 4096)
+        self.assertTrue(all(len(s.encode('ascii')) <= 3600 for s in batches))
+        self.assertEqual(sum(s.count('sha256sum ') for s in batches),12)
+        for row in link['rows']:
+            self.assertEqual('\n'.join(batches).count(row['before']),1)
+        d=Mock()
+        d.shell.side_effect=[None]*(len(batches)-1)+[ValueError('last backup')]
+        with self.assertRaisesRegex(ValueError,'last backup'):
+            u.link_proof(d,self.previous,dict(id=ID,sources=[link]))
+        d.raw.assert_not_called()
+
     def test_pan_requires_explicit_verified_source_and_idle(self):
         import source_upgrade as u
         self.pan_inventory()
