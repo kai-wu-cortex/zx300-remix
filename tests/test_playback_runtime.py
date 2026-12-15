@@ -64,6 +64,9 @@ class PlaybackRuntime(unittest.TestCase):
     def test_session(self):
         self.run_native("playback_session")
 
+    def test_playback_companions(self):
+        self.run_native("playback_companions")
+
     def test_engine(self):
         self.run_native("playback_engine", cjson=True)
 

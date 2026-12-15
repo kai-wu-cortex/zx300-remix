@@ -89,7 +89,7 @@ static cJSON*native_state(void){
  cJSON_AddNumberToObject(j,"revision",native.revision);cJSON_AddStringToObject(j,"kind",native.kind);cJSON_AddStringToObject(j,"result",native.result);
  cJSON_AddNumberToObject(j,"qrSize",native.qr_size);cJSON_AddStringToObject(j,"qrBits",native.qr_size?native.qr_bits:"");
  cJSON_AddNumberToObject(j,"volumeRevision",native.volume_revision);
- bool loading_art=native.jobs[1].pid||native.art_retry_at||media_waiting(nstr(native_song(),"id"),MEDIA_ART);
+ bool loading_art=native.jobs[1].pid||native.art_retry_at||native_companion_art_pending()||media_waiting(nstr(native_song(),"id"),MEDIA_ART);
  cJSON_AddStringToObject(j,"artState",native.art_ready?"ready":loading_art?"loading":"failed");
  cJSON_AddNumberToObject(j,"artRevision",native.art_revision);cJSON_AddNumberToObject(j,"lyricRevision",native.lyric_revision);cJSON_AddStringToObject(j,"lyrics",native.lrc);
  cJSON *p=cJSON_AddObjectToObject(j,"player");cJSON *song=native_song();if(song)cJSON_AddItemToObject(p,"song",cJSON_Duplicate(song,true));

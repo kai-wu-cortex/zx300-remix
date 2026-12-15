@@ -28,6 +28,11 @@ int main(void){
  pid_t producer=fork();assert(producer>=0);if(!producer){for(;;)pause();}
  native.prefetch.pid=producer;native.prefetch_failed=false;
  native_play(1);assert(native.stream.pid==producer&&native.waiting&&kill(producer,0)==0);assert(!strcmp(native.stream_path,next));
+ /* Even a prefetched stream must not start competing API workers before
+  * initial playback, including a cover retry sent by the UI during handoff. */
+ assert(native_companion_art_pending());
+ assert(!native_art_start());native_companion_tick();
+ for(int i=1;i<=3;i++)assert(!native.jobs[i].pid);
  native_close();reset_offline();assert(kill(producer,0)<0&&errno==ESRCH);assert(access(next,F_OK)!=0);cJSON_Delete(native.queue);native.queue=NULL;
  /* A failed sidecar cannot be promoted even before its producer exits. */
  native.queue=cJSON_Parse("[{\"id\":\"123\"},{\"id\":\"456\"}]");native.index=0;native.active=true;

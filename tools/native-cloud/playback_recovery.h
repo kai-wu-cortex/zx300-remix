@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT. Recovery preserves the current song and its
  * playback position. Only a full stop discards the stream and retry budget. */
 static void native_stop_audio(void){
+ native.start=(struct stream_start){0};
  native.download_recovering=false;native.download_retry_at=native.download_deadline=0;native.download_attempt=0;
  native.output_resume=false;native.start_seek=0;native.transport_lost=false;native.reconnect_deadline=native.reconnect_after=0;native.reconnect_attempt=0;
  native_save_audio(native.stream_path,native_song(),0);

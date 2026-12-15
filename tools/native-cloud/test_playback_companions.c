@@ -1,0 +1,83 @@
+/* SPDX-License-Identifier: MIT. Simulate only the network and child boundary. */
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#define NETEASE_KEEP_SONGS 1
+#define MEDIA_ART 1
+struct job {int pid;char arg[20];};
+static struct {
+    bool active,art_ready,offline,offline_only,waiting,buffering,download_recovering;
+    bool output_resume,stream_failed,clearing,ended,liked;
+    unsigned elapsed,total,received,art_attempts;
+    uint64_t art_retry_at,art_last_attempt;
+    int player;
+    char lrc[20];
+    struct job jobs[5],stream,prefetch;
+} native;
+static struct {int pid;unsigned count;} media;
+static const char *track="123";
+static int duration=200000;
+static uint64_t now(void){return 1000;}
+static const char *native_song(void){return track;}
+static const char *nstr(const char *song,const char *key){assert(!strcmp(key,"id"));return song;}
+static int nint(const char *song,const char *key){assert(song&&!strcmp(key,"duration"));return duration;}
+static bool native_id(const char *id){return *id&&strlen(id)<=18&&strspn(id,"0123456789")==strlen(id);}
+static bool native_bluetooth(void){return false;}
+static bool media_writing(const char *id,int part){(void)id;(void)part;return media.pid!=0;}
+static void native_line(const char *file,char *s,size_t n){(void)file;snprintf(s,n,"connected");}
+static void native_cancel(int *pid){*pid=0;}
+static bool native_job_start(int slot,const char *kind,const char *verb,const char *id,bool network){
+    assert(!network&&kind&&verb&&!strcmp(id,track)&&!native.jobs[slot].pid);
+    native.jobs[slot].pid=slot;
+    snprintf(native.jobs[slot].arg,sizeof(native.jobs[slot].arg),"%s",id);
+    return true;
+}
+static void native_lookup_like(const char *id){native_job_start(3,"liked","ui-liked",id,false);}
+#include "playback_companions.h"
+static void idle(void){for(int i=1;i<=3;i++)assert(!native.jobs[i].pid);}
+int main(void){
+    native.active=true;native.waiting=true;native.stream.pid=7;
+    /* A UI art retry must not race the first audio URL or the initial fill. */
+    native_art_start();idle();
+    native_companion_begin(track);native_companion_tick();idle();
+    assert(native_companion_art_pending());
+    native.player=10;native.waiting=false;native.total=8000000;native.received=65536;
+    native_companion_tick();idle();
+    /* 320 kbps, ten seconds of contiguous lead. An in-progress media writer,
+     * underrun, reconnect, next-track prefetch or another command wins. */
+    native.received=400000;
+    media.pid=8;native_companion_tick();idle();media.pid=0;
+    native.buffering=true;native_companion_tick();idle();native.buffering=false;
+    native.download_recovering=true;native_companion_tick();idle();native.download_recovering=false;
+    native.prefetch.pid=11;native_companion_tick();idle();native.prefetch.pid=0;
+    native.jobs[0].pid=4;native_companion_tick();idle();native.jobs[0].pid=0;
+    native_companion_tick();native_companion_tick();
+    assert(native.jobs[1].pid&&!native.jobs[2].pid&&!native.jobs[3].pid);
+    native.jobs[1].pid=0;native.art_ready=true;
+    /* After a seek a sparse file's nominal length is not usable lead. */
+    native.elapsed=70000;native_companion_tick();idle();
+    native.received=3200000;native_companion_tick();native_companion_tick();
+    assert(!native.jobs[1].pid&&native.jobs[2].pid&&!native.jobs[3].pid);
+    native.jobs[2].pid=0;native_companion_tick();assert(native.jobs[3].pid);
+    native_companion_liked("456",true);assert(!native.liked&&native.jobs[3].pid);
+    native_companion_liked("123",true);assert(native.liked);idle();
+    native_companion_tick();idle();
+    /* The manual result must also supersede an unstarted lookup. Cached
+     * companions are never fetched again. */
+    strcpy(native.lrc,"cached");native_companion_begin(track);
+    native_companion_liked(track,false);native_companion_tick();assert(!native.liked);idle();
+    /* Replacing a queue cannot apply the old deferred work to another ID. */
+    native.art_ready=false;native_companion_begin(track);
+    track="456";native_companion_tick();idle();assert(!native_companion_art_pending());
+    /* Unknown duration waits for the producer before sharing bandwidth. */
+    duration=0;native_companion_begin(track);native_companion_tick();idle();
+    native.received=native.total;native.stream.pid=0;native_companion_tick();
+    assert(native.jobs[1].pid&&!strcmp(native.jobs[1].arg,track));
+    native.jobs[1].pid=0;native.art_ready=true;native_companion_tick();
+    assert(native.jobs[3].pid&&!native.jobs[2].pid);
+    native.jobs[3].pid=0;native_companion_tick();idle();
+    puts("audio priority, serial metadata, sparse seeks and manual likes passed");
+    return 0;
+}

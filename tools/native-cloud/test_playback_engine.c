@@ -30,6 +30,7 @@
 static uint64_t tick;
 static unsigned descriptors, advances, reconnects;
 static int fault, pipes, finished, worker_done, missing, tampered, sink_blocked;
+static unsigned published,stream_length;
 static const char *incoming;
 static bool pan, online;
 static char command[128];
@@ -64,6 +65,7 @@ static bool native_start_stream(struct native_job *j,char *path,size_t n,const c
 }
 static int native_stream_progress(const char *p,unsigned *a,unsigned *b){
     (void)p;*a=worker_done==1?100000:65536;*b=100000;
+    if(stream_length){*a=published;*b=stream_length;}
     return missing?-2:(worker_done==1?1:0);
 }
 static pid_t native_poll_child(pid_t p,int *status){
@@ -144,6 +146,35 @@ static void prepare(void){
     native.elapsed=native.start_seek=42000;
     strcpy(native.stream_path,NCACHE "/stream-7-42.mp3");
     strcpy(native.stream.out,"current");native.stream.pid=42;
+}
+static void check_slow_start(void){
+    /* 240 s at 1 Mbit/s on a 25 kB/s PAN. Only the contiguous prefix
+     * advances, in 64 KiB publications, even if the file is preallocated. */
+    prepare();native.elapsed=native.start_seek=0;
+    cJSON *song=native_song();cJSON_AddNumberToObject(song,"duration",240000);
+    stream_length=30000000;published=0;native_playback_tick();
+    for(unsigned sec=1;sec<=1200&&!native.player;sec++){
+        tick+=1000;published=sec*25000/65536*65536;
+        native_playback_tick();
+        assert(native.stream.pid==42&&!native.download_recovering);
+        if(sec<960)assert(native.waiting&&!native.player);
+    }
+    assert(native.player&&published<stream_length);
+    prepare();native.elapsed=native.start_seek=0;published=0;native_playback_tick();
+    tick+=3000;published=65536;native_playback_tick();
+    assert(native.waiting&&!native.player);
+    tick+=PB_START_TIMEOUT;native_playback_tick();
+    assert(native.download_recovering&&!native.player);
+    prepare();native.elapsed=native.start_seek=0;published=0;native_playback_tick();
+    for(unsigned sec=1;sec<=6&&!native.player;sec++){
+        tick+=1000;published=sec*200000/65536*65536;native_playback_tick();
+    }
+    assert(native.player);
+    prepare();native.elapsed=native.start_seek=0;published=65536;native_playback_tick();
+    assert(native.waiting&&!native.player);
+    native.start_seek=native.elapsed=60000;native_playback_tick();
+    assert(native.player);
+    stream_length=published=0;cJSON_DeleteItemFromObject(song,"duration");
 }
 static void check_pcm_power(void){
     const char *report="{\"pcmBufferMs\":240,\"pcmXruns\":2,\"pcmSuspends\":1,\"pcmLatency\":1}\n";
@@ -281,6 +312,7 @@ static void check_mode_lease(void){
 }
 int main(void){
     native.queue=cJSON_Parse("[{\"id\":\"7\"},{\"id\":\"8\"}]");assert(native.queue);
+    check_slow_start();
     check_pcm_power();
     prepare();native_playback_tick();
     incoming="{\"pcm4Open\":true,\"idleBefore\":1}\n";native_playback_tick();

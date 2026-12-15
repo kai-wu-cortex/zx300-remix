@@ -21,7 +21,7 @@ enum {
 struct playback_session {
     char line[1024];
     size_t used;
-    bool discard, blocked, tracking;
+    bool discard, blocked, tracking, prebuffer;
     unsigned invalid, pending, values[3];
     uint64_t blocked_at, started, progress;
     unsigned elapsed, received;
@@ -93,7 +93,8 @@ static inline bool playback_stalled(struct playback_session *s,uint64_t t,enum p
     if(elapsed!=s->elapsed||(phase!=PB_PLAYING&&received>s->received))s->progress=t;
     s->elapsed=elapsed;s->received=received;s->tracked=phase;
     if(phase==PB_STARTING)
-        return t-s->progress>=PB_START_TIMEOUT||t-s->started>=PB_START_LIMIT;
+        return t-s->progress>=PB_START_TIMEOUT||
+               t-s->started>=(s->prebuffer?6u*60*60*1000:PB_START_LIMIT);
     return t-s->progress>=(phase==PB_BUFFERING?PB_BUFFER_TIMEOUT:PB_OUTPUT_TIMEOUT);
 }
 #endif

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT. Private service state, one owner per process. */
 #include "playback_session.h"
+#include "stream_start.h"
 struct native_job {pid_t pid;char kind[24],arg[300],out[160],err[160];};
 static struct playback_service_state {
  bool output_resume,transport_lost;uint64_t output_deadline,reconnect_deadline,reconnect_after;unsigned start_seek,reconnect_attempt,reconnect_position;
@@ -9,6 +10,7 @@ static struct playback_service_state {
  char thumb_id[24];unsigned thumb_revision;uint64_t thumb_started;
  char prefetch_path[512],prefetch_id[24],prefetch_cached_id[24];unsigned prefetch_received,prefetch_total;int prefetch_status;bool prefetch_failed;pid_t player;int player_in,player_out,volume,index;
  struct playback_session session;
+ struct stream_start start;
  bool announced,decoder_error;
  uint64_t pipe_error_at;
  unsigned pause_generation;uint64_t pause_deadline;

@@ -63,7 +63,7 @@ static bool native_announced(void){
 }
 static void native_try_decoder(int progress){
     struct stat st;
-    bool ready=progress>=0&&(native.stream.pid||progress==1)&&native_announced();
+    bool ready=progress>=0&&native.received&&(native.stream.pid||progress==1)&&native_announced();
 #ifdef NETEASE_MUSIC_ROOT
     if(ready&&native.offline){
         int fd=library_open(native.stream_path);
@@ -135,11 +135,21 @@ static void native_playback_tick(void){
     native_resume_output();
     native_download_recovery_tick();
     int progress=native_stream_progress(native.stream_path,&native.received,&native.total);
-    if(native.waiting)native_try_decoder(progress);
+    native.start.holding=false;
+    if(!native.offline&&native.stream.pid>0&&progress==0&&native.total){
+        stream_measure(&native.start,now(),native.received);
+        if(native.waiting&&!native.start_seek&&!native.elapsed&&native.received&&native_announced()){
+            native.announced=true;
+            native.start.holding=stream_hold(&native.start,native.received,native.total,
+                                              nint(native_song(),"duration"));
+        }
+    }
+    if(native.waiting&&!native.start.holding)native_try_decoder(progress);
     native_poll_decoder();
     if(native.player>0&&native.paused&&native.pause_deadline&&now()>=native.pause_deadline)
         native_decoder_failure("暂停未能完成，已停止音频通道并保留进度");
     enum playback_phase phase=native_phase();
+    native.session.prebuffer=native.start.holding;
     if(playback_stalled(&native.session,now(),phase,native.elapsed,native.received)){
         if((phase==PB_STARTING||phase==PB_BUFFERING)&&native.stream.pid>0){
             native_cancel(&native.stream.pid);
