@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: MIT. Shared by the launcher and ARM smoke test. */
+#ifndef ZX300_RUST_LITE_POLICY_H
+#define ZX300_RUST_LITE_POLICY_H
+#include <stddef.h>
+#include <stdint.h>
+
+#define ZX_PRESSURE_LOW 1u
+#define ZX_PRESSURE_UNKNOWN 32u
+#define ZX_LARGE_TRACK_BYTES (48u * 1024u * 1024u)
+
+uint32_t zx_rust_pressure(const unsigned char *data, size_t length, uint32_t previous);
+/* Zero admits the prefetch. Sizes are bytes, times are milliseconds. */
+uint32_t zx_rust_prefetch(uint32_t pressure, uint32_t total, uint32_t received,
+                          int32_t status, uint32_t elapsed, int32_t duration, uint32_t busy);
+#endif

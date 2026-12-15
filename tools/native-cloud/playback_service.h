@@ -2,6 +2,9 @@
  * Each app supplies its own storage roots and like lookup before use. */
 #include "cache.h"
 #include "playback_state.h"
+#ifdef ZX300_RUST_LITE
+#include "rust-lite/pressure.h"
+#endif
 static void native_lookup_like(const char *id);
 #ifndef AUDIO_HOLD
 #define AUDIO_HOLD "/data/rockbox-zx300/network/sony-audio"
@@ -120,7 +123,16 @@ static void native_save_tick(void){
   else media_offer(cache_saves[i].id,MEDIA_PLAY);
 #endif
  }
+#ifdef ZX300_RUST_LITE
+ /* Reap first. Only periodic copies yield to downloads and other copies.
+  * Explicit stop and track changes still get their last chance to save. */
+ if((!*native.stream_path&&!*native.prefetch_path)||native.stream.pid||native.prefetch.pid||
+    cache_saves[0].pid||cache_saves[1].pid||rust_pressure_sample())return;
+#endif
  native_save_audio(native.stream_path,native_song(),0);
+#ifdef ZX300_RUST_LITE
+ if(cache_saves[0].pid)return;
+#endif
  cJSON*next=cJSON_GetArrayItem(native.queue,native.index+1);if(!strcmp(nstr(next,"id"),native.prefetch_id))native_save_audio(native.prefetch_path,next,1);
 }
 static void native_drop_prefetch(void){
@@ -398,6 +410,7 @@ static bool native_prefetch_due(unsigned elapsed,int duration){
  unsigned lead=(unsigned)duration/4;if(lead>30000)lead=30000;
  return (unsigned)duration-elapsed<=lead;
 }
+#ifndef ZX300_RUST_LITE
 /* Reserve at least the final 10 seconds (or the whole shorter tail) for
  * current playback before sharing bandwidth with the next source. */
 static bool native_prefetch_buffered(int status,unsigned received,unsigned total,unsigned elapsed,int duration){
@@ -407,12 +420,21 @@ static bool native_prefetch_buffered(int status,unsigned received,unsigned total
  uint64_t consumed=(uint64_t)total*elapsed/(unsigned)duration;
  return received>consumed&&received-consumed>=256u*1024u&&horizon>=elapsed+reserve;
 }
+#endif
 static void native_prefetch_tick(void){
  if(native.buffering||native.download_recovering||native.stream_failed){if(*native.prefetch_id)native_drop_prefetch();return;}
  cJSON*next=cJSON_GetArrayItem(native.queue,native.index+1);const char*id=nstr(next,"id");
  if(*native.prefetch_id && strcmp(native.prefetch_id,id))native_drop_prefetch();
  if(*native.prefetch_id){
   native.prefetch_status=native_stream_progress(native.prefetch_path,&native.prefetch_received,&native.prefetch_total);
+#ifdef ZX300_RUST_LITE
+  /* A completed sidecar can precede producer exit. Preserve it for handoff. */
+  if(native.prefetch.pid&&native.prefetch_status!=1&&
+     (native.total>=ZX_LARGE_TRACK_BYTES||rust_pressure_sample())){
+   fprintf(stderr,"RUST_LITE_PREFETCH_CANCEL pressure=%u current_bytes=%u\n",rust_mem_state,native.total);
+   native_drop_prefetch();return;
+  }
+#endif
   if(native.prefetch_status==-1)native.prefetch_failed=true;
   if(native.prefetch.pid){int status;pid_t p=native_poll_child(native.prefetch.pid,&status);if(p){native.prefetch.pid=0;
    native.prefetch_status=native_stream_progress(native.prefetch_path,&native.prefetch_received,&native.prefetch_total);
@@ -422,7 +444,13 @@ static void native_prefetch_tick(void){
  if(native.offline_only||native_bluetooth()||(*native.prefetch_cached_id&&!strcmp(id,native.prefetch_cached_id)))return;
  if(!native.active||!native.player||native.paused||!native_id(id)||!native_prefetch_due(native.elapsed,nint(native_song(),"duration")))return;
  int stream_status=native_stream_progress(native.stream_path,&native.received,&native.total);
+#ifdef ZX300_RUST_LITE
+ if(zx_rust_prefetch(rust_pressure_sample(),native.total,native.received,stream_status,
+                     native.elapsed,nint(native_song(),"duration"),
+                     cache_saves[0].pid||cache_saves[1].pid||native.stream.pid))return;
+#else
  if(stream_status<0||(!native.tail_ready&&!native_prefetch_buffered(stream_status,native.received,native.total,native.elapsed,nint(native_song(),"duration"))))return;
+#endif
  char cached_next[512];if(cache_matches(id,native_quality())&&cache_ready(id,cached_next,sizeof(cached_next))){
   snprintf(native.prefetch_cached_id,sizeof(native.prefetch_cached_id),"%s",id);
 #ifdef NETEASE_KEEP_SONGS
