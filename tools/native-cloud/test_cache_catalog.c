@@ -58,7 +58,50 @@ static struct {cJSON *queue;int index;} native;
 static void native_stop_audio(void){}
 static void native_drop_prefetch(void){}
 #include "cache_catalog.h"
+static void check_record_limits(void){
+ /* Alternate small packed records with an incompressible row, then corrupt
+  * each kind. Never let bad metadata enter the active queue. */
+ FILE *f=fopen("catalog-fixture.tmp","w+b");assert(f);
+ struct catalog_header h={.count=3};
+ uint32_t offsets[33];offsets[0]=sizeof(h)+4*sizeof(*offsets);
+ const char *sample="{\"id\":\"123\",\"name\":\"歌曲\",\"artist\":\"Artist\",\"duration\":12000,\"artLocal\":true}";
+ assert(!fseek(f,offsets[0],SEEK_SET));
+ for(unsigned i=0;i<3;i++){
+  assert(catalog_write_row(f,i==1?"{\"id\":\"7\"}":sample));
+  offsets[i+1]=(uint32_t)ftell(f);
+ }
+ assert(!fseek(f,sizeof(h),SEEK_SET)&&fwrite(offsets,4,4,f)==4);
+ cJSON *list=catalog_rows(f,&h,0,3);assert(list&&cJSON_GetArraySize(list)==3);
+ assert(!strcmp(nstr(cJSON_GetArrayItem(list,1),"id"),"7"));
+ assert(!strcmp(nstr(cJSON_GetArrayItem(list,2),"name"),"歌曲"));
+ cJSON_Delete(list);
+ assert(!fseek(f,offsets[1]+3,SEEK_SET)&&fputc(0,f)!=EOF);
+ assert(!catalog_slice(f,&h,1,1,true));
+#ifdef ZX300_RUST_LITE
+ assert(offsets[1]-offsets[0]<strlen(sample));
+ assert(!fseek(f,offsets[0],SEEK_SET)&&fgetc(f)==0);
+ assert(!fseek(f,offsets[0]+1,SEEK_SET)&&fputc(255,f)!=EOF&&fputc(255,f)!=EOF);
+ assert(!catalog_slice(f,&h,0,1,true));
+#endif
+ /* Wire limit applies after expansion, even when all 32 records fit on disk. */
+ h.count=32;offsets[0]=sizeof(h)+sizeof(offsets);
+ char row[1025];memset(row,'x',sizeof(row));
+ memcpy(row,sample,strlen(sample)-1);
+ memcpy(row+strlen(sample)-1,",\"extra\":\"",10);
+ memcpy(row+1022,"\"}",3);
+ assert(!fseek(f,offsets[0],SEEK_SET));
+ for(unsigned i=0;i<32;i++){
+  assert(catalog_write_row(f,row));offsets[i+1]=(uint32_t)ftell(f);
+ }
+ assert(!fseek(f,sizeof(h),SEEK_SET)&&fwrite(offsets,sizeof(offsets),1,f)==1);
+ assert(!catalog_slice(f,&h,0,32,false));
+ char *raw=catalog_slice(f,&h,0,32,true);assert(raw);
+ cJSON *page=cJSON_Parse(raw);free(raw);
+ assert(cJSON_GetArraySize(cJSON_GetObjectItem(page,"items"))==31);cJSON_Delete(page);
+ assert(!fclose(f)&&!unlink("catalog-fixture.tmp"));
+}
 int main(void){
+ check_record_limits();
  cJSON *empty=catalog_build();assert(empty&&nint(empty,"total")==0&&!reads);
  char start[72];snprintf(start,sizeof(start),"%s/0/8",nstr(empty,"catalog"));
  assert(!catalog_get(start));cJSON_Delete(empty);
@@ -168,6 +211,11 @@ int main(void){
  FILE *aborted=fopen(CATALOG_PATH ".part","wb");assert(aborted);
  assert(fputs("interrupted",aborted)>=0&&!fclose(aborted));
  cJSON *large=catalog_build();assert(large&&nint(large,"total")==3121&&reads==3122);
+ struct stat index_stat;assert(!stat(CATALOG_PATH,&index_stat));
+ printf("3121 rows: %ld index bytes\n",(long)index_stat.st_size);
+#ifdef ZX300_RUST_LITE
+ assert(index_stat.st_size<3121*100);
+#endif
  assert(access(CATALOG_PATH ".part",F_OK)&&access(CATALOG_PATH ".sort",F_OK));
  const char *generation=nstr(large,"catalog");
  catalog_refresh(generation);

@@ -485,7 +485,7 @@ Rectangle {
   for(var n=start;n<end;n++)if(fetchThumbnail(catalogRow(n),t))return;
   // Visible requests win. One private repair slot advances at idle speed
   // without ever evicting the visible list or populating a library array.
-  if(results.listBank&&results.artPressure!==0)return;
+  if(!repairAllowed)return;
   var bank=catalogWindow;
   if(!bank||bank.failed||catalogReading||bank.wanted.length||bank.repair>=0)return;
   for(var i=0;i<32&&catalogArtCursor<bank.count;i++){
@@ -636,7 +636,7 @@ Rectangle {
  function submitSearch(){finishComposition();keyboard=false;listing="search";rows=[];action("search",searchText.text);}
  function createRequest(){return new XMLHttpRequest();}
  function request(method,route,body,callback) {
-  var r=createRequest(),done=false,entry={until:Date.now()+(route.indexOf("analysis")===0?850:route==="status"?3000:12000)};
+  var r=createRequest(),done=false,entry={until:Date.now()+(route.indexOf("analysis")===0?850:(route==="status"||route.indexOf("status/")===0)?3000:12000)};
   function finish(code,text){if(done)return;done=true;r.onreadystatechange=null;var next=[];for(var n=0;n<inflight.length;n++)if(inflight[n]!==entry)next.push(inflight[n]);inflight=next;if(callback)callback(code,text);}
   entry.fail=function(){try{finish(0,"");}finally{r.abort();}};
   inflight=inflight.concat([entry]);
@@ -673,12 +673,10 @@ Rectangle {
    opening=false;
    if(code!==202){notice="请先暂停 Sony 播放，再打开网易云音乐";return;}
    page="home";pageTitle="网易云音乐";history=[];notice="";networkReturnPending=false;
-   firstStatus=true;seen=-1;deferredSession=null;loginPolling=false;loginState=0;
+   resetPoll();firstStatus=true;seen=-1;lyricSeen=-1;loginPolling=false;loginState=0;
    restorePending=true;restoreAttempts=0;restoreAfter=0;
    wantAccount();visible=true;
-   request("GET","status",null,function(code,text){
-    if(code===200&&firstStatus&&visible)consume(JSON.parse(text));
-   });
+   requestStatus();
   });
  }
  function wantAccount(){
@@ -729,7 +727,7 @@ Rectangle {
  }
  function closeApp(){
   if(closing)return;
-  closing=true;
+  closing=true;resetPoll();
   forgetTarget=null;cancelRestore();firstStatus=false;accountAfterConnect=false;cachePrompt=null;exitCacheSelection();closeAnalyzer();clearCacheConfirm=false;coverMode=false;loginPolling=false;keyboard=false;
   // Keep the Sony controls covered until the service confirms audio release.
   function finish(ok){
@@ -911,7 +909,40 @@ Rectangle {
   else if(k==="select-headphone"&&!s.message&&page==="headphones"){back();if(page!=="audio-output")go("audio-output","音频输出");chooseOutput("pan-bluetooth");}
   if(page==="login")qr.requestPaint();
  }
- function poll(){if(polling||!visible||!api)return;polling=true;request("GET","status",null,function(code,text){polling=false;if(code===200){try{var state=JSON.parse(text);if(notice==="连接暂时中断，正在重试"||notice==="状态读取失败")notice="";receive(state);}catch(e){notice="状态读取失败";}}else notice="连接暂时中断，正在重试";});}
+ property int pollEpoch:0
+ property bool resyncStatus:true
+ function resetPoll(){pollEpoch++;polling=false;resyncStatus=true;deferredSession=null;}
+ function poll(){if(!polling&&visible&&api&&!closing)requestStatus();}
+ function requestStatus(){
+  // During a drag the newest complete snapshot may not have reached
+  // consume() yet. Hydrate every reply before replacing that snapshot.
+  var epoch=pollEpoch,base=deferredSession||sessionData;
+  var delta=!firstStatus&&!resyncStatus&&base.statusDelta===1;
+  var route=delta?"status/"+base.revision+"/"+base.lyricRevision:"status";
+  polling=true;
+  request("GET",route,null,function(code,text){
+   if(epoch!==pollEpoch)return;
+   polling=false;
+   if(!visible)return;
+   resyncStatus=true;
+   if(code!==200){notice="连接暂时中断，正在重试";return;}
+   try{
+    var state=JSON.parse(text);
+    if(delta&&state.statusDelta===1){
+     if(state.result===undefined&&state.revision===base.revision)state.result=base.result;
+     if(state.lyrics===undefined&&state.lyricRevision===base.lyricRevision)state.lyrics=base.lyrics;
+    }
+    if((delta||state.statusDelta===1)&&
+       (typeof state.revision!=="number"||typeof state.lyricRevision!=="number"||
+        typeof state.result!=="string"||typeof state.lyrics!=="string")){
+     notice="状态读取失败";return;
+    }
+    if(notice==="连接暂时中断，正在重试"||notice==="状态读取失败")notice="";
+    resyncStatus=false;
+    if(firstStatus)consume(state);else receive(state);
+   }catch(e){resyncStatus=true;notice="状态读取失败";}
+  });
+ }
  function login(){go("login","登录网易云");loginState=0;loginPolling=false;action("login");}
  function icon(c,name,w,h,color){c.reset();c.strokeStyle=color;c.fillStyle=color;c.lineWidth=2;c.lineCap="round";c.lineJoin="round";c.translate(w/2,h/2);c.scale(Math.min(w,h)/32,Math.min(w,h)/32);c.beginPath();
   if(name==="back"){c.moveTo(5,-9);c.lineTo(-5,0);c.lineTo(5,9);c.stroke();}
@@ -1220,9 +1251,8 @@ Rectangle {
     property var currentRow:app.rows.catalog?app.peekCatalogRow(index):app.rows[index]
     property var rowData:currentRow||results.emptyRow
     readonly property bool artLoading:rowImage.status===Image.Loading
-    readonly property bool inViewport:!!results.listBank&&results.coversAllowed&&
-       y+height>results.contentY&&y<results.contentY+results.height
-    readonly property string wantedCover:inViewport?app.cachedArt(rowData):""
+    readonly property bool inViewport:y+height>results.contentY&&y<results.contentY+results.height
+    readonly property string wantedCover:!!results.listBank&&results.coversAllowed&&inViewport?app.cachedArt(rowData):""
     property string admittedCover:""
     property int coverPixels:app.artThumbnailSize
     onWantedCoverChanged:{admittedCover="";if(wantedCover)coverStep.start();}
@@ -1233,7 +1263,10 @@ Rectangle {
      Text {anchors.centerIn:parent;visible:results.indexed&&rowImage.status!==Image.Ready;text:"♪";font.family:app.uiFont;font.pixelSize:26;color:secondary}
      Image {id:rowImage
       objectName:"CloudRowArt"+index;anchors.fill:parent;visible:page!=="network"&&page!=="headphones"
-      source:visible&&results.visible?(results.indexed?admittedCover:app.cachedList?app.cachedArt(rowData):art(rowData.id)):"";fillMode:Image.PreserveAspectCrop;asynchronous:true;cache:!results.indexed
+      source:visible&&results.visible&&(!app.cachedList||inViewport)?
+        (results.indexed?admittedCover:app.cachedList?app.cachedArt(rowData):art(rowData.id)):""
+      fillMode:Image.PreserveAspectCrop;asynchronous:true
+      cache:!results.indexed&&(!app.cachedList||app.rows.length<=20)
       sourceSize:Qt.size(coverPixels,coverPixels)
       onStatusChanged:if(status===Image.Error)queueArtRetry(rowData.id)
      }
@@ -1706,7 +1739,7 @@ Rectangle {
   else action("cache-batch",p.list,{confirm:true});
  }
  function batchCaption(b){
-  var labels={"reading":"正在读取歌单","waiting":"等待播放缓冲完成","saving":"正在保存","media":"正在补齐封面和歌词","downloading":"正在缓存","stopping":"正在完成当前保存","cancelled":"已停止缓存","done":"批量缓存完成","space":"存储空间不足","storage":"保存失败，请检查存储","network":"下载中断，请检查网络","list-error":"歌单读取失败，请重试"};
+  var labels={"reading":"正在读取歌单","waiting":"等待播放缓冲完成","memory":"内存紧张，稍后自动继续","saving":"正在保存","media":"正在补齐封面和歌词","downloading":"正在缓存","stopping":"正在完成当前保存","cancelled":"已停止缓存","done":"批量缓存完成","space":"存储空间不足","storage":"保存失败，请检查存储","network":"下载中断，请检查网络","list-error":"歌单读取失败，请重试"};
   return (labels[b.status]||"批量缓存")+(b.running&&b.title&&(b.status==="saving"||b.status==="downloading"||b.status==="media")?" · "+b.title:"");
  }
  function batchCount(b){return (b.saved||0)+(b.skipped||0)+(b.failed||0);}
@@ -1724,6 +1757,16 @@ Rectangle {
  property var catalogWindow:visible&&(cachedList||waveActive)&&rows.catalog?
      ({ticket:rows.catalog,count:rows.length,pages:[],wanted:[],active:-1,art:null,repair:-1,failed:false}):null
  property var retainedWindow:null
+ // The background repair slot belongs only to a healthy, visible browser.
+ // Retire it even if pressure recovers before its HTTP callback arrives.
+ readonly property bool repairAllowed:!!catalogWindow&&(waveActive?
+    !!waveView.item&&waveView.item.artEnabled&&waveView.item.pressure===0:
+    !!results.listBank&&results.artPressure===0)
+ property int repairEpoch:0
+ onRepairAllowedChanged:if(!repairAllowed){
+  repairEpoch++;
+  if(catalogWindow){catalogWindow.repair=-1;catalogWindow.art=null;}
+ }
  onCatalogWindowChanged:{
   // A pending request captures its window until completion or timeout.
   // Let stale callbacks keep only the identity, never the retired blocks.
@@ -1831,15 +1874,18 @@ Rectangle {
   if(start<0&&catalogJob){
    job=catalogJob;start=job.next;limit=Math.min(32,job.stop-start);
   }else if(start<0&&bank.repair>=0){
-   start=bank.repair;bank.repair=-1;background=true;
+   if(repairAllowed){start=bank.repair;background=true;}
+   bank.repair=-1;
   }
   if(start<0||start>=bank.count)return;
+  var epoch=repairEpoch;
   bank.active=job||background?-1:start;
   catalogReading=true;
   request("GET","catalog/"+bank.ticket+"/"+start+"/"+limit,null,function(code,text){
    catalogReading=false;bank.active=-1;
    // A callback may outlive navigation, deletion or a new generation.
-   if(bank!==catalogWindow||bank.failed||(job&&job!==catalogJob)){if(catalogWindow)catalogDispatch.restart();return;}
+   if(bank!==catalogWindow||bank.failed||(job&&job!==catalogJob)||
+      (background&&(!repairAllowed||epoch!==repairEpoch))){if(catalogWindow)catalogDispatch.restart();return;}
    var items=catalogReply(code,text,start,limit,bank.count);
    if(!items){catalogError(code===409);return;}
    if(job){

@@ -14,11 +14,11 @@
 #include <io.h>
 #endif
 
-enum scenario { SLOW, TIMEOUT, STOP, PAUSE_SEEK, BAD_DIGEST, BT };
+enum scenario { SLOW, TIMEOUT, STOP, PAUSE_SEEK, BAD_DIGEST, BT, LOCAL };
 static struct {
  enum scenario scenario;
  uint64_t tick;
- unsigned opens,frames,burst,waits,polls,timeouts,errors,stage;
+ unsigned opens,frames,burst,waits,polls,timeouts,errors,stage,rate;
  unsigned long size,published;
  FILE *source,*reference;
  const char *commands;
@@ -33,7 +33,7 @@ static int available(const char*path,unsigned long*bytes,unsigned long*total){
  unsigned long n=STREAM_BLOCK;
  if(run.scenario==SLOW)n+=STREAM_BLOCK*(unsigned long)(run.tick/580);
  if(run.scenario==PAUSE_SEEK&&run.tick>=141000)n=run.size;
- if(run.scenario==BAD_DIGEST||run.scenario==BT)n=run.size;
+ if(run.scenario==BAD_DIGEST||run.scenario==BT||run.scenario==LOCAL)n=run.size;
  if(n>run.size)n=run.size;
  if(n!=run.published){
   struct stream_ranges map;assert(ranges_init(&map,run.size));
@@ -78,7 +78,7 @@ static int wired_finish(void){return 0;}
 static uint64_t wired_played(uint64_t n){return n;}
 #define SND_PCM_FORMAT_S32_LE 32
 static int open_pcm_format(int rate,int format){
- assert(!bluetooth&&rate==96000&&format==32&&!pcm);
+ assert(!bluetooth&&rate==(int)run.rate&&format==32&&!pcm);
  if(run.scenario==SLOW&&run.opens==0)assert(run.tick<6000&&run.published<run.size);
  pcm=true;run.burst=0;run.opens++;return 0;
 }
@@ -104,10 +104,56 @@ static int bt_write(const int16_t*p,int n,int channels,int rate,int gain){
 #include "flac_player.h"
 #undef puts
 #undef printf
+static void scratch_tests(void){
+ int32_t src[512*8],inplace[512*8],reference[512*2];
+ for(unsigned i=0;i<512*8;i++)src[i]=(int32_t)(i*2654435761u);
+ for(unsigned channels=1;channels<=8;channels++){
+  memcpy(inplace,src,sizeof(src));
+  for(unsigned i=0;i<512;i++)flac_stereo(src+channels*i,channels,reference+i*2);
+  flac_mix_in_place(inplace,512,channels);
+  assert(!memcmp(inplace,reference,sizeof(reference)));
+ }
+ unsigned rates[]={8000,11025,16000,44100,48000,88200,96000,176400,192000};
+ for(unsigned i=0;i<sizeof(rates)/sizeof(*rates);i++){
+  unsigned rate=rates[i];struct pcm_resampler rs={.primed=true};
+  for(unsigned block=0;block<50;block++){
+   unsigned n=0;
+   for(unsigned k=0;k<512;k++){int16_t pair[12];n+=pcm_resample(&rs,rate,0,0,pair);}
+   assert(n<=flac_bt_frames(rate));
+  }
+ }
+ struct flac_heap heap={0};
+ void *p=flac_alloc(128,&heap);
+ assert(p&&!heap.denied&&heap.used>=128);
+ assert(!flac_alloc(FLAC_HEAP_MAX-64,&heap)&&heap.denied);
+ assert(!flac_alloc(SIZE_MAX,&heap));
+ flac_release(p,&heap);assert(!heap.used);
+}
+static void local_track(char **argv){
+ run.scenario=LOCAL;run.rate=(unsigned)atoi(argv[4]);run.commands="";
+ run.source=fopen(argv[1],"rb");run.reference=fopen(argv[2],"rb");assert(run.source&&run.reference);
+ fseek(run.source,0,SEEK_END);run.size=(unsigned long)ftell(run.source);
+ unsigned points=(unsigned)atoi(argv[5]);
+ if(points){
+  struct flac_input input={.fd=1,.path=argv[3],.size=run.size};
+  struct flac_heap heap={0};
+  drflac *f=flac_open_stream(&input,&heap);
+  assert(f&&!heap.denied&&f->seekpointCount==(points>FLAC_INDEX_POINTS?0:points));
+  assert(heap.used<256*1024);
+  printf("FLAC %u index entries, %u retained, %zu bytes of decoder heap\n",points,f->seekpointCount,heap.used);
+  drflac_close(f);assert(!heap.used);
+  run.commands="seek 2000\n";assert(!fseek(run.reference,2*96000*8,SEEK_SET));
+ }
+ assert(!play_flac(1,argv[3])&&run.opens==1&&run.frames==run.rate);
+ assert(fgetc(run.reference)==EOF);
+ fclose(run.source);fclose(run.reference);
+}
 int main(int argc,char**argv){
+ if(argc==6){local_track(argv);return 0;}
  assert(argc==4);
+ scratch_tests();
  for(enum scenario s=SLOW;s<=BT;s++){
-  memset(&run,0,sizeof(run));run.scenario=s;run.commands="seek 0\npause 0\n";
+  memset(&run,0,sizeof(run));run.scenario=s;run.rate=96000;run.commands="seek 0\npause 0\n";
   stopping=pcm=false;bt_fd=-1;bluetooth=s==BT;
   run.source=fopen(argv[1],"rb");run.reference=fopen(argv[2],"rb");assert(run.source&&run.reference);
   fseek(run.source,0,SEEK_END);run.size=(unsigned long)ftell(run.source);

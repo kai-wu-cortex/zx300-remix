@@ -4,7 +4,62 @@
 #define DR_FLAC_NO_OGG
 #include "vendor/dr_flac.h"
 #include <math.h>
+#include <stddef.h>
 #include "flac_stream.h"
+/* dr_flac keeps its frame buffer and the entire optional seek table in
+ * one allocation. Budget for the largest valid native block (65535 frames,
+ * 8 channels, 64-bit intermediates), decoder state and 4096 seek points.
+ * Also cover simultaneous allocations if a frame exceeds STREAMINFO. */
+enum { FLAC_PCM_BLOCK=512, FLAC_INDEX_POINTS=4096, FLAC_HEAP_MAX=4*1024*1024+128*1024 };
+struct flac_heap {size_t used;bool denied;};
+union flac_chunk {size_t bytes;max_align_t alignment;};
+static void *flac_alloc(size_t n,void *opaque){
+ struct flac_heap *heap=opaque;
+ if(n>FLAC_HEAP_MAX-sizeof(union flac_chunk)||n+sizeof(union flac_chunk)>FLAC_HEAP_MAX-heap->used){
+  heap->denied=true;return NULL;
+ }
+ union flac_chunk *chunk=malloc(sizeof(*chunk)+n);
+ if(!chunk){heap->denied=true;return NULL;}
+ chunk->bytes=sizeof(*chunk)+n;heap->used+=chunk->bytes;
+ return chunk+1;
+}
+static void flac_release(void *ptr,void *opaque){
+ if(!ptr)return;
+ struct flac_heap *heap=opaque;
+ union flac_chunk *chunk=(union flac_chunk*)ptr-1;
+ heap->used-=chunk->bytes;free(chunk);
+}
+static size_t flac_decode_read(void *opaque,void *out,size_t n){
+ struct flac_input *i=opaque;
+ uint64_t pos=i->pos;
+ size_t got=flac_read(i,out,n);
+ /* Native metadata headers are four bytes, starting after "fLaC".
+  * Present an oversized SEEKTABLE as equal-length padding in the decoder
+  * view only. Keep all file offsets and the original digest intact.
+  * dr_flac can seek by frame search without retaining the table. */
+ if(i->metadata_header&&pos==i->metadata_header&&got==4){
+  unsigned char *h=out;
+  unsigned len=((unsigned)h[1]<<16)|((unsigned)h[2]<<8)|h[3];
+  if((h[0]&127)==DRFLAC_METADATA_BLOCK_TYPE_SEEKTABLE &&
+     len%DRFLAC_SEEKPOINT_SIZE_IN_BYTES==0 &&
+     len>FLAC_INDEX_POINTS*DRFLAC_SEEKPOINT_SIZE_IN_BYTES)
+   h[0]=(h[0]&128)|DRFLAC_METADATA_BLOCK_TYPE_PADDING;
+  i->metadata_header=(h[0]&128)?0:pos+4+len;
+ }
+ return got;
+}
+static drflac *flac_open_stream(struct flac_input *i,struct flac_heap *heap){
+ drflac_allocation_callbacks callbacks={.pUserData=heap,.onMalloc=flac_alloc,.onFree=flac_release};
+ i->metadata_header=4;
+ drflac *f=drflac_open(flac_decode_read,flac_seek,flac_tell,i,&callbacks);
+ i->metadata_header=0;
+ return f;
+}
+/* Resampler phase carries across blocks. The largest output occurs at
+ * phase zero, at most six output pairs per input frame (8 kHz). */
+static unsigned flac_bt_frames(unsigned rate){
+ return (FLAC_PCM_BLOCK*48000u+rate-1)/rate;
+}
 static int32_t flac_clip(double x){return x>2147483647.0?INT32_MAX:x< -2147483648.0?INT32_MIN:(int32_t)x;}
 /* FLAC channel order: L R C LFE rear/side. Normalize rather than clip a mix. */
 static void flac_stereo(const int32_t*in,unsigned channels,int32_t*out){
@@ -12,6 +67,14 @@ static void flac_stereo(const int32_t*in,unsigned channels,int32_t*out){
  double l=in[0],r=in[1],gain=1;
  for(unsigned k=2;k<channels;k++){double w=k==3&&channels>=6?.25:.5;l+=(double)in[k]*w;r+=(double)in[k]*w;gain+=w;}
  out[0]=flac_clip(l/gain);out[1]=flac_clip(r/gain);
+}
+static void flac_mix_in_place(int32_t *pcm_block,unsigned frames,unsigned channels){
+ /* Mono expands backwards, multichannel contracts forwards. */
+ if(channels==1){
+  for(unsigned n=frames;n>0;--n)flac_stereo(pcm_block+n-1,1,pcm_block+2*(n-1));
+ }else if(channels>2){
+  for(unsigned n=0;n<frames;++n)flac_stereo(pcm_block+n*channels,channels,pcm_block+n*2);
+ }
 }
 struct flac_filter {double coeff[32],samples[2][32];unsigned at;};
 static void flac_filter_init(struct flac_filter*f,unsigned rate){
@@ -65,7 +128,8 @@ static int play_flac(int fd,const char*path){
  struct flac_input input={.fd=fd,.size=total,.path=path,.pump=flac_commands,.context=&controls,.buffer_event=flac_buffer_event};
  /* Initial pause/seek commands must not interrupt metadata opening. */
  flac_commands(&controls);long initial_seek=controls.seek_pending?controls.seek_ms:0;controls.seek_pending=false;
- controls.opening=true;drflac*f=drflac_open(flac_read,flac_seek,flac_tell,&input,NULL);controls.opening=false;
+ struct flac_heap heap={0};
+ controls.opening=true;drflac*f=flac_open_stream(&input,&heap);controls.opening=false;
  if(input.failed||!f||f->channels<1||f->channels>8||f->sampleRate<8000||f->sampleRate>192000||f->bitsPerSample>32){if(f)drflac_close(f);flac_error(&input,true);return 1;}
  unsigned rate=f->sampleRate,channels=f->channels,bits=f->bitsPerSample;uint64_t samples=0,last=0,seek_frame=(uint64_t)initial_seek*f->sampleRate/1000;int failed=0;
  flac_set_lead(&input,f->firstFLACFramePosInBytes,rate,f->totalPCMFrameCount);
@@ -75,7 +139,12 @@ static int play_flac(int fd,const char*path){
  }
  if(initial_seek&&!controls.seek_pending){controls.seek_ms=initial_seek;controls.seek_pending=true;}
  bool ranged_seek=false;controls.rate=rate;
- int32_t decoded[512*8],stereo[512*2];int16_t wire[3072*2];struct pcm_resampler rs={0};struct flac_filter filter;flac_filter_init(&filter,rate);
+ /* Dimensions checked above. Allocate once, never inside the audio loop.
+  * Stereo wired playback uses 4 KiB of samples, with no duplicate mix. */
+ int32_t decoded[FLAC_PCM_BLOCK*(channels<2?2:channels)];
+ int16_t wire[bluetooth?flac_bt_frames(rate)*2:1];
+ struct pcm_resampler rs={0};struct flac_filter filter;
+ if(bluetooth&&rate>48000)flac_filter_init(&filter,rate);
  while(!stopping){
   controls.submitted=samples;
   flac_commands(&controls);
@@ -87,14 +156,14 @@ static int play_flac(int fd,const char*path){
     * let dr_flac use its seek table/binary search while the download is live. */
    unsigned long got=0,expected=0;int complete=available(path,&got,&expected)==1;
    struct stream_ranges map;int mapped=ranges_load(path,total,&map);if(mapped<0){failed=1;break;}
-   drflac_close(f);input.pos=0;input.refill=0;controls.opening=true;f=drflac_open(flac_read,flac_seek,flac_tell,&input,NULL);controls.opening=false;samples=0;
-   if(input.failed||!f){failed=!stopping;flac_error(&input,true);break;}
+   drflac_close(f);input.pos=0;input.refill=0;controls.opening=true;f=flac_open_stream(&input,&heap);controls.opening=false;samples=0;
+   if(input.failed||!f||f->sampleRate!=rate||f->channels!=channels||f->bitsPerSample!=bits){failed=!stopping;flac_error(&input,true);break;}
    if(complete||mapped){
     if(drflac_seek_to_pcm_frame(f,seek_frame)&&!input.failed&&!input.interrupted){samples=seek_frame;seek_frame=0;ranged_seek=mapped!=0;}
     else if(input.interrupted&&controls.seek_pending)continue;
     else {failed=!stopping;flac_error(&input,false);break;}
    }
-   input.refill=lead;memset(&rs,0,sizeof(rs));flac_filter_init(&filter,rate);
+   input.refill=lead;memset(&rs,0,sizeof(rs));if(bluetooth&&rate>48000)flac_filter_init(&filter,rate);
    /* Wait at the destination only, never build a lead for a binary-search probe. */
    if(!complete&&mapped&&input.pos<input.size&&!flac_prime(&input)){
     if(controls.seek_pending)continue;
@@ -106,7 +175,8 @@ static int play_flac(int fd,const char*path){
    printf("{\"elapsed\":%llu,\"paused\":%s,\"volume\":%d,\"rate\":%u,\"sourceRate\":%u,\"sourceBits\":%u,\"sourceChannels\":%u,\"outputBits\":%u}\n",(unsigned long long)((seek_frame>played?seek_frame:played)*1000/rate),controls.paused?"true":"false",volume,bluetooth?48000:rate,rate,bits,channels,bluetooth?16:32);
    struct stream_ranges map;bool tail=ranges_load(path,total,&map)==1&&ranges_end(&map,input.pos)==total;printf("{\"tailReady\":%s}\n",tail?"true":"false");last=t;}
   if(controls.paused){usleep(10000);continue;}
-  unsigned frames=(unsigned)drflac_read_pcm_frames_s32(f,512,decoded);
+  unsigned frames=(unsigned)drflac_read_pcm_frames_s32(f,FLAC_PCM_BLOCK,decoded);
+  if(heap.denied){failed=1;flac_error(&input,true);break;}
   if(input.interrupted&&controls.seek_pending)continue;
   if(input.failed){failed=1;flac_error(&input,false);break;}
   if(!frames){if(!stopping&&samples<f->totalPCMFrameCount){failed=1;puts("{\"formatError\":true}");}else if(!stopping&&!ranged_seek&&!flac_wait(&input,input.size,true)){if(controls.seek_pending)continue;failed=!stopping;flac_error(&input,false);}break;}
@@ -114,7 +184,8 @@ static int play_flac(int fd,const char*path){
   seek_frame=0;
   while(controls.paused&&!stopping&&!controls.seek_pending){flac_commands(&controls);usleep(10000);}
   if(stopping)break;if(controls.seek_pending)continue;
-  for(unsigned i=0;i<frames;i++)flac_stereo(decoded+i*channels,channels,stereo+i*2);
+  flac_mix_in_place(decoded,frames,channels);
+  int32_t *stereo=decoded;
   az_submit(stereo,frames,rate,channels,bits,1,
             f->totalPCMFrameCount?(unsigned)((uint64_t)total*8*rate/f->totalPCMFrameCount/1000):0);
   if(bluetooth){

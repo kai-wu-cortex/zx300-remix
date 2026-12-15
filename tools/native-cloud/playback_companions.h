@@ -31,7 +31,7 @@ static bool native_companion_ready(void){
        native.download_recovering||native.output_resume||native.stream_failed||
        native.prefetch.pid||media.pid)return false;
     for(int i=0;i<5;i++)if(native.jobs[i].pid)return false;
-    if(!native.player||!native.total)return false;
+    if(!native.player||!native.total||native_memory_busy())return false;
     if(!native.stream.pid)return native.received==native.total;
     int duration=nint(native_song(),"duration");
     if(duration<=0||native.elapsed>=(unsigned)duration)return false;
@@ -46,7 +46,7 @@ static bool native_art_start(void){
  const char*id=nstr(native_song(),"id");
  if(!native.active||!native_id(id)||native.jobs[1].pid||native.art_attempts>=3||native.art_ready)return false;
 #ifdef NETEASE_KEEP_SONGS
- if(native_bluetooth()||media_writing(id,MEDIA_ART))return false;
+ if(native_bluetooth()||media_writing(id,MEDIA_ART)||native_memory_busy())return false;
  if(native.offline_only){
   char net[64];native_line("/tmp/zx300-pan-r22/status",net,sizeof(net));
   if(strcmp(net,"connected"))return false;

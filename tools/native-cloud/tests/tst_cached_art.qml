@@ -79,6 +79,48 @@ Item {
    app.visible=false;tryCompare(flow,"count",0);
    tryVerify(function(){return !item("CloudQueueArt58");});
   }
+  function test_long_array_viewport_releases_art(){
+   // Legacy cached queues can use an ordinary array instead of the
+   // indexed catalog. A current delegate may be retained by ListView.
+   var songs=[];
+   for(var n=0;n<211;n++)songs.push({id:String(n+1),name:"Album "+n});
+   var list=item("CloudResults");app.rows=songs;list.currentIndex=0;
+   var first=item("CloudRowArt0");tryCompare(first,"status",Image.Ready);
+   verify(!first.cache);
+   list.positionViewAtIndex(119,ListView.Beginning);
+   tryVerify(function(){var r=item("CloudRowArt119");return !!r&&r.status===Image.Ready;});
+   tryVerify(function(){var r=item("CloudRowArt0");return !r||String(r.source)==="";});
+   list.positionViewAtBeginning();tryCompare(item("CloudRowArt0"),"status",Image.Ready);
+  }
+  function test_long_flow_keeps_only_projected_sleeves(){
+   var songs=[];
+   for(var n=0;n<211;n++)songs.push({id:String(n+1),name:"Album "+n});
+   app.rows=songs;app.openFlow();
+   var w=item("WaveLibrary"),strip=item("CloudCoverFlow"),mini=item("WaveMiniArt");
+   function sources(prefix){
+    var count=0;
+    function scan(p){
+     if(p.objectName.indexOf(prefix)===0&&String(p.source)!=="")count++;
+     for(var i=0;i<p.children.length;i++)scan(p.children[i]);
+    }
+    scan(w);return count;
+   }
+   tryCompare(item("WaveArt0"),"status",Image.Ready);
+   compare(sources("WaveArt"),5);
+   verify(!item("WaveArt0").cache);verify(!mini.cache);compare(mini.sourceSize.width,56);
+   strip.position=117;w.selected=117;
+   tryCompare(item("WaveArt117"),"status",Image.Ready);compare(sources("WaveArt"),5);
+   w.wide=true;tryVerify(function(){return !w.turning;},950);
+   compare(sources("WaveArt"),7);compare(String(mini.source),"");
+   w.screenOff=true;compare(sources("WaveArt"),0);
+   w.screenOff=false;tryCompare(item("WaveArt117"),"status",Image.Ready);
+   w.wide=false;tryVerify(function(){return !w.turning;},950);
+   compare(sources("WaveArt"),5);
+   w.showWall=true;tryVerify(function(){return sources("WaveTileArt")===12;});
+   w.screenOff=true;compare(sources("WaveTileArt"),0);compare(String(mini.source),"");
+   w.screenOff=false;tryVerify(function(){return sources("WaveTileArt")===12;});
+   compare(w.selected,117);
+  }
   function test_landscape_detail_during_motion(){
    app.openFlow();var w=item("WaveLibrary");
    w.wide=true;tryCompare(item("WaveBody"),"rotation",90);

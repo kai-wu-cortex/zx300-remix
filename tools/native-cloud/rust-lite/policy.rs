@@ -11,6 +11,7 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 }
 
 mod tempo;
+mod catalog;
 
 const MIB: u32 = 1024;
 const LOW: u32 = 1;
@@ -63,7 +64,8 @@ fn parse(data: &[u8]) -> Mem {
 // Return low-memory latch; missing data blocks background work. Use conservative
 // fallback on old kernels without MemAvailable. Hysteresis avoids thrashing.
 fn pressure(m: &Mem, was_low: bool) -> u32 {
-    let Some(free) = m.free else { return UNKNOWN | LOW; };
+    // A failed sample blocks work but cannot by itself latch low memory.
+    let Some(free) = m.free else { return UNKNOWN | if was_low { LOW } else { 0 }; };
     let clean = m.cached
         .saturating_add(m.reclaim)
         .saturating_sub(m.shmem)
@@ -82,7 +84,7 @@ fn pressure(m: &Mem, was_low: bool) -> u32 {
 /// A non-null input of 1..=4096 bytes must be readable for this call.
 #[no_mangle]
 pub unsafe extern "C" fn zx_rust_pressure(data: *const u8, len: usize, prev: u32) -> u32 {
-    if data.is_null() || len == 0 || len > 4096 { return UNKNOWN | LOW; }
+    if data.is_null() || len == 0 || len > 4096 { return UNKNOWN | (prev & LOW); }
     pressure(&parse(unsafe { core::slice::from_raw_parts(data, len) }), prev & LOW != 0)
 }
 
@@ -129,13 +131,17 @@ mod tests {
         assert_eq!(read(0), 0);
         assert_eq!(read(LOW), LOW);
         assert_eq!(read(LOW | UNKNOWN), LOW);
-        assert_eq!(unsafe { zx_rust_pressure(core::ptr::null(), 0, UNKNOWN) }, LOW | UNKNOWN);
+        let missing = |prev| unsafe { zx_rust_pressure(core::ptr::null(), 0, prev) };
+        assert_eq!(missing(UNKNOWN), UNKNOWN);
+        assert_eq!(read(missing(0)), 0);
+        assert_eq!(read(missing(LOW)), LOW);
     }
 
     #[test]
     fn dirty_and_unknown() {
         assert_eq!(pressure(&parse(b"MemFree: 80000 kB\nDirty: 17000 kB\n"), false), LOW);
-        assert_eq!(pressure(&parse(b"bad"), false), LOW | UNKNOWN);
+        assert_eq!(pressure(&parse(b"bad"), false), UNKNOWN);
+        assert_eq!(pressure(&parse(b"bad"), true), LOW | UNKNOWN);
     }
 
     #[test]

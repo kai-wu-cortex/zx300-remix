@@ -5,6 +5,17 @@
 #ifdef ZX300_RUST_LITE
 #include "rust-lite/pressure.h"
 #endif
+#ifdef NETEASE_KEEP_SONGS
+/* One shared sample for all optional workers. Never gate the decoder, user
+ * actions, child reaping or a file which has reached atomic publication. */
+static bool native_memory_busy(void){
+#ifdef ZX300_RUST_LITE
+ return rust_pressure_sample()!=0;
+#else
+ return false;
+#endif
+}
+#endif
 static void native_lookup_like(const char *id);
 #ifndef AUDIO_HOLD
 #define AUDIO_HOLD "/data/rockbox-zx300/network/sony-audio"

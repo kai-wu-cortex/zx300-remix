@@ -57,7 +57,14 @@ static bool native_confirm_phone(const cJSON *j,const char *arg){
  char selected[64];native_line(NPHONE,selected,sizeof(selected));
  return !strcasecmp(selected,arg);
 }
-static cJSON*native_state(void){
+/* The launcher owns the strings and queue until this response is printed
+ * and deleted, before another command or tick can mutate playback state. */
+static bool native_status_text(cJSON *state,const char *key,const char *text){
+ cJSON *ref=cJSON_CreateStringReference(text);
+ if(cJSON_AddItemToObjectCS(state,key,ref))return true;
+ cJSON_Delete(ref);return false;
+}
+static cJSON*native_status(bool result,bool lyrics){
  cJSON*j=cJSON_CreateObject();char net[64],phone[64];native_line("/tmp/zx300-pan-r22/status",net,sizeof(net));native_line(NPHONE,phone,sizeof(phone));
  cJSON_AddBoolToObject(j,"canForgetPhone",native_can_forget_phone(phone));
  struct stat off;bool request_off=stat("/tmp/zx300-pan-r22/sony-off-request",&off)==0&&time(NULL)>=off.st_mtime&&time(NULL)-off.st_mtime<15;
@@ -86,13 +93,16 @@ static cJSON*native_state(void){
  cJSON_AddBoolToObject(j,"downloadRecovering",native.download_recovering);cJSON_AddNumberToObject(j,"downloadAttempt",native.download_attempt);
  cJSON_AddBoolToObject(j,"thumbnailBusy",batch.running||media_thumbnail_busy());cJSON_AddStringToObject(j,"thumbnailId",native.thumb_id);cJSON_AddNumberToObject(j,"thumbnailRevision",native.thumb_revision);
  cJSON_AddBoolToObject(j,"autoConnect",!native_bluetooth()&&access("/data/rockbox-zx300/network/autoconnect",F_OK)==0);cJSON_AddStringToObject(j,"network",net);cJSON_AddStringToObject(j,"phone",phone);cJSON_AddStringToObject(j,"message",native.message);
- cJSON_AddNumberToObject(j,"revision",native.revision);cJSON_AddStringToObject(j,"kind",native.kind);cJSON_AddStringToObject(j,"result",native.result);
+ cJSON_AddNumberToObject(j,"revision",native.revision);cJSON_AddStringToObject(j,"kind",native.kind);
+ cJSON_AddNumberToObject(j,"statusDelta",1);
+ if((result&&!native_status_text(j,"result",native.result))||
+    (lyrics&&!native_status_text(j,"lyrics",native.lrc))){cJSON_Delete(j);return NULL;}
  cJSON_AddNumberToObject(j,"qrSize",native.qr_size);cJSON_AddStringToObject(j,"qrBits",native.qr_size?native.qr_bits:"");
  cJSON_AddNumberToObject(j,"volumeRevision",native.volume_revision);
  bool loading_art=native.jobs[1].pid||native.art_retry_at||native_companion_art_pending()||media_waiting(nstr(native_song(),"id"),MEDIA_ART);
  cJSON_AddStringToObject(j,"artState",native.art_ready?"ready":loading_art?"loading":"failed");
- cJSON_AddNumberToObject(j,"artRevision",native.art_revision);cJSON_AddNumberToObject(j,"lyricRevision",native.lyric_revision);cJSON_AddStringToObject(j,"lyrics",native.lrc);
- cJSON *p=cJSON_AddObjectToObject(j,"player");cJSON *song=native_song();if(song)cJSON_AddItemToObject(p,"song",cJSON_Duplicate(song,true));
+ cJSON_AddNumberToObject(j,"artRevision",native.art_revision);cJSON_AddNumberToObject(j,"lyricRevision",native.lyric_revision);
+ cJSON *p=cJSON_AddObjectToObject(j,"player");cJSON *song=native_song();if(song)cJSON_AddItemReferenceToObject(p,"song",song);
  cJSON_AddStringToObject(p,"phase",native_phase_name());
  cJSON_AddBoolToObject(p,"offline",native.offline);cJSON_AddBoolToObject(p,"offlineOnly",native.offline_only);
  cJSON_AddNumberToObject(p,"elapsed",native.elapsed);cJSON_AddNumberToObject(p,"volume",native.volume);cJSON_AddBoolToObject(p,"paused",native.paused);
@@ -113,7 +123,12 @@ static cJSON*native_state(void){
  cJSON_AddNumberToObject(cache,"received",received);cJSON_AddNumberToObject(cache,"total",total);
  cJSON_AddNumberToObject(cache,"percent",total?(int)((uint64_t)received*100/total):-1);
  batch_state(j);
- if(native.queue)cJSON_AddItemToObject(j,"queue",cJSON_Duplicate(native.queue,true));return j;
+ if(native.queue)cJSON_AddItemReferenceToObject(j,"queue",native.queue);return j;
+}
+static cJSON*native_state(void){return native_status(true,true);}
+static cJSON*native_status_since(unsigned revision,unsigned lyric){
+ return native_status(!native.active||revision!=native.revision,
+                      !native.active||lyric!=native.lyric_revision);
 }
 static bool native_cache_job(bool clear,unsigned offset,const cJSON *ids){
  struct native_job*j=&native.jobs[0];if(j->pid)return false;

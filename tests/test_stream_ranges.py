@@ -32,6 +32,27 @@ class RangeTests(unittest.TestCase):
    player=p/('flac-play.exe' if os.name=='nt' else 'flac-play')
    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=c11','-O1','-UNDEBUG',str(ROOT/'tools/native-cloud/test_flac_player.c'),'-lm','-o',str(player)],check=True)
    subprocess.run([str(player),str(p/'source.flac'),str(p/'reference.pcm'),str(p/'play')],check=True,timeout=15)
+   # Keep audio and STREAMINFO intact. Exercise a small and a much larger
+   # optional index, including a padding block before the last header.
+   src=(p/'source.flac').read_bytes()
+   end=4
+   while True:
+    last=src[end]&128;end+=4+int.from_bytes(src[end+1:end+4],'big')
+    if last:break
+   head=src[:4]+b'\0'+src[5:42]+b'\x01\0\0\x05'+bytes(5)
+   for points in (16,4096,4097,250000):
+    # First frame at byte offset zero, followed by legal placeholder slots.
+    table=bytes(16)+src[10:12]+(b'\xff'*8+bytes(10))*(points-1)
+    (p/'indexed.flac').write_bytes(head+b'\x83'+len(table).to_bytes(3,'big')+table+src[end:])
+    subprocess.run([str(player),str(p/'indexed.flac'),str(p/'reference.pcm'),str(p/'indexed'),'96000',str(points)],check=True,timeout=15)
+   for rate,channels in ((8000,1),(44100,2)):
+    raw16=b''.join(struct.pack('<h',i%65536-32768) for i in range(rate*channels))
+    (p/'ref16.pcm').write_bytes(b''.join(struct.pack('<i',(i%65536-32768)*65536)*(2//channels) for i in range(rate*channels)))
+    with wave.open(str(p/'src16.wav'),'wb') as w:w.setnchannels(channels);w.setsampwidth(2);w.setframerate(rate);w.writeframes(raw16)
+    if shutil.which('flac'):subprocess.run(['flac','--silent','--force',str(p/'src16.wav'),'-o',str(p/'src16.flac')],check=True)
+    else:
+     data,sr=sf.read(p/'src16.wav',dtype='int32');sf.write(p/'src16.flac',data,sr,subtype='PCM_16')
+    subprocess.run([str(player),str(p/'src16.flac'),str(p/'ref16.pcm'),str(p/'play16'),str(rate),'0'],check=True,timeout=15)
  def test_mp3_seek(self):
   with tempfile.TemporaryDirectory() as td:
    exe=Path(td)/('seek.exe' if os.name=='nt' else 'seek')

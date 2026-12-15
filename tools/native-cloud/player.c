@@ -277,6 +277,8 @@ static int available(const char *path,unsigned long *bytes,unsigned long *total)
  if(n!=3||*bytes>*total||*total>CLOUD_AUDIO_MAX)return -1;return status;
 }
 #include "flac_player.h"
+/* Keep the 64 KiB MP3 input, index probe and decoder off the FLAC stack. */
+static int play_mp3(int fd,const char *path) __attribute__((noinline));
 int main(int argc,char **argv){
  if(argc!=3&&argc!=4)return 2;
  if(argc==4){balanced=!strcmp(argv[3],"balanced");pan_bluetooth=!strcmp(argv[3],"pan-bluetooth");bluetooth=pan_bluetooth||!strcmp(argv[3],"sony-bluetooth");if(!balanced&&!bluetooth)return 2;}
@@ -293,6 +295,9 @@ int main(int argc,char **argv){
  unsigned char magic[4];if(pread(fd,magic,4,0)==4&&!memcmp(magic,"fLaC",4)){
   int error=play_flac(fd,path);close(fd);if(restore()<0)error=1;printf("{\"ended\":true,\"error\":%s}\n",error?"true":"false");return error;
  }
+ return play_mp3(fd,path);
+}
+static int play_mp3(int fd,const char *path){
  bool paused=false,seek_pending=false,fast_seek=false,buffering=false;unsigned long received=0,total=0;uint64_t offset=0,samples=0,last=0,seek_ms=0;
  struct mp3_seek_index seek_index={0};bool index_checked=false,index_valid=false;
  unsigned kbps=0;bool refill=false;

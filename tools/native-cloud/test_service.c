@@ -179,9 +179,53 @@ static void check_thumbnails(int server,int port){
  unlink(path);unlink(NCACHE "/456.jpg");rmdir(NCACHE);
 }
 static void check(int server,int port,const char*request,int status){int c=socket(AF_INET,SOCK_STREAM,0);struct sockaddr_in a={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK),.sin_port=htons(port)};assert(!connect(c,(void*)&a,sizeof(a)));assert(write(c,request,strlen(request))==(ssize_t)strlen(request));cloud_accept(server,0);char out[8000]={0};assert(read(c,out,sizeof(out)-1)>0);int got=0;assert(sscanf(out,"HTTP/1.1 %d",&got)==1&&got==status);close(c);}
+static void check_status_delta(int server,int port){
+ /* Compare wire size using synthetic data. A second client with no cursors
+  * must always receive both strings, even while this client is up to date. */
+ native.revision=12;native.lyric_revision=34;
+ memset(native.result,'x',16384);native.result[16384]=0;
+ memset(native.lrc,'y',8192);native.lrc[8192]=0;
+ native.queue=cJSON_Parse("[{\"id\":\"123\",\"name\":\"test\",\"artist\":\"ART\",\"duration\":100000}]");
+ assert(native.queue);
+ size_t sizes[4]={0};
+ for(unsigned i=0;i<4;i++){
+  cJSON *state=i?native_status_since(i==2?11:12,i==3?33:34):native_state();
+  assert(nint(state,"statusDelta")==1);
+  char *body=cJSON_PrintUnformatted(state);cJSON_Delete(state);assert(body);
+  sizes[i]=strlen(body);
+  cJSON *wire=cJSON_Parse(body);free(body);assert(wire);
+  assert(nint(wire,"revision")==12&&nint(wire,"lyricRevision")==34);
+  if(i==0||i==2)assert(!strcmp(nstr(wire,"result"),native.result));
+  else assert(!cJSON_HasObjectItem(wire,"result"));
+  if(i==0||i==3)assert(!strcmp(nstr(wire,"lyrics"),native.lrc));
+  else assert(!cJSON_HasObjectItem(wire,"lyrics"));
+  assert(cJSON_Compare(native.queue,cJSON_GetObjectItem(wire,"queue"),true));
+  assert(cJSON_Compare(native_song(),cJSON_GetObjectItem(cJSON_GetObjectItem(wire,"player"),"song"),true));
+  cJSON_Delete(wire);
+ }
+ assert(sizes[0]-sizes[1]>=24576&&sizes[0]-sizes[2]>=8192&&sizes[0]-sizes[3]>=16384);
+ printf("status: full %zu, unchanged %zu, receipt only %zu, lyric only %zu bytes\n",
+        sizes[0],sizes[1],sizes[2],sizes[3]);
+ native.lrc[0]=native.result[0]=0;
+ native.active=false;
+ cJSON *closed=native_status_since(12,34);
+ assert(cJSON_IsString(cJSON_GetObjectItem(closed,"result"))&&
+        cJSON_IsString(cJSON_GetObjectItem(closed,"lyrics")));
+ cJSON_Delete(closed);native.active=true;
+ check(server,port,"GET /capability/status/12/34 HTTP/1.1\r\n\r\n",200);
+ check(server,port,"GET /capability/status/4294967295/0 HTTP/1.1\r\n\r\n",200);
+ check(server,port,"GET /capability/status/4294967296/0 HTTP/1.1\r\n\r\n",400);
+ check(server,port,"GET /capability/status/-1/34 HTTP/1.1\r\n\r\n",400);
+ check(server,port,"GET /capability/status/0/ HTTP/1.1\r\n\r\n",400);
+ check(server,port,"GET /capability/status/0/0/1 HTTP/1.1\r\n\r\n",400);
+ check(server,port,"GET /wrong/status/0/0 HTTP/1.1\r\n\r\n",403);
+ check(server,port,"GET /capability/status HTTP/1.1\r\n\r\n",200);
+ native.revision=native.lyric_revision=0;cJSON_Delete(native.queue);native.queue=NULL;
+}
 int main(void){signal(SIGPIPE,SIG_IGN);int s=socket(AF_INET,SOCK_STREAM|SOCK_NONBLOCK,0);struct sockaddr_in a={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK)};assert(!bind(s,(void*)&a,sizeof(a)));assert(!listen(s,8));socklen_t n=sizeof(a);getsockname(s,(void*)&a,&n);int port=ntohs(a.sin_port);
  check(s,port,"POST /wrong/open HTTP/1.1\r\nContent-Length: 0\r\n\r\n",403);
  check(s,port,"POST /capability/open HTTP/1.1\r\nContent-Length: 0\r\n\r\n",202);assert(native.active);
+ check_status_delta(s,port);
  check_forget_phone();
  assert(strstr(native_job_error("scan","bluetooth_scan_failed"),"手机"));
  assert(!strstr(native_job_error("scan","bluetooth_scan_failed"),"耳机"));

@@ -87,8 +87,31 @@ static bool media_lyrics(const char *id,char *out,size_t size){
     if(out&&lrc)snprintf(out,size,"[00:01]track %s",id);
     return lrc;
 }
+static bool low_memory;
+static bool native_memory_busy(void){return low_memory;}
 #include "cache_media.h"
 #include "cache_batch.h"
+static void check_memory_pause(void){
+    low_memory=true;
+    assert(media_thumbnail_busy());
+    assert(batch_start(""));batch_tick();
+    assert(!held&&batch.running&&!batch.job.pid&&!strcmp(batch.status,"memory"));
+    low_memory=false;batch_tick();
+    assert(held&&batch.stage==CACHE_PAGE);
+    strcpy(reply,"page\t0\t2\n5\t90\tFive\tArtist\n6\t90\tSix\tArtist\n");
+    low_memory=true;batch_tick();
+    assert(!batch.job.pid&&batch.loaded&&!batch.at&&!downloads);
+    low_memory=false;batch_tick();assert(batch.stage==CACHE_AUDIO&&downloads==1);
+    low_memory=stall=true;batch_tick();assert(batch.job.pid&&held&&!cancelled);
+    stall=false;batch_tick();assert(batch.stage==CACHE_PUBLISH);
+    art=false;batch_tick();media_tick();batch_tick();
+    assert(batch.saved==1&&batch.stage==CACHE_MEDIA&&!media.pid&&!held);
+    low_memory=false;media_tick();assert(media.pid);
+    low_memory=art=true;media_tick();batch_tick();
+    assert(!media.pid&&batch.at==1&&downloads==1&&!strcmp(batch.status,"memory"));
+    batch_stop();assert(!held&&!batch.running&&!batch.page);
+    low_memory=false;downloads=0;native.thumb_revision=0;
+}
 static void check_companions(void){
     /* A cover requested while the radio was idle must give the radio back
      * when buffering, streaming or next-track prefetch starts. */
@@ -164,6 +187,7 @@ static void check_companions(void){
 }
 int main(void){
     native.active=true;
+    check_memory_pause();
     assert(!batch_start("../a"));assert(batch_start("91234"));assert(!batch_start("5"));
     batch_tick();assert(held&&!strcmp(verb,"ui-playlist")&&!strcmp(argument,"91234:0"));
     strcpy(reply,"page\t0\t22\n");

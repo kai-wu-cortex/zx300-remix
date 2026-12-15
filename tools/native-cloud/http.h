@@ -14,6 +14,21 @@ static bool native_header(int fd,int code,const char*type,size_t len){
 static void native_reply(int fd,int code,const char*type,const void*data,size_t len){
  if(native_header(fd,code,type,len))native_send(fd,data,len);
 }
+#ifdef NETEASE_KEEP_SONGS
+/* Both revisions belong to this request. Never advance a server cursor
+ * for a response that another client received, or one lost in transit. */
+static bool native_status_revisions(const char *p,unsigned *revision,unsigned *lyric){
+ unsigned values[2];
+ for(unsigned i=0;i<2;i++){
+  size_t n=strspn(p,"0123456789");
+  if(!n||n>10||p[n]!=(i?'\0':'/'))return false;
+  uint64_t value=strtoull(p,NULL,10);
+  if(value>UINT32_MAX)return false;
+  values[i]=(unsigned)value;p+=n+1;
+ }
+ *revision=values[0];*lyric=values[1];return true;
+}
+#endif
 static void cloud_accept(int server,pid_t child){
  int fd=accept4(server,NULL,NULL,SOCK_CLOEXEC|SOCK_NONBLOCK);if(fd<0)return;
  char request[32768];size_t used=0,body_at=0,body_len=0;uint64_t deadline=now()+500;bool bad=false;
@@ -62,9 +77,17 @@ static void cloud_accept(int server,pid_t child){
 #ifdef NETEASE_KEEP_SONGS
   }else if(!strcmp(method,"GET")&&native.active&&!strncmp(route,"catalog/",8)){
    native.heartbeat=now();payload=catalog_get(route+8);code=payload?200:409;
+  }else if(!strcmp(method,"GET")&&!strncmp(route,"status/",7)){
+   unsigned rev,lyric;
+   code=400;
+   if(native_status_revisions(route+7,&rev,&lyric)){
+    native.heartbeat=now();
+    cJSON *j=native_status_since(rev,lyric);
+    payload=cJSON_PrintUnformatted(j);cJSON_Delete(j);code=payload?200:503;
+   }
 #endif
   }else if(!strcmp(method,"GET")&&!strcmp(route,"status")){
-   native.heartbeat=now();cJSON*j=native_state();payload=cJSON_PrintUnformatted(j);cJSON_Delete(j);code=200;
+   native.heartbeat=now();cJSON*j=native_state();payload=cJSON_PrintUnformatted(j);cJSON_Delete(j);code=payload?200:503;
   }else if(!strcmp(method,"POST")&&!strcmp(route,"action")){
    cJSON*j=cJSON_Parse(request+body_at);code=j&&native_action(j)?202:409;cJSON_Delete(j);native.heartbeat=now();
   }else if(!strcmp(method,"GET")&&!strncmp(route,"art/",4)){

@@ -14,6 +14,29 @@ struct catalog_header {char ticket[32];uint32_t count;};
 static struct {struct catalog_header file;int base;} catalog;
 
 static int catalog_compare(const void *a,const void *b){return strcmp(a,b);}
+
+/* A raw record starts with '{'. A zero byte is the v1 dictionary tag,
+ * followed by the uncompressed JSON size (LE16) and a single LZ4 block.
+ * Keep the existing offset table and allow mixed raw and compressed rows.
+ * Only the disposable catalog uses this encoding. No .json or audio changes. */
+#ifdef ZX300_RUST_LITE
+#include "rust-lite/policy.h"
+#define CATALOG_ROW_LIMIT 1024
+#endif
+static bool catalog_write_row(FILE *out,const char *json){
+#ifdef ZX300_RUST_LITE
+    size_t len=strlen(json);
+    if(len>=48&&len<=CATALOG_ROW_LIMIT){
+        unsigned char block[CATALOG_ROW_LIMIT];
+        size_t n=zx_catalog_lz4((const unsigned char *)json,len,block+3,len-3,0);
+        if(n){
+            block[0]=0;block[1]=(unsigned char)len;block[2]=(unsigned char)(len>>8);
+            return fwrite(block,1,n+3,out)==n+3;
+        }
+    }
+#endif
+    return fputs(json,out)>=0&&fputc('\n',out)!=EOF;
+}
 static bool catalog_compact(cJSON *song,const char *id,FILE *out){
     cJSON *row=cJSON_CreateObject();
     const cJSON *q=cJSON_GetObjectItemCaseSensitive(song,"quality");
@@ -29,7 +52,7 @@ static bool catalog_compact(cJSON *song,const char *id,FILE *out){
             cJSON_AddStringToObject(quality,"format",nstr(q,"format"));
     }
     char *json=ok?cJSON_PrintUnformatted(row):NULL;
-    ok=json&&fputs(json,out)>=0&&fputc('\n',out)!=EOF;
+    ok=json&&catalog_write_row(out,json);
     free(json);cJSON_Delete(row);
     return ok;
 }
@@ -254,14 +277,66 @@ static FILE *catalog_open(const char *ticket,struct catalog_header *h){
     if(f&&strcmp(h->ticket,ticket)){fclose(f);return NULL;}
     return f;
 }
-/* Every record is one canonical JSON object and one newline. Send these
- * directly; avoid constructing a second parsed tree for each UI response. */
+#ifdef ZX300_RUST_LITE
+/* Expand only this requested window. Retain the old byte cap even when
+ * compressible titles would let a larger packet fit on disk. Queue binding
+ * must receive every requested row or fail, never a truncated queue. */
+static char *catalog_expand(char *data,int prefix,uint32_t *positions,
+                            unsigned *count,size_t *bytes,bool response){
+    const unsigned char *body=(const unsigned char *)data+prefix;
+    size_t total=0;
+    uint32_t ends[CATALOG_BLOCK];
+    bool compressed=false;
+    for(unsigned i=0;i<*count;i++){
+        const unsigned char *row=body+(positions[i]-positions[0]);
+        size_t n=positions[i+1]-positions[i],length=n;
+        if(!row[0]){
+            if(n<4||n>CATALOG_ROW_LIMIT)goto fail;
+            length=1u+row[1]+((size_t)row[2]<<8);
+            if(length<=n||length>CATALOG_ROW_LIMIT+1)goto fail;
+            compressed=true;
+        }
+        if(total+length>CATALOG_BYTES){
+            if(!response||!i)goto fail;
+            *count=i;break;
+        }
+        total+=length;
+        ends[i]=(uint32_t)total;
+    }
+    if(!compressed)return data;
+    char *expanded=malloc(total+80);
+    if(!expanded)goto fail;
+    memcpy(expanded,data,(size_t)prefix);
+    for(unsigned i=0;i<*count;i++){
+        size_t start=i?ends[i-1]:0;
+        unsigned char *dst=(unsigned char *)expanded+prefix+start;
+        const unsigned char *row=body+(positions[i]-positions[0]);
+        size_t n=positions[i+1]-positions[i];
+        if(row[0])memcpy(dst,row,n);
+        else{
+            size_t len=ends[i]-start-1;
+            if(zx_catalog_lz4(row+3,n-3,dst,len,1)!=len){
+                free(expanded);goto fail;
+            }
+            dst[len]='\n';
+        }
+    }
+    positions[0]=0;
+    memcpy(positions+1,ends,*count*sizeof(*ends));
+    *bytes=total;
+    free(data);return expanded;
+fail:
+    free(data);return NULL;
+}
+#endif
+/* Send each canonical row directly without parsing a second JSON tree. */
 static char *catalog_slice(FILE *f,const struct catalog_header *h,uint32_t index,unsigned count,bool response){
     uint32_t positions[CATALOG_BLOCK+1];
     if(index>=h->count||count>CATALOG_BLOCK||!count)return NULL;
     if(count>h->count-index)count=h->count-index;
     if(fseek(f,(long)(sizeof(*h)+index*sizeof(*positions)),SEEK_SET)||
        fread(positions,sizeof(*positions),count+1,f)!=count+1)return NULL;
+    if(positions[0]<sizeof(*h)+(h->count+1)*sizeof(*positions))return NULL;
     for(unsigned i=1;i<=count;i++){
         if(positions[i]<=positions[i-1])return NULL;
         if(positions[i]-positions[0]>CATALOG_BYTES){
@@ -274,11 +349,17 @@ static char *catalog_slice(FILE *f,const struct catalog_header *h,uint32_t index
     if(!data)return NULL;
     int prefix=response?snprintf(data,78,"{\"offset\":%u,\"total\":%u,\"items\":[",index,h->count):1;
     if(!response)data[0]='[';
+    if(fseek(f,(long)positions[0],SEEK_SET)||fread(data+prefix,1,bytes,f)!=bytes){free(data);return NULL;}
+#ifdef ZX300_RUST_LITE
+    data=catalog_expand(data,prefix,positions,&count,&bytes,response);
+    if(!data)return NULL;
+#endif
     char *body=data+prefix;
-    if(fseek(f,(long)positions[0],SEEK_SET)||fread(body,1,bytes,f)!=bytes){free(data);return NULL;}
+    if(memchr(body,0,bytes)){free(data);return NULL;}
     for(unsigned i=1;i<=count;i++){
+        char *first=body+(positions[i-1]-positions[0]);
         char *last=body+(positions[i]-positions[0])-1;
-        if(*last!='\n'){free(data);return NULL;}
+        if(last-first<2||*first!='{'||last[-1]!='}'||*last!='\n'){free(data);return NULL;}
         *last=i==count?']':',';
     }
     strcpy(body+bytes,response?"}":"");

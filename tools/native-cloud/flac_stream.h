@@ -5,7 +5,7 @@ struct flac_input {
  int fd;uint64_t pos,size,refill,minimum;const char*path;
  int (*pump)(void*);void*context;void (*buffer_event)(void*,bool);
  bool failed,interrupted,buffering,timed_out;
- uint64_t ready_from,ready_until,last_underrun;
+ uint64_t ready_from,ready_until,last_underrun,metadata_header;
 };
 static void flac_buffering(struct flac_input*i,bool value){
  if(i->buffering!=value){i->buffering=value;if(i->buffer_event)i->buffer_event(i->context,value);}

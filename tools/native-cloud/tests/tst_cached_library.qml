@@ -307,6 +307,51 @@ Item {
    app.fetchVisibleArtwork();compare(downloads.length,1);compare(downloads[0].arg,"1014");
    app.fetchVisibleArtwork();compare(downloads.length,1);
   }
+  function test_pressure_retires_background_art_in_flight(){
+   app.api="http://fixture/";begin(211);next(true,0);
+   app.sessionData={active:true,network:"connected",player:{}};
+   var list=find("CloudResults"),bank=app.catalogWindow;
+   app.fetchVisibleArtwork();tryVerify(function(){return reads.length===1;});
+   health={pressure:1};list.checkCoverHealth();
+   health={pressure:0};list.checkCoverHealth();
+   next(false,8);compare(bank.art,null,"discard an old response even after recovery");
+   app.fetchVisibleArtwork();next(true,8);verify(!!bank.art);
+   health={pressure:1};list.checkCoverHealth();compare(bank.art,null);
+   compare(app.rows.length,211);verify(find("CloudTrackRow0").enabled);
+  }
+  function test_wave_stops_offscreen_repairs_on_pressure(){
+   app.api="http://fixture/";begin(211);next(true,0);app.openFlow();drain(true,6);
+   app.sessionData={active:true,network:"connected",player:{}};
+   var w=find("WaveLibrary"),bank=app.catalogWindow;
+   w.pressure=1;app.fetchVisibleArtwork();wait(45);compare(reads.length,0);
+   w.pressure=0;app.fetchVisibleArtwork();tryVerify(function(){return reads.length===1;});
+   w.screenOff=true;
+   reads.shift().finish(500,"");compare(bank.art,null);verify(!bank.failed);
+   w.screenOff=false;app.fetchVisibleArtwork();tryVerify(function(){return reads.length===1;});
+   next(true);verify(!!bank.art);w.pressure=1;compare(bank.art,null);
+  }
+  function test_indexed_flow_limits_jackets_but_keeps_navigation(){
+   app.api="http://fixture/";begin(211);next(true,0);app.openFlow();drain(true,6);
+   var w=find("WaveLibrary"),strip=find("CloudCoverFlow"),mini=find("WaveMiniArt");
+   strip.position=114;w.selected=114;drain(true,6);
+   function active(){
+    var n=0;
+    for(var i=111;i<=117;i++){
+     var art=find("WaveArt"+i);
+     verify(!!art,"keep the delegate for navigation");
+     if(String(art.source)!=="")n++;
+    }
+    return n;
+   }
+   tryCompare(find("WaveArt114"),"status",Image.Ready);
+   compare(active(),5);compare(mini.sourceSize.width,56);verify(!mini.cache);
+   w.pressure=1;compare(w.visibleArtIds().length,5);
+   w.wide=true;tryVerify(function(){return !w.turning;},950);
+   compare(active(),7);compare(w.visibleArtIds().length,7);
+   w.screenOff=true;compare(active(),0);
+   w.screenOff=false;tryCompare(find("WaveArt114"),"status",Image.Ready);
+   compare(active(),7);compare(w.selected,114);
+  }
   function test_current_211_in_player_and_queue(){
    app.chooseTab(0);app.page="player";app.total=211;
    var slice=tracks(207,4,true);

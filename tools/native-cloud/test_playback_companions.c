@@ -35,6 +35,8 @@ static bool native_job_start(int slot,const char *kind,const char *verb,const ch
     return true;
 }
 static void native_lookup_like(const char *id){native_job_start(3,"liked","ui-liked",id,false);}
+static bool low_memory;
+static bool native_memory_busy(void){return low_memory;}
 #include "playback_companions.h"
 static void idle(void){for(int i=1;i<=3;i++)assert(!native.jobs[i].pid);}
 int main(void){
@@ -48,6 +50,10 @@ int main(void){
     /* 320 kbps, ten seconds of contiguous lead. An in-progress media writer,
      * underrun, reconnect, next-track prefetch or another command wins. */
     native.received=400000;
+    low_memory=true;native_companion_tick();assert(!native_art_start());idle();
+    native.offline=true;assert(!native_art_start());native.offline=false;
+    assert(!native.art_attempts&&native_companion_art_pending());
+    low_memory=false;
     media.pid=8;native_companion_tick();idle();media.pid=0;
     native.buffering=true;native_companion_tick();idle();native.buffering=false;
     native.download_recovering=true;native_companion_tick();idle();native.download_recovering=false;

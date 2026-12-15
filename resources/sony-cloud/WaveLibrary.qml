@@ -20,6 +20,10 @@ Item {
  // A shared list thumbnail is sufficient for a normal wall, not a turned
  // sleeve. Keep one texture per jacket at the largest displayed edge.
  readonly property int previewSize:host?host.artThumbnailSize:160
+ readonly property bool artEnabled:visible&&section===0&&!screenOff&&pressure<2
+ // A transport queue can be an array even when its offline catalog is
+ // large. Bound Qt's decoded image cache by count for both representations.
+ readonly property bool shareCovers:!pressure&&tracks.length<=20
  property real orientation:0
  property bool fading:false
  readonly property bool turning:fading||(wide?orientation<1:orientation>0)
@@ -50,7 +54,7 @@ Item {
   return catalogProvider.catalogRow(i)||emptySong;
  }
  function coverUrl(row){
-  return row&&row.id?(host.cachedArt?host.cachedArt(row):host.art(row.id)):"";
+  return artEnabled&&row&&row.id?(host.cachedArt?host.cachedArt(row):host.art(row.id)):"";
  }
  function visibleArtIds(){
   var rows=visibleArtRows(),ids=[];
@@ -220,7 +224,9 @@ Item {
     var size=jackets.count;
     if(!size)return null;
     var jacket=jackets.itemAt((n%size+size)%size);
-    return jacket&&jacket.row===wrap(n)?jacket.song:null;
+    // Healthy sessions may prefetch both neighbors from disk or network.
+    // Under pressure even missing artwork must be on screen to fetch it.
+    return jacket&&jacket.row===wrap(n)&&(!wave.pressure||jacket.needsImage)?jacket.song:null;
    }
    function settle(to,seconds){
     snap.stop();
@@ -251,6 +257,11 @@ Item {
      property real offset:turn*145+Math.max(0,depth-1)*68+(wave.fullView?Math.max(0,depth-3)*76:0)
      property real angle:side*-70*turn
      property real half:100*Math.cos(angle*Math.PI/180)
+     // Retain the seven metadata slots. Only five projected sleeves reach
+     // the portrait clip at rest. Allow a small perspective margin, and
+     // prewarm both edges during motion so dragging and rotation stay smooth.
+     readonly property bool needsImage:visible&&(strip.moving||wave.turning||
+         (offset-half-8)*strip.zoom<strip.width/2)
      objectName:"WaveJacket"+row
      visible:depth<(wave.fullView?3.5:3.2)&&(strip.count!==2||depth<1.5)
      x:strip.width/2+side*offset*strip.zoom;y:strip.midY;scale:strip.zoom;z:5-depth
@@ -267,7 +278,7 @@ Item {
       Text {visible:artwork.status!==Image.Ready;anchors.centerIn:parent;font.family:wave.face;font.pixelSize:60;color:"#9293a2";text:"♫"}
       Image {
        id:artwork;objectName:"WaveArt"+jacket.row;anchors.fill:parent;fillMode:Image.PreserveAspectCrop
-       source:wave.coverUrl(jacket.song);asynchronous:true;cache:!wave.pressure&&(!wave.indexed||strip.count<=20)
+       source:jacket.needsImage?wave.coverUrl(jacket.song):"";asynchronous:true;cache:wave.shareCovers
        onStatusChanged:if(status===Image.Error&&wave.host&&wave.host.queueArtRetry)wave.host.queueArtRetry(jacket.song.id)
        sourceSize:Qt.size(264,264);smooth:true
       }
@@ -464,7 +475,11 @@ Item {
        property int logical:index+lane.pool*Math.ceil((Math.floor(lane.phase)-index)/Math.max(1,lane.pool))
        property int row:lane.songAt(logical)
        property var song:lane.settledOnEntry?wave.trackAt(row):wave.emptySong
-       property string wanted:wave.coverUrl(song)
+       // A short library can leave a spare row fully outside the clip.
+       // Do not use effective visibility here: outer lanes prewarm under
+       // the turn animation before they become visible.
+       readonly property bool intersects:y<lane.height&&y+height>0
+       property string wanted:intersects?wave.coverUrl(song):""
        function loading(){return cover.status===Image.Loading;}
        function pending(){return wanted!==""&&String(cover.source)==="";}
        function loadCover(){if(pending())cover.source=wanted;}
@@ -544,8 +559,10 @@ Item {
   Rectangle {x:-9;y:-12;width:458;height:88;radius:22;color:"#10ffffff";border.color:"#12ffffff"}
   Image {
    objectName:"WaveMiniArt";width:56;height:56;y:4
-   source:visible&&wave.pressure<2?wave.coverUrl(wave.displaySong):""
-   asynchronous:true;cache:!wave.pressure&&(!wave.indexed||wave.tracks.length<=20);sourceSize:Qt.size(wave.previewSize,wave.previewSize);fillMode:Image.PreserveAspectCrop
+   source:visible?wave.coverUrl(wave.displaySong):""
+   asynchronous:true;cache:wave.shareCovers
+   sourceSize:wave.tracks.length<=20?Qt.size(wave.previewSize,wave.previewSize):Qt.size(56,56)
+   fillMode:Image.PreserveAspectCrop
    Text {visible:parent.status!==Image.Ready;anchors.centerIn:parent;text:"♫";color:wave.dim;font.pixelSize:25}
   }
   Text {x:70;width:342-x;elide:Text.ElideRight;font.family:wave.face;font.bold:true;font.pixelSize:26;color:wave.bright;text:wave.displaySong.name||"暂无歌曲";textFormat:Text.PlainText}

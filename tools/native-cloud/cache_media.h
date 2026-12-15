@@ -87,7 +87,7 @@ static bool media_audio_busy(void){
 }
 static bool media_thumbnail_busy(void){
     return native.jobs[4].pid||native.jobs[1].pid||native.jobs[2].pid||media.count||
-           native.clearing||media_audio_busy();
+           native.clearing||media_audio_busy()||native_memory_busy();
 }
 static void media_tick(void){
     bool yield=media_audio_busy();
@@ -114,7 +114,7 @@ static void media_tick(void){
         r->missing&=~part;
     }
     if(!r->missing){media_remove(0);return;}
-    if(yield)return;
+    if(yield||native_memory_busy())return;
     /* A quick skip through the cached list should service the audible track
      * first. A preempted request keeps its unfinished parts in the queue. */
     for(unsigned i=1;i<media.count;i++)if(media_current(r[i].id)){

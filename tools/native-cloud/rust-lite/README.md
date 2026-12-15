@@ -1,4 +1,4 @@
-# Rust-Lite cache policy and tempo analysis
+# Rust-Lite cache policy, catalog compression and tempo analysis
 
 The default launcher policy gives the playing track priority over periodic
 offline copies and speculative downloads. It can reduce the number of seamless
@@ -37,6 +37,39 @@ checks and separate device verification.
 - Start prefetch only in the last quarter (up to 30 seconds) of a track smaller
   than 48 MiB, after its state file reports completion and the producer and
   periodic copies have exited. Serialize periodic copies.
+- Use the same sampled pressure for new playlist downloads, thumbnails and
+  companion requests. Under pressure the batch keeps its cursor, finishes
+  in-flight writes and releases its idle wake lock. Sampling failure blocks
+  new work without changing the last valid low-memory latch.
+
+## Application memory
+
+The default Rust build compresses individual JSON records in the disposable
+`/tmp/zx300-native-cloud/cached.index` using independent
+[LZ4 blocks](https://github.com/lz4/lz4/blob/dev/doc/lz4_Block_format.md)
+with a fixed schema dictionary. The dictionary contains no library content.
+Tag 0 and a two-byte little-endian JSON length mark v1. Change the tag if
+the dictionary changes. An ordinary line starts with `{`. Records longer
+than 1024 bytes or without savings stay plain. The C diagnostic build writes
+plain records. Rebuild the temporary catalog when changing builds.
+
+The same offset table supports arbitrary playback and scrolling. A request
+reads at most 32 records and 32 KiB of stored data. The expanded payload
+also stays within 32 KiB. The playback queue accepts a complete window or
+keeps the old one. The launcher retains neither buffer between requests.
+Audio files, cover files, lyrics and permanent metadata keep their formats.
+
+NetEase clients first fetch a full `status`. If the response advertises
+`statusDelta=1`, the next poll may acknowledge each of the last command
+and lyric revisions independently. The server omits only unchanged fields.
+The initial read, recovery after a failed poll and older clients use a full
+response. Audio control and volume updates continue during memory pressure.
+
+For FLAC, the player keeps at most 4096 seek points and bounds decoder heap
+allocations to 4 MiB plus 128 KiB. Larger optional tables use frame search
+without editing the file. Seeking through a sparse network stream may then
+require more reads. Wired stereo uses one 512-frame buffer. Mono expansion
+and multichannel downmix reuse the same storage.
 
 ## Tempo parity
 

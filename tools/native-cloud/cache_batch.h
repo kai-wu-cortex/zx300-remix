@@ -126,7 +126,11 @@ static void batch_companions(void){
 }
 static void batch_tick(void){
     if(!batch.running)return;
-    playback_lease_update(&batch_lock,true,now());
+    /* Let an existing download finish. Cancelling on each pressure transition
+     * would throw away a nearly complete track and start it again from zero. */
+    bool low=native_memory_busy();
+    playback_lease_update(&batch_lock,!low||batch.job.pid||
+                          (batch.stage==CACHE_MEDIA&&media.pid),now());
     bool yield=native.waiting||native.buffering||native.stream.pid||native.prefetch.pid||
                native.download_recovering||native.output_resume;
     if(batch.stage!=CACHE_PUBLISH){
@@ -138,7 +142,7 @@ static void batch_tick(void){
     if(batch.stage==CACHE_MEDIA){
         const char *id=nstr(cJSON_GetArrayItem(batch.page,batch.at),"id");
         if(media_waiting(id,MEDIA_ART|MEDIA_LRC)){
-            batch.status=yield?"waiting":"media";return;
+            batch.status=low&&!media.pid?"memory":yield?"waiting":"media";return;
         }
         batch.stage=CACHE_READY;batch.at++;
     }
@@ -178,7 +182,7 @@ static void batch_tick(void){
         batch.offset+=20;
         if(batch.offset>=batch.total){batch_finish("done");return;}
     }
-    if(yield){batch.status="waiting";return;}
+    if(low||yield){batch.status=low?"memory":"waiting";return;}
     char network[64];native_line("/tmp/zx300-pan-r22/status",network,sizeof(network));
     if(strcmp(network,"connected")){batch_finish("network");return;}
     if(!batch.loaded){if(!batch_read_page())batch_finish("list-error");return;}
