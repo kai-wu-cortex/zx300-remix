@@ -63,6 +63,7 @@ static struct pan_link {
     bool sniff, requested;
     unsigned attempts;
     uint32_t last_request;
+    uint32_t demand_since, demand_bytes;
 } phone = { .handle = HCI_CON_HANDLE_INVALID };
 
 static void pan_link_opened(hci_con_handle_t handle) {
@@ -79,21 +80,32 @@ static void pan_mode_changed(const uint8_t *packet, uint16_t size) {
            hci_event_mode_change_get_interval(packet));
     if (status) return;
     phone.sniff = mode == ACL_CONNECTION_MODE_SNIFF;
+    if (!phone.sniff) phone.demand_bytes = 0;
     if (mode == ACL_CONNECTION_MODE_ACTIVE) phone.attempts = 0;
 }
 
 static void pan_traffic(uint16_t size) {
-    /* Ignore small frames such as the service's periodic gateway ping.
-     * A queued command does not confirm Active. Retry on
-     * demand after 2 s and 8 s, then wait for a confirmed mode change.
-     * Even rapid Active/Sniff transitions keep the minimum spacing. */
-    if (!phone.sniff || size < 128 || !network_up || phone.attempts >= 3) return;
+    if (!phone.sniff || !network_up || !size) return;
     uint32_t now = btstack_run_loop_get_time_ms();
-    uint32_t delay = phone.attempts < 2 ? 2000u : 8000u;
+    /* A queued command does not confirm Active. Keep the 2 s and 8 s
+     * retries. After three requests, only sustained demand may probe
+     * again, at most twice a minute, without a timer waking an idle link. */
+    uint32_t delay = phone.attempts < 2 ? 2000u : phone.attempts == 2 ? 8000u : 30000u;
     if (phone.requested && now - phone.last_request < delay) return;
+    if (!phone.demand_bytes || now - phone.demand_since >= 1000u) {
+        phone.demand_since = now;
+        phone.demand_bytes = 0;
+    }
+    phone.demand_bytes += size;
+    /* One large packet or a burst of small TCP packets counts. A gateway
+     * ping and its reply (98 bytes each) must not wake the phone. */
+    if (phone.attempts >= 3) {
+        if (phone.demand_bytes < 2048u) return;
+    } else if (size < 128 && phone.demand_bytes < 512u) return;
+    phone.demand_bytes = 0;
     phone.requested = true;
     phone.last_request = now;
-    ++phone.attempts;
+    if (phone.attempts < 3) ++phone.attempts;
     printf("PAN_FAST exit_sniff=%u\n", gap_sniff_mode_exit(phone.handle));
 }
 

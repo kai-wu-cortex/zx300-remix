@@ -13,8 +13,8 @@
 #define ROOT "."
 static volatile int cancelled;
 static char stream_path[512];static bool last_download_retryable;
-static const char*err="";static size_t prefix;static int status;
-static int publish_stream(size_t n,int s){prefix=n;status=s;return 1;}
+static const char*err="";static size_t prefix;static int status;static unsigned publications;
+static int publish_stream(size_t n,int s){publications++;prefix=n;status=s;return 1;}
 #include "range_download.h"
 static void header(struct range_transfer*r,const char*s){assert(range_header((char*)s,1,strlen(s),r)==strlen(s));}
 int main(int argc,char**argv){
@@ -30,5 +30,21 @@ int main(int argc,char**argv){
  assert(ranges_request(stream_path,262144,65536));r.checked=0;assert(range_progress(&r,0,0,0,0)==1&&r.redirected);
  /* Filled demands are never re-downloaded; a newer missing block preempts. */
  assert(ranges_request(stream_path,262144,196608));r.checked=0;r.redirected=false;assert(!range_progress(&r,0,0,0,0));
+ /* Seeking ahead updates the bitmap, but shouldn't rewrite the unchanged
+  * prefix on FAT. Crossing a block boundary commits only complete blocks. */
+ assert(!publications);
+ assert(!fseek(f,0,SEEK_SET));r.pos=r.start=r.published=0;r.end=3*STREAM_BLOCK;
+ header(&r,"HTTP/1.1 206 Partial Content\r\n");header(&r,"Content-Range: bytes 0-196607/262144\r\n");
+ assert(range_receive(block,1,sizeof(block)-10,&r)==sizeof(block)-10);
+ assert(!publications);
+ assert(range_receive(block,1,24,&r)==24);
+ assert(publications==1&&prefix==STREAM_BLOCK&&r.pos==STREAM_BLOCK+14);
+ assert(range_receive(block,1,sizeof(block),&r)==sizeof(block));
+ assert(publications==2&&prefix==2*STREAM_BLOCK);
+ assert(range_receive(block,1,sizeof(block)-14,&r)==sizeof(block)-14);
+ assert(publications==3&&prefix==4*STREAM_BLOCK);
+ assert(ranges_load(stream_path,262144,&published)==1&&ranges_end(&published,0)==prefix);
+ rewind(f);
+ for(unsigned i=0;i<prefix;i++)assert(fgetc(f)==0x79);
  fclose(f);puts("Range response rejection, no partial/hole publication, latest-demand preemption: PASS");return 0;
 }

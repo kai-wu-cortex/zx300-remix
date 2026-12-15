@@ -18,9 +18,25 @@ SHA = lambda b: hashlib.sha256(b).hexdigest()
 SHELL = "C:/Program Files/Git/bin/bash.exe" if os.name == "nt" else shutil.which("bash")
 ROWS = [dict(path=p, before=SHA(b"before"), before_mode=0o644, before_size=6,
              after=SHA(b"after"), mode=0o644, size=5) for p in eng.PATHS]
+PAN_ROWS = ROWS[:4] + [dict(ROWS[0], path=eng.BASE+"network/"+name, before_mode=0o755, mode=0o755)
+                       for name in ("client", "client-audio")] + ROWS[4:]
 
 
 class Generation(unittest.TestCase):
+    def test_rebuild_legacy_engine_exactly(self):
+        # Existing resume-staged checks the original byte stream.
+        for rollback, digest in [(False, '1ee4de280a116d375675fbdf44520d6c6d66526d7d3862f045dd5706ef739062'),
+                                 (True, '4f785314486b59ad9eea48d4076dcd9c99da8b54487bdf6f9b95321bd0d9c219')]:
+            self.assertEqual(SHA(eng.generate(IDENT, ROWS, "true", SHA(b"pending"), rollback)), digest)
+
+    def test_client_pair_cannot_be_partial_reordered_or_nonexecutable(self):
+        self.assertIn(b"network/client-audio", eng.generate(IDENT, PAN_ROWS, "true", SHA(b"pending")))
+        for bad in (PAN_ROWS[:5]+PAN_ROWS[6:], PAN_ROWS[:4]+PAN_ROWS[4:6][::-1]+PAN_ROWS[6:],
+                    PAN_ROWS[:4]+[dict(PAN_ROWS[4], before_mode=0o644)]+PAN_ROWS[5:],
+                    PAN_ROWS[:5]+[dict(PAN_ROWS[5], mode=0o644)]+PAN_ROWS[6:]):
+            with self.assertRaises(ValueError):
+                eng.generate(IDENT, bad, "true", SHA(b"pending"))
+
     def test_binding(self):
         code = eng.generate(IDENT, ROWS, "true", SHA(b"pending"))
         self.assertNotIn(b"/bin/nvpflag", code)
@@ -54,6 +70,9 @@ bb() {
   sync) :;;
   flock) echo "$2" >> locks; test ! -e "locked-$2";;
   pidof)
+   case "$1" in
+    client|client-audio) test -e "running-$1" || return 1; echo 501; return 0;;
+   esac
    test "$1" = launcher || return 98
    test -e running || return 1
    cat running;;
@@ -74,7 +93,12 @@ bb() {
    case "$2" in
     %a:%u:%h) echo 600:0:1;;
     %d) echo 1;;
-    %s:%a:%u:%h) printf '%s:644:0:1\n' "$(stat -c %s "$3")";;
+    %s:%a:%u:%h)
+     case "$3" in
+      */network/client|*/network/client-audio|*/backup/4|*/backup/5)
+       if test -e pan-layout; then printf '%s:755:0:1\n' "$(stat -c %s "$3")"; return; fi;;
+     esac
+     printf '%s:644:0:1\n' "$(stat -c %s "$3")";;
     %s) stat -c %s "$3";;
     *) return 98;;
    esac;;
@@ -90,6 +114,10 @@ bb() {
     *) return 95;;
    esac;;
   mv)
+   if test -e fail-pan && test "$2" = ./device/system/vendor/rockbox-zx300/network/client-audio; then
+    command mv fail-pan fault-exercised
+    return 84
+   fi
    if test -e fail-write && test "$2" = ./device/system/vendor/rockbox-zx300/launcher; then
     command mv fail-write fault-exercised
     return 84
@@ -128,7 +156,8 @@ class Fixture(unittest.TestCase):
             path = self.device / filename
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-        for name in eng.PATHS:
+        self.rows = ROWS
+        for name in (r["path"] for r in PAN_ROWS):
             for path, data in ((self.device / name, b"before"), (self.stage / "new" / name, b"after")):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
@@ -143,7 +172,7 @@ class Fixture(unittest.TestCase):
         (self.root / "running").write_bytes(b"4242\n")
 
     def execute(self, rollback=False, guards="test -f locks", interrupt=False):
-        code = eng.generate(IDENT, ROWS, guards, SHA(b"pending"), rollback).decode()
+        code = eng.generate(IDENT, self.rows, guards, SHA(b"pending"), rollback).decode()
         # Redirect all device paths, including the engine's absolute ROOT
         # expansion. Only the fixture overrides BusyBox and places fault stops.
         code = code.replace("B=/system/xbin/busybox", "B=bb")
@@ -166,8 +195,40 @@ class Fixture(unittest.TestCase):
         self.assertIn(" ext4 ro,", self.mounts.read_text())
         self.assertFalse(self.saved.exists())
         self.assertEqual(self.enabled.read_bytes(), b"marker")
-        for p in eng.PATHS:
-            self.assertEqual((self.device / p).read_bytes(), expected)
+        for row in self.rows:
+            self.assertEqual((self.device / row["path"]).read_bytes(), expected)
+
+    def test_pan_quiescence_and_partial_write_rollback(self):
+        self.rows = PAN_ROWS
+        (self.root / "pan-layout").touch()
+        self.launch()
+        for name in ("running-client", "running-client-audio", "device/tmp/zx300-pan-r22/lock"):
+            blocker = self.root / name
+            blocker.parent.mkdir(exist_ok=True)
+            blocker.touch()
+            self.assertNotEqual(self.execute().returncode, 0)
+            self.assertFalse((self.root / "signals").exists())
+            self.assertFalse(self.tx.exists())
+            self.assert_safe(b"before")
+            blocker.unlink()
+        (self.root / "fail-pan").touch()
+        p = self.execute()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertTrue((self.root / "fault-exercised").exists(), p.stderr)
+        self.assertEqual((self.tx / "state").read_text().strip(), "rolled-back")
+        self.assert_safe(b"before")
+
+    def test_pan_commit_and_rollback(self):
+        self.rows = PAN_ROWS
+        (self.root / "pan-layout").touch()
+        p = self.execute()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assert_safe(b"after")
+        for i in range(8):
+            self.assertEqual((self.tx / "backup" / str(i)).read_bytes(), b"before")
+        p = self.execute(rollback=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assert_safe(b"before")
 
     def test_commit_and_rollback_without_stage(self):
         self.launch()

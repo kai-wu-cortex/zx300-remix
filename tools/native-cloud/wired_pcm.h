@@ -23,12 +23,21 @@ static uint64_t wired_played(uint64_t submitted){
 static int wired_finish(void){
  if(!pcm)return 0;
  uint64_t deadline=clock_ms()+wired.buffer_ms+300;
+ bool requested=false;
  while(!stopping&&clock_ms()<deadline){
   if(!jack_current())return jack_lost();
-  int rc=snd_pcm_drain(pcm);
-  /* A short track may start for the first time inside drain(). */
-  if(!wired_guard_check())return -EIO;
-  if(rc!=-EAGAIN&&rc!=-EINTR)return rc;
+  /* On Sony 2.02 every nonblocking DRAIN ioctl returns EAGAIN, even
+   * after snd_pcm_drain_done() has stopped the DMA. Poll the state once
+   * draining; resubmitting the ioctl cannot acknowledge completion. */
+  int state=snd_pcm_state(pcm);
+  if(requested&&state==SND_PCM_STATE_SETUP)return 0;
+  if(state==SND_PCM_STATE_PREPARED||state==SND_PCM_STATE_RUNNING){
+   int rc=snd_pcm_drain(pcm);
+   /* A short track may start for the first time inside drain(). */
+   if(!wired_guard_check())return -EIO;
+   if(rc!=-EAGAIN&&rc!=-EINTR)return rc;
+   requested=true;
+  }else if(!requested||state!=SND_PCM_STATE_DRAINING)return -EIO;
   usleep(10000);
  }
  return stopping?0:-ETIMEDOUT;

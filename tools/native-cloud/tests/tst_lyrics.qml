@@ -20,6 +20,14 @@ Item {
   function list(){return findChild(app,"CloudLyrics");}
   function centered(index){var row=findChild(app,"CloudLyricRow"+index);return row!==null&&Math.abs(row.mapToItem(list(),0,row.height/2).y-list().height/2)<3;}
   function open(){app.openLyrics();tryVerify(function(){return !app.lyricEntering&&!app.lyricAnimating;});}
+  function test_player_reuses_the_active_lyric(){
+   var line=findChild(app,"CloudPlayerLyric");
+   compare(line.cues,null);compare(line.text,"Lyric line 12");
+   app.consume(state(5000));compare(line.text,"Lyric line 1");
+   open();verify(!line.visible);verify(centered(1));
+   app.consume(state(65000));app.back();compare(line.text,"Lyric line 13");
+   app.lyrics=[];compare(line.text,"");
+  }
   function test_page_transition_and_cancel(){
    app.openLyrics();verify(app.lyricAnimating);compare(app.lyricReveal,0);compare(findChild(app,"CloudPlayerMetadata").y,0);compare(findChild(app,"CloudCoverPosition").y,0);compare(list().y,480);compare(list().opacity,0);
    tryVerify(function(){return app.lyricAnimating&&app.lyricReveal>0&&app.lyricReveal<1&&centered(12);},800,"active lyric centered during entry");

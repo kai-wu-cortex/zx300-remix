@@ -23,16 +23,36 @@ Item {
   property real baseY:-542
   property int writes:0
   property int invalidations:0
+  property var cache:({"fixture":secondary})
   onScaleChanged:if(scale===1)invalidations++
   onXChanged:writes++
   onYChanged:writes++
   Item {property Item item:page
    Item {
     id:page;x:viewport.width;y:viewport.height
+    property int invalidations:0
+    onScaleChanged:if(scale===1)invalidations++
     property bool is_activated:true
     property int currently_playing_time:0
     property int total_playback_time:60000
     function initializeSpeAnaView(){}
+   }
+  }
+  Item {property Item item:home
+   Item {
+    id:home;x:0;y:viewport.height
+    property var icon_list:[]
+    property int pageindex:0
+    signal setpageindex(int index)
+    property int invalidations:0
+    onScaleChanged:if(scale===1)invalidations++
+   }
+  }
+  Item {property Item item:secondary
+   Item {
+    id:secondary;objectName:"fixture";x:0;y:viewport.height;z:2
+    property real zoom:1
+    scale:zoom
    }
   }
  }}}
@@ -95,9 +115,52 @@ Item {
    host.openAnalyzer(provider);touch.finishedAnimation();wait(80);
    verify(host.analysisOpen);compare(grid.invalidations,5,"leave covered player alone");
    host.closeAnalyzer();tryCompare(grid,"invalidations",6,500);checkStock();
+   // Sony sometimes binds the destination after the animator has finished.
+   // A single callback 32 ms later misses these transitions.
+   page.is_activated=false;touch.finishedAnimation();wait(110);
+   compare(grid.invalidations,6);page.is_activated=true;
+   tryCompare(grid,"invalidations",7,500);
+   compare(page.invalidations,7);compare(page.scale,1);checkStock();
+   page.x=0;home.x=viewport.width;touch.finishedAnimation();
+   tryCompare(grid,"invalidations",8,500);
+   compare(home.invalidations,1);compare(page.invalidations,7);checkStock();
+   home.x=0;page.x=viewport.width;
+   page.opacity=0;touch.finishedAnimation();wait(95);
+   compare(grid.invalidations,8);page.opacity=1;
+   tryCompare(grid,"invalidations",9,500);
+   // A new touch, even if it finishes before the next check, cancels the old one.
+   page.visible=false;touch.finishedAnimation();wait(65);
+   touch.pressed=true;touch.pressed=false;page.visible=true;
+   wait(400);compare(grid.invalidations,9);
+   // The footer can remain visible while the centre is a native page
+   // with no playback properties at all. Touch only its parent grid.
+   page.x=0;secondary.x=viewport.width;
+   touch.finishedAnimation();tryCompare(grid,"invalidations",10,500);
+   compare(provider.player(),null);
+   secondary.zoom=0.96;compare(secondary.scale,0.96);secondary.zoom=1;
+   // Late Sony footer reconfiguration can resize the viewport again
+   // after the first successful refresh. Do not poke during the resize.
+   viewport.height=514;grid.height=3*viewport.height;grid.y=-viewport.height;
+   grid.writes=0;
+   tryCompare(grid,"invalidations",11,500);checkStock();
+   wait(720);
+   viewport.height=542;grid.height=3*viewport.height;grid.y=-viewport.height;
+   grid.writes=0;
+   wait(90);compare(grid.invalidations,11,"no general-purpose size hook");
+   grid.cache={};touch.finishedAnimation();wait(460);
+   compare(grid.invalidations,11,"ignore unregistered native items");
+   secondary.x=0;page.x=viewport.width;
+   // A cancelled native fader recentres without finishedAnimation.
+   touch.pressed=true;touch.swipeDirection=-1;touch.swipeDirection=0;
+   wait(80);compare(grid.invalidations,11);
+   touch.pressed=false;tryCompare(grid,"invalidations",12,850);
+   touch.pressed=true;touch.swipeDirection=2;touch.pressed=false;
+   touch.swipeDirection=0;touch.finishedAnimation();
+   tryCompare(grid,"invalidations",13,500);
+   wait(520);compare(grid.invalidations,13,"completion consumes the fallback");
    touch.finishedAnimation();
-   motion.destroy();wait(40);checkStock();
-   compare(grid.invalidations,6,"no delayed writes after teardown");
+   motion.destroy();wait(100);checkStock();
+   compare(grid.invalidations,13,"no delayed writes after teardown");
   }
  }
 }

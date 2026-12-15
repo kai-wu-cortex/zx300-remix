@@ -15,7 +15,7 @@ enum playback_command { PB_SEEK, PB_VOLUME, PB_PAUSE };
 enum playback_delivery { PB_SENT, PB_BLOCKED, PB_BROKEN };
 enum {
     PB_CONTROL_TIMEOUT=6000, PB_START_TIMEOUT=60000, PB_START_LIMIT=180000,
-    PB_OUTPUT_TIMEOUT=30000, PB_BUFFER_TIMEOUT=125000
+    PB_OUTPUT_TIMEOUT=30000, PB_BUFFER_TIMEOUT=125000, PB_REFILL_GRACE=2000
 };
 
 struct playback_session {
@@ -23,7 +23,7 @@ struct playback_session {
     size_t used;
     bool discard, blocked, tracking, buffer_timeout;
     unsigned invalid, pending, values[3];
-    uint64_t blocked_at, started, progress;
+    uint64_t blocked_at, started, progress, refill_until;
     unsigned elapsed, received;
     enum playback_phase tracked;
 };
@@ -88,13 +88,20 @@ static inline bool playback_stalled(struct playback_session *s,uint64_t t,enum p
         return false;
     }
     if(!s->tracking||(s->tracked==PB_STARTING)!=(phase==PB_STARTING)){
-        s->tracking=true;s->started=t;s->progress=t;
+        s->tracking=true;s->started=t;s->progress=t;s->refill_until=0;
+    }else if(elapsed!=s->elapsed||(phase!=PB_PLAYING&&received>s->received)){
+        s->progress=t;s->refill_until=0;
+    }else if(s->tracked==PB_BUFFERING&&phase==PB_PLAYING&&!s->refill_until&&
+             t-s->progress>=PB_OUTPUT_TIMEOUT-PB_REFILL_GRACE){
+        /* The decoder clears buffering before reopening PCM and filling
+         * its ring. Permit one restart per real advance, not per toggle. */
+        s->refill_until=t+PB_REFILL_GRACE;
     }
-    if(elapsed!=s->elapsed||(phase!=PB_PLAYING&&received>s->received))s->progress=t;
     s->elapsed=elapsed;s->received=received;s->tracked=phase;
     if(phase==PB_STARTING)
         return t-s->progress>=PB_START_TIMEOUT||
                t-s->started>=PB_START_LIMIT;
-    return t-s->progress>=(phase==PB_BUFFERING?PB_BUFFER_TIMEOUT:PB_OUTPUT_TIMEOUT);
+    return t-s->progress>=PB_BUFFER_TIMEOUT||
+           (phase==PB_PLAYING&&t-s->progress>=PB_OUTPUT_TIMEOUT&&t>=s->refill_until);
 }
 #endif

@@ -348,6 +348,7 @@ done:
 #include "range_download.h"
 static int cache_song(const char *id) {
     if(!stream_mode&&ui_mode&&!strcmp(requested_quality(),"default")&&cached_valid(id))return 1;
+    const uint64_t started_ms=stream_mode?range_clock():0;
     cJSON *j=quality_song_url(id); if (!j) return 0;
     cJSON *song=cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(j,"data"),0);
     const cJSON *code=cJSON_GetObjectItemCaseSensitive(song,"code");
@@ -363,7 +364,7 @@ static int cache_song(const char *id) {
     }
     /* Service often returns an HTTP CDN URL; require the SAME resource over TLS. */
     CURLU *u=curl_url(); char *host=NULL,*scheme=NULL,*secure=NULL,*user=NULL;
-    int ok=0; FILE *f=NULL; char part[256]={0},path[256];
+    int ok=0; FILE *f=NULL; char part[256]={0},path[256];char *write_buffer=NULL;
     mbedtls_md5_context md5; mbedtls_md5_init(&md5);
     if (!u || curl_url_set(u,CURLUPART_URL,url,0) || curl_url_get(u,CURLUPART_HOST,&host,0) ||
         curl_url_get(u,CURLUPART_SCHEME,&scheme,0)) { err="invalid_audio_url"; goto done; }
@@ -392,6 +393,14 @@ static int cache_song(const char *id) {
      * Legacy MP3 readers still require the reserved logical file size. */
     if(stream_mode && (!quality_metadata(part,song)||(!stream_flac&&ftruncate(fd,stream_total))||!publish_stream(0,0))) {close(fd);goto done;}
     f=fdopen(fd,"w+b"); if (!f) { close(fd); goto done; }
+    /* Batch small radio/TLS fragments into one flushed block. The buffer
+     * is optional and remains owned by this worker until fclose. */
+    if(stream_mode){
+        write_buffer=malloc(STREAM_BLOCK);
+        if(write_buffer&&setvbuf(f,write_buffer,_IOFBF,STREAM_BLOCK)){
+            free(write_buffer);write_buffer=NULL;
+        }
+    }
     mbedtls_md5_starts(&md5);
     struct sink body={.max=(size_t)size->valuedouble,.file=f,.md5=&md5};
     if(stream_mode){
@@ -413,6 +422,9 @@ static int cache_song(const char *id) {
     if(stream_mode) {
         if(!publish_stream(stream_total,1))goto done;
         fprintf(stderr,"stream_complete bytes=%zu\n",stream_total);
+        uint64_t elapsed_ms=range_clock()-started_ms;
+        if(elapsed_ms)fprintf(stderr,"stream_verified elapsed_ms=%llu bytes_per_sec=%llu\n",
+                (unsigned long long)elapsed_ms,(unsigned long long)stream_total*1000/elapsed_ms);
         part[0]=0;ok=1;goto done;
     }
     if (rename(part,path)) { err="cache_commit_failed"; goto done; } part[0]=0;
@@ -424,6 +436,7 @@ static int cache_song(const char *id) {
     cJSON_AddStringToObject(result,"md5",hex); ok=emit(result); cJSON_Delete(result);
 done:
     if(f)fclose(f);
+    free(write_buffer);
     if(stream_mode && !ok && *stream_state)publish_stream(0,-1);
     /* Streaming readers retain this inode until the UI stops playback. */
     if(part[0] && !stream_mode)unlink(part);

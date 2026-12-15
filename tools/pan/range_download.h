@@ -2,7 +2,7 @@
  * Included by cloud_music.c after the sequential downloader. */
 #include "../native-cloud/stream_ranges.h"
 struct range_transfer {
- FILE*file;struct stream_ranges map;uint64_t start,pos,end,published,checked;
+ FILE*file;struct stream_ranges map;uint64_t start,pos,end,published,checked,prefix;
  long status;bool valid,redirected,io_error;
 };
 static uint64_t range_clock(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
@@ -31,14 +31,30 @@ static int range_publish(struct range_transfer*r){
  if(end<=r->published)return 1;
  if(fflush(r->file)){r->io_error=true;return 0;}
  ranges_mark(&r->map,r->published,end);r->published=end;
- if(!ranges_save(stream_path,&r->map)||!publish_stream((size_t)ranges_end(&r->map,0),0)){r->io_error=true;return 0;}
+ /* cache_song already published the zero prefix. While filling an island
+  * after a seek, only the bitmap changes. Avoid repeated FAT renames and
+  * resume scanning at the first hole when the gap is filled. */
+ uint64_t prefix=ranges_end(&r->map,r->prefix);
+ if(!ranges_save(stream_path,&r->map)||
+    (prefix!=r->prefix&&!publish_stream((size_t)prefix,0))){r->io_error=true;return 0;}
+ r->prefix=prefix;
  return 1;
 }
 static size_t range_receive(void*data,size_t n,size_t m,void*opaque){
  struct range_transfer*r=opaque;if(cancelled||r->status!=206||!r->valid)return 0;
  if(n&&m>SIZE_MAX/n)return 0;size_t size=n*m;if(r->pos>r->end||size>r->end-r->pos)return 0;
- if(fwrite(data,1,size,r->file)!=size){r->io_error=true;return 0;}r->pos+=size;
- return range_publish(r)?size:0;
+ /* HTTPS callbacks need not line up with the publication boundary. Keep
+  * the partial next block in stdio, instead of flushing its first bytes on
+  * every 64 KiB crossing. A retry/seek still uses the exact file offset. */
+ size_t done=0;
+ while(done<size){
+  size_t piece=STREAM_BLOCK-(size_t)(r->pos%STREAM_BLOCK);
+  if(piece>size-done)piece=size-done;
+  if(fwrite((const unsigned char*)data+done,1,piece,r->file)!=piece){r->io_error=true;return 0;}
+  r->pos+=piece;done+=piece;
+  if((r->pos%STREAM_BLOCK==0||r->pos==r->map.total)&&!range_publish(r))return 0;
+ }
+ return size;
 }
 static uint64_t range_demand(const struct range_transfer*r){
  uint64_t p=ranges_requested(stream_path,r->map.total);

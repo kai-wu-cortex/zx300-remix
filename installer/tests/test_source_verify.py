@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / 'installer'), str(ROOT / 'tools')]
@@ -52,6 +52,107 @@ class BootVerification(unittest.TestCase):
         args = dict(ident=ID, commit=COMMIT, previous=self.previous, paths=list(sv.PATHS),
                     boot_before=BEFORE, challenge=CHALLENGE)
         return sv.generate(**dict(args, **changes))
+
+    def pan_inventory(self):
+        for path in sv.PAN_CLIENTS:
+            self.old[path] = path.encode()
+        self.old[sv.PATHS[-1]] = checks(self.old)
+        self.previous['prior']['checks'] = sha(self.old[sv.PATHS[-1]])
+        files = self.previous['files']
+        for path in (*sv.PAN_CLIENTS, sv.PATHS[-1]):
+            files[path] = dict(mode=0o755 if path in sv.PAN_CLIENTS else 0o644,
+                               size=len(self.old[path]), sha256=sha(self.old[path]))
+        pin = patch.object(portable_upgrade.contract, 'INVENTORY', sha(canonical(files)))
+        pin.start()
+        self.addCleanup(pin.stop)
+
+    def test_legacy_verifier_is_byte_identical(self):
+        self.assertEqual(sha(self.generate()), 'e68f5fd1c1e7c89858e98f7d3730316c2b57c55309b0a62ecaa4c18c003090c6')
+        rows = [dict(path=p,before=sha(self.old[p]),after=sha(self.old[p]+b'prev')) for p in sv.PATHS]
+        link = dict(id='8'*16,rows=rows,pending='6'*64,result='4'*64,engine='3'*64)
+        self.assertEqual(sha(self.generate(sources=[link])), '27f89d5939615a58a66f439b5f819497aadf3a387b58c2fd3997c6dc3800721a')
+
+    def test_pan_requires_explicit_verified_source_and_idle(self):
+        import source_upgrade as u
+        self.pan_inventory()
+        with self.assertRaises(ValueError):
+            self.generate(paths=sv.PAN_PATHS)
+        with self.assertRaises(ValueError):
+            u.prepare(None, None, None, COMMIT, with_pan=True)
+        with self.assertRaises(ValueError):
+            u.plan_paths(dict(layout='pan-v1'))
+        with self.assertRaises(ValueError):
+            u.plan_paths(dict(layout='arbitrary',sources=[{}]))
+        device = Mock()
+        device.shell.return_value = 'busy'
+        with self.assertRaisesRegex(ValueError, 'Disconnect'):
+            u.check_pan_idle(device)
+
+    def test_recursive_pan_upgrade_and_later_app_only_build(self):
+        import source_upgrade as u
+        self.pan_inventory()
+        installed = dict(self.old)
+        arm = bytearray(64)
+        arm[:6] = b'\x7fELF\x01\x01'
+        arm[18] = 40
+        arm[37] = 4
+        blob = bytes(arm)
+        inputs = [blob,blob,b'ZX300NativeCloud.qml visibleArtRows',
+                  blob+b'ZRAM_BOOT disabled-by-build RUST_LITE_PRESSURE',
+                  blob+b'ZX300_PAN_KEYS',blob+b'ZX300_PAN_KEYS ZX300_A2DP_PEER']
+        device = Mock()
+        device.pull.side_effect = lambda name,out: out.write_bytes(installed[name[1:]])
+        device.shell.side_effect = lambda cmd,*_: ('idle' if 'pan_name' in cmd else '32768 4096 500000')
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(u,'original',return_value=self.previous), \
+             patch.object(u,'source_head',return_value=COMMIT), \
+             patch.object(u,'source_folders'), patch.object(u,'link_proof',return_value='8'*64), \
+             patch.object(u,'admit_before',return_value=dict(boot=BEFORE,transactions=21)):
+            root = Path(tmp).resolve()
+            build = root/'build'
+            build.mkdir()
+            parent = None
+            for index, pan in enumerate((False, True, True, False)):
+                work = root/('upgrade%d'%index)
+                proof = dict(source_commit=COMMIT)
+                # Extra build files alone must never enable the PAN transaction.
+                for name,raw in zip(sv.PAN_PATHS, inputs):
+                    data = raw+bytes([index])
+                    (build/Path(name).name).write_bytes(data)
+                    proof[Path(name).name] = dict(bytes=len(data),sha256=sha(data))
+                (build/'build.json').write_bytes(canonical(proof))
+                u.prepare(device,work,build,COMMIT,verified=parent,with_pan=pan)
+                _,meta = u.load_plan(device,work)
+                names = sv.PAN_PATHS if pan else sv.PATHS
+                self.assertEqual(sv.row_paths(meta['rows']), names)
+                for i,name in enumerate(names):
+                    self.assertEqual((work/'originals'/str(i)).read_bytes(),installed[name])
+                    installed[name] = (work/'new'/str(i)).read_bytes()
+                self.assertEqual(installed[sv.PATHS[-1]],checks(installed))
+                if pan:
+                    selected = [(work/'new'/str(i)).read_bytes() for i in range(6)]
+                    for bad in [selected[:-1],selected[:4]+selected[4:][::-1],
+                                selected[:4]+[b'ZX300_PAN_KEYS',selected[5]]]:
+                        with self.assertRaises(ValueError):
+                            u.payload(self.previous,meta,bad)
+                plan = sha((work/'plan.json').read_bytes())
+                request = canonical(dict(boot=BEFORE,engine=sha(b'engine')))
+                receipt = ('ZXS-R1\n%s\n%s\n%s\n%s\n%s\n' %
+                           (meta['id'],COMMIT,meta['challenge'],sha(installed[sv.PATHS[-1]]),AFTER)).encode()
+                verified = dict(phase='verified',id=meta['id'],parent=meta['parent'],source_commit=COMMIT,
+                                history='7'*64,installed=plan,system_backup=meta['system_backup'])
+                for name, data in {'apply.sh':b'engine','apply-requested':request,'apply-reboot':request,
+                                   'apply-checked':plan.encode(),'result':receipt,
+                                   'apply-verified.json':canonical(verified)}.items():
+                    (work/name).write_bytes(data)
+                parent = work
+            for name in ('originals/4','new/5','new/6','new/7','build.json'):
+                path = root/'upgrade1'/name
+                good = path.read_bytes()
+                path.write_bytes(good+b'x')
+                with self.assertRaises(ValueError):
+                    u.load_plan(device,work)
+                path.write_bytes(good)
 
     def test_host_delta_binds_all_bytes_and_unchanged_entries(self):
         import source_upgrade as upgrade
@@ -263,7 +364,29 @@ class BootVerification(unittest.TestCase):
         self._check_boot_receipt([link], installed, records,
                                  [state+'result', tx+'backup/3', tx+'engine-id', tx+'state'])
 
-    def _check_boot_receipt(self, sources=(), installed=None, records=None, damaged=()):
+    @unittest.skipUnless(SH, 'requires a POSIX shell')
+    def test_pan_receipt_across_mixed_backups(self):
+        self.pan_inventory()
+        installed = dict(self.old)
+        records, sources, damaged = {}, [], []
+        for ident, names in [('6'*16, sv.PATHS), ('8'*16, sv.PAN_PATHS)]:
+            tx = sv.BASE+'source-'+ident+'/'
+            state = 'data/zx300-remix-source-'+ident+'/'
+            records[tx+'state'] = b'committed\n'
+            before = dict(installed)
+            for i, path in enumerate(names):
+                records[tx+'backup/'+str(i)] = before[path]
+                installed[path] += ident.encode()
+            installed[names[-1]] = checks(installed)
+            rows = [dict(path=p,before=sha(before[p]),after=sha(installed[p])) for p in names]
+            records[state+'pending'], records[state+'result'] = b'pending', b'result'
+            records[tx+'engine-id'] = (sha(canonical(rows))+'\n').encode()
+            sources.append(dict(id=ident, rows=rows, pending=sha(records[state+'pending']),
+                                result=sha(records[state+'result']),engine=sha(records[tx+'engine-id'])))
+            damaged.append(tx+'backup/5')  # old table vs. audio client
+        self._check_boot_receipt(sources, installed, records, damaged, sv.PAN_PATHS)
+
+    def _check_boot_receipt(self, sources=(), installed=None, records=None, damaged=(), names=sv.PATHS):
         if installed is None:
             installed = self.old
         records = records or {}
@@ -281,7 +404,7 @@ class BootVerification(unittest.TestCase):
                 put(path, raw)
             for path, raw in records.items():
                 put(path, raw)
-            for i, path in enumerate(sv.PATHS):
+            for i, path in enumerate(names):
                 put(TX+'backup/'+str(i), installed[path])
             put(TX+'state', b'committed\n')
             put('emmc@bootimg', BOOT)
@@ -290,11 +413,11 @@ class BootVerification(unittest.TestCase):
             put('proc/mounts', b'/emmc@android /system ext4 ro,nodev 0 0\n/emmc@contents /contents vfat rw,nodev 0 0\n')
             boot = 'proc/sys/kernel/random/boot_id'
             put(boot, BEFORE.encode()+b'\n')
-            script = self.generate(sources=sources)
+            script = self.generate(sources=sources, paths=names)
             content = dict(installed)
-            for path in sv.PATHS[:4]:
+            for path in names[:-2]:
                 content[path] += b'updated'
-            content[sv.PATHS[4]] = script
+            content[names[-2]] = script
             for path, raw in content.items():
                 put(path, raw)
             def install_table(data):
@@ -312,6 +435,12 @@ class BootVerification(unittest.TestCase):
             run(False)
             self.assertFalse(result.exists())
             put(boot, AFTER.encode()+b'\n')
+            if names == sv.PAN_PATHS:
+                for i in (4, 5, 7):
+                    put(TX+'backup/'+str(i), b'bad')
+                    run(False)
+                    self.assertFalse(result.exists())
+                    put(TX+'backup/'+str(i), installed[names[i]])
             for path in damaged:
                 with self.subTest(damaged=path):
                     put(path, b'bad')
@@ -321,7 +450,7 @@ class BootVerification(unittest.TestCase):
             put(RX+'host-confirmed.txt', b'bad')
             run(False)
             put(RX+'host-confirmed.txt', self.records()[RX+'host-confirmed.txt'])
-            install_table(checks({k:v for k,v in content.items() if k != sv.PATHS[4]}))
+            install_table(checks({k:v for k,v in content.items() if k != names[-2]}))
             run(False)
             self.assertFalse(result.exists())
             install_table(checks(content))

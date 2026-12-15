@@ -22,7 +22,7 @@ from portable_commit import installed_source
 from portable_package import write_new
 from portable_host import last_install, ledger
 from portable_upgrade import verify_previous
-from source_verify import PATHS
+from source_verify import PATHS, PAN_PATHS, PAN_CLIENTS, row_paths
 import source_verify
 import source_engine
 
@@ -102,6 +102,7 @@ def check_rollback(d,prev,link):
     need(d.digest(old_tx+'/engine-id')==sha((token(link['engine'])+'\n').encode()))
     d.shell('test ! -e '+old_state+'/enabled.saved\ntest ! -L '+old_state+'/enabled.saved\n'
             'test ! -e '+old_state+'/result\ntest ! -L '+old_state+'/result')
+    # Retained attempts are restricted to the first (six-file) migration.
     for i,path in enumerate(PATHS):
         need(d.digest(old_tx+'/backup/'+str(i))==prev['files'][path]['sha256'])
 
@@ -127,7 +128,7 @@ def link_proof(d,prev,meta):
 def predecessor_files(prev, meta):
     files = dict(prev['files'])
     for source in meta.get('sources',[]):
-        need(tuple(row['path'] for row in source['rows'])==PATHS)
+        need(set(row_paths(source['rows'])) <= files.keys())
         for row in source['rows']:
             path = row['path']
             old = files[path]
@@ -193,21 +194,45 @@ def identity(previous, ident, rollback=False, history=None, sources=()):
     return '\n'.join(lines)
 
 
+def plan_paths(meta):
+    # Unversioned plans predate the opt-in radio update. Never infer this
+    # choice from extra build files, missing files or row counts.
+    if 'layout' not in meta:
+        return PATHS
+    need(meta['layout']=='pan-v1' and meta.get('sources'),
+         'PAN requires a verified source predecessor')
+    return PAN_PATHS
+
+
+def check_pan_idle(d):
+    need(d.shell('(\n'+source_engine.PAN_IDLE+'\n) && echo idle || echo busy')=='idle',
+         'Disconnect the PAN hotspot, stop scans and exit the music app before updating both clients')
+
+
 def payload(previous, meta, inputs):
     ident, commit, challenge = meta['id'], meta['commit'], meta['challenge']
-    need(len(inputs) == 4 and all(isinstance(b, bytes) and 0 < len(b) < 12*1024**2 for b in inputs))
-    for data in (inputs[0], inputs[1], inputs[3]):
+    targets = plan_paths(meta)
+    need(len(inputs) == len(targets)-2 and all(isinstance(b, bytes) and 0 < len(b) < 12*1024**2 for b in inputs))
+    for path, data in zip(targets, inputs):
+        if path == PATHS[2]:
+            continue
         need(data[:6] == b'\x7fELF\x01\x01' and data[18:20] == b'\x28\x00'
              and int.from_bytes(data[36:40], 'little') & 0x400, 'Require ARM hard-float binaries')
+        if path in PAN_CLIENTS:
+            need(b'ZX300_PAN_KEYS' in data and (b'ZX300_A2DP_PEER' in data)==(path==PAN_CLIENTS[1]),
+                 'Expected the matching PAN and PAN + audio clients')
     need(b'ZRAM_BOOT' in inputs[3] and b'RUST_LITE_PRESSURE' in inputs[3])
     need(b'ZX300NativeCloud.qml' in inputs[2] and b'visibleArtRows' in inputs[2])
     sources = meta.get('sources',[])
     if sources:
         need(b'ZRAM_BOOT disabled-by-build' in inputs[3] and b'/dev/block/zram0' not in inputs[3],
              'Expected the Rust launcher with swap initialization excluded')
-    verifier = source_verify.generate(ident, commit, previous, PATHS, meta['boot'], challenge, sources)
-    artifacts = dict(zip(PATHS, [*inputs, verifier]))
+    verifier = source_verify.generate(ident, commit, previous, targets, meta['boot'], challenge, sources)
+    artifacts = dict(zip(targets, [*inputs, verifier]))
     before = predecessor_files(previous,meta)
+    if targets == PAN_PATHS:
+        need(all(before[path]['mode']==0o755 and before[path]['size']>0 for path in PAN_CLIENTS),
+             'Expected two installed executable PAN clients')
     inventory = dict(before)
     for path, data in artifacts.items():
         inventory[path] = dict(inventory[path], sha256=sha(data), size=len(data))
@@ -216,7 +241,7 @@ def payload(previous, meta, inputs):
     artifacts[CHECKS] = checks
     pending = f'ZXS1\n{ident}\n{commit}\n{challenge}\n{sha(checks)}\n'.encode('ascii')
     rows = []
-    for path in PATHS:
+    for path in targets:
         old, data = before[path], artifacts[path]
         rows.append(dict(path=path, before=old['sha256'], before_mode=old['mode'],
                          before_size=old['size'], after=sha(data), size=len(data), mode=old['mode']))
@@ -285,15 +310,18 @@ def source_folders(d,meta):
     need(set(folders.splitlines())==expected, 'Preserve unknown source transactions')
 
 
-def prepare(d, work, build, commit, retained=None, verified=None):
+def prepare(d, work, build, commit, retained=None, verified=None, *, with_pan=False):
+    need(not with_pan or (verified is not None and retained is None),
+         '--with-pan requires --after-verified')
     need(not work.exists() and not work.is_symlink(), 'Do not overwrite a source transaction')
     need(ROOT not in work.parents, 'Keep device archives outside the repository')
     need(token(commit,40) == source_head())
     previous = original(d)
-    inputs = [readfile(build/Path(n).name) for n in PATHS[:4]]
+    targets = PAN_PATHS if with_pan else PATHS
+    inputs = [readfile(build/Path(n).name) for n in targets[:-2]]
     proof = json.loads(readfile(build/'build.json'))
     need(proof['source_commit'] == commit)
-    for n, data in zip(PATHS,inputs):
+    for n, data in zip(targets,inputs):
         need(proof[Path(n).name] == {'bytes':len(data),'sha256':sha(data)})
     ident = secrets.token_hex(8)
     meta = dict(id=ident, commit=commit, challenge=secrets.token_hex(32),
@@ -307,6 +335,9 @@ def prepare(d, work, build, commit, retained=None, verified=None):
             meta['retained']=rollback
     if retained is not None:
         meta['retained']=previous_rollback(d,retained)
+    if with_pan:
+        meta['layout']='pan-v1'
+        check_pan_idle(d)
     source_folders(d,meta)
     facts=admit_before(d,previous,meta)
     meta['boot']=facts['boot']
@@ -343,7 +374,9 @@ def load_plan(d,work,previous=None,depth=0):
         sources, rollback = verified_parent(d,work,meta['sources'][-1]['folder'],prev,depth)
         need(meta['sources']==sources and meta.get('retained')==rollback,
              'Verified source chain differs from the archived plans')
-    inputs = [readfile(work/'new'/str(i)) for i in range(4)]
+    targets = plan_paths(meta)
+    need(row_paths(meta['rows']) == targets)
+    inputs = [readfile(work/'new'/str(i)) for i in range(len(targets)-2)]
     assets, pending, rows = payload(prev, meta, inputs)
     need(meta['rows']==rows and readfile(work/'pending')==pending and sha(pending)==meta['pending'])
     for i, row in enumerate(rows):
@@ -351,7 +384,7 @@ def load_plan(d,work,previous=None,depth=0):
         need(readfile(work/'new'/str(i))==assets[row['path']])
     proof=json.loads(readfile(work/'build.json'))
     need(proof['source_commit']==meta['commit'])
-    for path, data in zip(PATHS,inputs):
+    for path, data in zip(targets,inputs):
         need(proof[Path(path).name]=={'bytes':len(data),'sha256':sha(data)})
     return prev, meta
 
@@ -416,6 +449,9 @@ def resume_staged(d,work):
 
 def migrate(d, work, rollback):
     prev, meta = load_plan(d,work)
+    targets = plan_paths(meta)
+    if targets == PAN_PATHS:
+        check_pan_idle(d)
     ident = meta['id']
     stage, state, tx = paths(ident)
     pending = meta['pending']
@@ -447,7 +483,7 @@ def migrate(d, work, rollback):
         d.shell('umask 077\n$B mkdir -p '+stage+'/new/system/vendor/rockbox-zx300/network')
         for i,row in enumerate(meta['rows']):
             put(d,work/'new'/str(i),stage+'/new/'+row['path'])
-        d.shell('$B sh -n '+stage+'/new/'+PATHS[4])
+        d.shell('$B sh -n '+stage+'/new/'+targets[-2])
         d.shell('umask 077\n$B mkdir '+state)
         put(d,work/'pending',state+'/pending')
         d.shell('$B chmod 600 '+state+'/pending\n$B sync')
@@ -535,14 +571,17 @@ def main():
     parent=ap.add_mutually_exclusive_group()
     parent.add_argument('--after-rollback',type=Path)
     parent.add_argument('--after-verified',type=Path)
+    ap.add_argument('--with-pan',action='store_true',help='Also replace the two PAN clients on a verified source installation')
     ap.add_argument('--skip-system-backup',action='store_true')
     args=ap.parse_args()
+    if args.with_pan and (args.action!='prepare' or not args.after_verified):
+        ap.error('--with-pan is only valid for prepare with --after-verified')
     d=unique(args.adb.absolute())
     work=args.work.resolve()
     if args.action=='prepare':
         need(args.build and args.commit and args.skip_system_backup,'Explicit backup policy required')
         prepare(d,work,args.build.resolve(),args.commit,args.after_rollback,
-                args.after_verified.resolve() if args.after_verified else None)
+                args.after_verified.resolve() if args.after_verified else None,with_pan=args.with_pan)
     elif args.action=='resume-staged':
         resume_staged(d,work)
     elif args.action in ('apply','rollback'):

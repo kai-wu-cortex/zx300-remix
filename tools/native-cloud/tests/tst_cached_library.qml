@@ -53,6 +53,38 @@ Item {
    command="";arg="";body={};reads=[];downloads=[];answer=202;
   }
   function cleanup(){app.api="";app.visible=false;}
+  function test_player_palette_and_single_lyric_under_memory_limits(){
+   app.api="http://fixture/";app.page="player";app.coverMode=false;app.rows=[];
+   var track=tracks(48,1,true)[0],lrc="[ar:歌手]\n[00:01][00:06]A\n[00:03.500]B\n[00:03.500]最后一行\n[00:07]  ";
+   function show(ms,rev,text,cached){
+    app.consume({active:true,revision:19,network:"disconnected",artState:"ready",
+     quality:"lossless",sourceQuality:{format:"flac"},queue:[track],lyricRevision:rev,lyrics:text,
+     player:{song:track,elapsed:ms,volume:24,offlineOnly:!!cached,catalog:cached?"14":""}});
+   }
+   show(990,88,lrc,false);
+   var line=find("CloudPlayerLyric"),cover=find("CloudCatalogCover");
+   compare(line.text,"");compare(line.cues.length,4);var cues=line.cues;
+   show(1000,88,lrc,false);compare(line.text,"A");verify(line.cues===cues);
+   show(3500,88,lrc,false);compare(line.text,"最后一行");
+   show(7000,88,lrc,false);compare(line.text,"A");
+   show(3499,88,lrc,false);compare(line.text,"A");
+   compare(app.lyrics.length,0);compare(find("CloudLyrics").count,0);
+   tryCompare(cover,"status",Image.Ready);
+   var wash=find("CloudAlbumWash");tryCompare(wash,"active",true);
+   var palette=find("CloudAlbumPalette");verify(!!palette);
+   compare(palette.sourceItem,cover);compare(palette.textureSize,Qt.size(3,3));
+   health={pressure:2};cover.checkHealth();tryCompare(wash,"active",false);
+   tryVerify(function(){return !find("CloudAlbumPalette");});compare(line.text,"A");
+   show(3999,89,"",true);compare(line.text,"");compare(line.cues,null);
+   show(3999,90,"[00:01.00]缓存歌词",true);compare(line.text,"缓存歌词");
+   health={pressure:1};cover.checkHealth();tryCompare(wash,"active",true);
+   compare(cover.sourceSize.width,240);
+   app.openLyrics();tryCompare(find("CloudLyrics"),"count",1);compare(line.cues,null);
+   tryVerify(function(){return !app.lyricAnimating;});compare(app.activeLine,0);
+   compare(app.lyrics[0].text,"缓存歌词");
+   app.back();compare(line.text,"缓存歌词");compare(app.lyrics.length,0);
+   app.page="home";compare(line.cues,null);tryCompare(wash,"active",false);
+  }
   function test_online_flac_releases_cover_and_hidden_lyrics(){
    app.api="http://fixture/";app.page="player";app.coverMode=false;app.rows=[];
    var track=tracks(80,1,true)[0];

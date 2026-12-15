@@ -12,6 +12,18 @@ BASE = 'system/vendor/rockbox-zx300/'
 PATHS = tuple(BASE + name for name in (
     'network/cloud-music', 'network/cloud-player', 'sony-cloud-body.js',
     'launcher', 'firmware-verify.sh', 'firmware-checksums.sha256'))
+PAN_CLIENTS = (BASE + 'network/client', BASE + 'network/client-audio')
+PAN_PATHS = PATHS[:-2] + PAN_CLIENTS + PATHS[-2:]
+
+
+def row_paths(rows):
+    """Backup indices belong to the transaction that created them."""
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError('Invalid source rows')
+    names = tuple(row.get('path') for row in rows)
+    if names not in (PATHS, PAN_PATHS):
+        raise ValueError('Unexpected source replacement paths or backup order')
+    return names
 
 
 def _hex(value, size=64):
@@ -29,8 +41,11 @@ def generate(ident, commit, previous, paths, boot_before, challenge, sources=())
     _hex(ident, 16)
     _hex(commit, 40)
     _hex(challenge)
-    if not isinstance(paths, (tuple, list)) or tuple(paths) != PATHS:
+    if not isinstance(paths, (tuple, list)) or tuple(paths) not in (PATHS, PAN_PATHS):
         raise ValueError('Unexpected source replacement paths or backup order')
+    paths = tuple(paths)
+    if paths == PAN_PATHS and not sources:
+        raise ValueError('PAN requires a verified source predecessor')
     if not isinstance(boot_before, str) or not re.fullmatch(
             '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', boot_before) or not uuid.UUID(boot_before).int:
         raise ValueError('Expected a canonical boot UUID')
@@ -39,7 +54,7 @@ def generate(ident, commit, previous, paths, boot_before, challenge, sources=())
     prior = previous['prior']
     profile = previous['profile']
     if (previous['version'] != '1.3.0' or prior['id'] == ident or
-            prior['nonce'] == challenge or not set(PATHS) <= previous['files'].keys()):
+            prior['nonce'] == challenge or not set(paths) <= previous['files'].keys()):
         raise ValueError('Expected a distinct upgrade from portable 1.3')
     old = prior['id']
     boot = profile['normal']['/emmc@bootimg']
@@ -56,13 +71,14 @@ def generate(ident, commit, previous, paths, boot_before, challenge, sources=())
         '$OLD/system-backup-policy': _proof(prior['policy']),
         '$TX/state': _proof('committed'),
     }
-    # Keep the original RX contract intact. Only the six before-images move
-    # forward. With no sources the 1.3 migration script stays byte-identical.
-    before = [previous['files'][path]['sha256'] for path in PATHS]
+    # The verifier and table can be at 4/5 or 6/7. Carry hashes by path,
+    # but always check each transaction's original backup numbering.
+    before = {path: previous['files'][path]['sha256']
+              for path in PAN_PATHS if path in previous['files']}
     seen = {ident, old}
     for link in sources:
         source = _hex(link['id'], 16)
-        if source in seen or tuple(r['path'] for r in link['rows']) != PATHS:
+        if source in seen or not set(row_paths(link['rows'])) <= before.keys():
             raise ValueError('Unexpected source predecessor')
         seen.add(source)
         state = '/data/zx300-remix-source-' + source
@@ -72,17 +88,19 @@ def generate(ident, commit, previous, paths, boot_before, challenge, sources=())
         proofs[tx + '/state'] = _proof('committed')
         proofs[tx + '/engine-id'] = _hex(link['engine'])
         for index, row in enumerate(link['rows']):
-            if row['before'] != before[index]:
+            path = row['path']
+            if row['before'] != before[path]:
                 raise ValueError('Discontinuous source inventory')
-            proofs[tx + '/backup/%d' % index] = before[index]
-            before[index] = _hex(row['after'])
-    for index, digest in enumerate(before):
-        proofs['$TX/backup/%d' % index] = digest
+            proofs[tx + '/backup/%d' % index] = before[path]
+            before[path] = _hex(row['after'])
+    for index, path in enumerate(paths):
+        proofs['$TX/backup/%d' % index] = before[path]
     values = {
         'ID': ident, 'COMMIT': commit, 'CHALLENGE': challenge, 'OLD': old,
         'BOOT': boot, 'BEFORE': boot_before, 'MODEL': profile['model_id'],
         'PROOFS': '\n'.join('check "%s" %s' % pair for pair in proofs.items()),
-        'CHANGES': '\n'.join('    changed["/%s"]=1' % path for path in PATHS[:-1]),
+        'CHANGES': '\n'.join('    changed["/%s"]=1' % path for path in paths[:-1]),
+        'TABLE': str(len(paths) - 1),
     }
     return re.sub('@([A-Z]+)@', lambda m: values[m[1]], _SCRIPT).encode('ascii')
 
@@ -143,7 +161,7 @@ directory "$OLD/backup"
 test "$(digest /emmc@bootimg)" = @BOOT@
 # The previous table is pinned by the verified RX record. Retain its exact
 # path set and all untouched hashes. Compare one line at a time on the player.
-$B awk -v old="$TX/backup/5" '
+$B awk -v old="$TX/backup/@TABLE@" '
 BEGIN {
 @CHANGES@
 }

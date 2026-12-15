@@ -28,7 +28,13 @@ Item {
   var loader=child(child(child(rootItem,6),0),2);
   return loader&&loader.item&&loader.item.visible?loader.item:null;
  }
- function player(){
+ function isPlayer(p){
+  return p.is_activated&&p.currently_playing_time!==undefined&&p.total_playback_time!==undefined;
+ }
+ function isHome(p){
+  return p.pageindex!==undefined&&p.icon_list!==undefined&&typeof p.setpageindex==="function";
+ }
+ function centerPage(forRefresh){
   // Sony keeps neighbouring screens loaded and visible during a swipe.
   // Only the page at the centre of the settled grid owns playback.
   var viewport=child(swipe,0),area=child(viewport,0);
@@ -36,40 +42,90 @@ Item {
      area.width!==3*viewport.width||area.height!==3*viewport.height||
      area.x!==-viewport.width||area.y!==-viewport.height||
      (gesture&&gesture.swipeDirection))return null;
+  var match=null;
   for(var i=0;i<area.children.length;i++){
    var p=area.children[i].item;
-   if(p&&p.visible&&p.is_activated&&p.x===viewport.width&&p.y===viewport.height&&
-      p.opacity===1&&p.currently_playing_time!==undefined&&p.total_playback_time!==undefined)return p;
+   if(!p||!p.visible||p.opacity!==1||p.x!==viewport.width||p.y!==viewport.height)continue;
+   // Sony's title and controls belong to a separate window. Sound settings
+   // and other centre pages can be on screen without playback properties.
+   var registered=forRefresh&&p.z===2&&p.objectName&&area.cache&&area.cache[p.objectName]===p;
+   if(isPlayer(p)||(forRefresh&&isHome(p))||registered){
+    if(match&&match!==p)return null;
+    match=p;
+   }
   }
-  return null;
+  return match;
  }
+ function player(){return centerPage(false);}
  function spectrumPage(){
   var p=player();
   return p&&typeof p.initializeSpeAnaView==="function"?p:null;
  }
- // Qt 5.3 can retain the Animator's last render transform after Sony has
- // re-centred the content. Invalidate it once after a completed transition.
- // Restore scale within this JS turn, before scene sync. Never redirect the
- // stock Animators or write their x/y properties, including during wake.
- function syncPlayer(){
+ // The native animator, page binding and viewport resize can finish on
+ // different turns. Wait for the centred destination, then invalidate
+ // both transforms once. Keep Sony's bindings, geometry and gesture owner.
+ property bool sawDirection:false
+ property Item settlingGrid:null
+ function cancelSync(){
+  fallback.stop();afterSwipe.stop();watchResize.stop();settlingGrid=null;sawDirection=false;
+ }
+ function scheduleSync(){
+  cancelSync();
+  if(!gesture)return;
+  if(gesture.pressed){sawDirection=true;return;}
+  var viewport=child(swipe,0),area=child(viewport,0);
+  if(!area||area!==motion.pageGrid||area.width!==3*viewport.width)return;
+  settlingGrid=area;
+  watchResize.start();
+  afterSwipe.start();
+ }
+ function syncDestination(){
   if(!gesture||gesture.pressed||!nativeApp||nativeApp.visible||nativeApp.analysisOpen||
-     currentDialog()||!player())return;
-  var area=motion.pageGrid;
-  if(!area||area!==child(child(swipe,0),0)||area.scale!==1||area.rotation!==0)return;
+     currentDialog()){cancelSync();return;}
+  var area=motion.pageGrid, page=centerPage(true);
+  if(!area||area!==settlingGrid||area!==child(child(swipe,0),0)){cancelSync();return;}
+  if(!page||area.scale!==1||area.rotation!==0||page.scale!==1||page.rotation!==0){
+   if(watchResize.running)afterSwipe.restart();
+   return;
+  }
+  // Never write x/y or redirect a native Animator. Restore scale before
+  // scene sync so neither transform is presented at the temporary size.
   area.scale=1.0001;
   area.scale=1;
+  if(isPlayer(page)||isHome(page)){
+   page.scale=1.0001;
+   page.scale=1;
+  }
  }
- Timer {id:afterSwipe;interval:32;onTriggered:bridge.syncPlayer()}
+ // The independent footer may reconfigure the screen height after the
+ // animation. Listen only within this transition and coalesce resizes.
+ Timer {id:watchResize;interval:620;onTriggered:bridge.cancelSync()}
+ Connections {
+  target:bridge.settlingGrid
+  onHeightChanged:if(watchResize.running)afterSwipe.restart()
+ }
+ Timer {id:afterSwipe;interval:40;onTriggered:bridge.syncDestination()}
+ // Cancelled fades can reset direction without a finishedAnimation.
+ Timer {id:fallback;interval:330;onTriggered:bridge.scheduleSync()}
  Connections {
   target:bridge.gesture
-  onPressedChanged:if(bridge.gesture&&bridge.gesture.pressed){afterSwipe.stop();bridge.deadline=0;}
-  onFinishedAnimation:afterSwipe.restart()
+  ignoreUnknownSignals:true
+  onPressedChanged:{
+   if(bridge.gesture&&bridge.gesture.pressed){bridge.cancelSync();bridge.deadline=0;}
+   else if(bridge.gesture&&bridge.sawDirection&&!bridge.gesture.swipeDirection)fallback.restart();
+  }
+  onSwipeDirectionChanged:{
+   if(bridge.gesture&&bridge.gesture.swipeDirection){
+    bridge.cancelSync();bridge.sawDirection=true;
+   }else if(bridge.gesture&&bridge.sawDirection&&!bridge.gesture.pressed)fallback.restart();
+  }
+  onFinishedAnimation:bridge.scheduleSync()
  }
  Connections {
   target:bridge.nativeApp
   onAnalysisOpenChanged:if(bridge.nativeApp&&!bridge.nativeApp.analysisOpen&&bridge.nativeApp.analysisSony===bridge){
    bridge.resetMeter();
-   if(bridge.gesture)afterSwipe.restart();
+   bridge.scheduleSync();
   }
  }
  function option(d){
@@ -155,7 +211,7 @@ Item {
   d.hint=d.title?(d.title+(d.artist?"  /  "+d.artist:"")):"Sony 原生频谱 · 31 级";
   return d;
  }
- function uninstall(){afterSwipe.stop();resetMeter();stopped=true;panel=null;deadline=0;if(nativeApp&&nativeApp.analysisSony===bridge)nativeApp.closeAnalyzer();}
+ function uninstall(){cancelSync();resetMeter();stopped=true;panel=null;deadline=0;if(nativeApp&&nativeApp.analysisSony===bridge)nativeApp.closeAnalyzer();}
  Timer {interval:250;repeat:true;running:!bridge.stopped&&!!bridge.rootItem&&!!bridge.nativeApp&&!bridge.nativeApp.visible;onTriggered:bridge.refresh()}
  Rectangle {
   id:entry;objectName:"SonyAnalysisAction"

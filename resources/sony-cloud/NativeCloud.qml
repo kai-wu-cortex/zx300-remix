@@ -807,19 +807,39 @@ Rectangle {
   }
   if(typeof sessionData.lyricRevision!=="number"||sessionData.lyricRevision===lyricSeen)return;
   lyricSeen=sessionData.lyricRevision;
-  parseLyrics(sessionData.lyrics||"");
+  lyrics=parseLyrics(sessionData.lyrics||"",false);
  }
- function parseLyrics(text){
-  var a=[],re=/\[(\d+):(\d+(?:\.\d+)?)\]/g,tags=/\[[^\]]*\]/g;
+ function lyricWords(line){return line.replace(/\[[^\]]*\]/g,"").trim();}
+ function parseLyrics(text,compact){
+  // On the bounded player keep just one number per timestamp. A cue encodes
+  // its millisecond time and source line offset; the service caps LRC at 64 KiB.
+  // Sorting also handles shared lines, out-of-order tags and duplicate times.
+  var a=[],stride=text.length+1,re=/\[(\d+):(\d+(?:\.\d+)?)\]/g;
   for(var start=0;start<text.length;start=end+1){
    var end=text.indexOf("\n",start);
    if(end<0)end=text.length;
-   var line=text.substring(start,end),words=line.replace(tags,"").trim(),m;
+   var line=text.substring(start,end),words=lyricWords(line),m;
    if(!words)continue;
    re.lastIndex=0;
-   while((m=re.exec(line))!==null)a.push({at:Number(m[1])*60000+Number(m[2])*1000,text:words});
+   while((m=re.exec(line))!==null){
+    var at=Math.round(Number(m[1])*60000+Number(m[2])*1000);
+    if(at<=4294967295)a.push(compact?at*stride+start:{at:at,text:words});
+   }
   }
-  a.sort(function(a,b){return a.at-b.at;});lyrics=a;
+  return compact?a.sort(function(a,b){return a-b;}):a.sort(function(a,b){return a.at-b.at;});
+ }
+ function lyricOffset(index,stride,elapsed){
+  var lo=0,hi=index.length,limit=(Math.floor(elapsed)+1)*stride;
+  while(lo<hi){
+   var mid=Math.floor((lo+hi)/2);
+   if(index[mid]<limit)lo=mid+1;else hi=mid;
+  }
+  return lo?index[lo-1]%stride:-1;
+ }
+ function lyricAt(text,start){
+  if(start<0)return "";
+  var end=text.indexOf("\n",start);
+  return lyricWords(text.substring(start,end<0?text.length:end));
  }
  function consume(s){
   // A completed cache write changes the URL itself. Drop only the delayed
@@ -1003,8 +1023,27 @@ Rectangle {
   sourceSize:pressure===0?Qt.size(480,480):Qt.size(240,240)
   source:pressure<2?targetArt:""
   onStatusChanged:if(status===Image.Error&&targetArt)app.artDecodeError()
-  Rectangle {anchors.bottom:parent.bottom;width:parent.width;height:180;visible:parent.status===Image.Ready
-   gradient:Gradient {GradientStop {position:0;color:Qt.rgba(app.baseInk.r,app.baseInk.g,app.baseInk.b,0)} GradientStop {position:1;color:app.baseInk}}
+ }
+ // Reuse the single pressure-checked cover as a tiny, smoothly interpolated
+ // palette. No second JPEG request, full-size canvas or GPU readback. Keep
+ // the wash outside the sampled Image so it cannot feed back into itself.
+ Loader {objectName:"CloudAlbumWash";active:catalogCover.visible&&catalogCover.status===Image.Ready
+  x:catalogCover.x;y:catalogCover.y+300*catalogCover.scale
+  width:480;height:540;scale:catalogCover.scale;transformOrigin:Item.TopLeft
+  sourceComponent:Component {
+   Item {
+    ShaderEffectSource {objectName:"CloudAlbumPalette";y:180;width:480;height:360
+     sourceItem:catalogCover;textureSize:Qt.size(3,3);smooth:true;live:true
+    }
+    Rectangle {anchors.fill:parent
+     gradient:Gradient {
+      GradientStop {position:0;color:Qt.rgba(app.baseInk.r,app.baseInk.g,app.baseInk.b,0)}
+      GradientStop {position:1/3;color:app.baseInk}
+      GradientStop {position:0.57;color:"#890b0913"}
+      GradientStop {position:1;color:"#ca0b0913"}
+     }
+    }
+   }
   }
  }
  Loader {active:app.visible&&!app.boundedArtwork;sourceComponent:Component {
@@ -1574,6 +1613,18 @@ Rectangle {
   Item {id:playerMetadata;objectName:"CloudPlayerMetadata";width:480;height:520
   Text {id:playerTitle;font.family:app.uiFont;x:34;y:444;width:345;text:song.name||"未知歌曲";textFormat:Text.PlainText;color:"white";font.pixelSize:29;font.bold:true;elide:Text.ElideRight}
   Text {id:playerArtist;objectName:"CloudPlayerArtist";font.family:app.uiFont;x:34;y:483;width:345;textFormat:Text.PlainText;text:app.fillingAudio?app.bufferingText():(song.artist||"")+(player.offline?" · 离线":"");color:"#ccffffff";font.pixelSize:21;elide:Text.ElideRight}
+  Text {id:playerLyric;objectName:"CloudPlayerLyric";x:34;y:512;width:412;height:25
+   visible:page==="player"&&!app.analysisOpen&&!app.coverMode&&!!app.song.id
+   // Binding the index to the string, rather than the polling object, keeps
+   // unchanged lyrics indexed across status deltas. Release it on page exit.
+   readonly property string raw:visible&&app.boundedArtwork?(app.sessionData.lyrics||""):""
+   readonly property var cues:raw?app.parseLyrics(raw,true):null
+   readonly property int offset:cues?app.lyricOffset(cues,raw.length+1,app.player.elapsed||0):-1
+   text:!visible?"":app.boundedArtwork?app.lyricAt(raw,offset):
+        (app.activeLine>=0&&app.activeLine<app.lyrics.length?app.lyrics[app.activeLine].text:"")
+   font.family:app.uiFont;font.pixelSize:19;color:"#eeffffff";textFormat:Text.PlainText
+   elide:Text.ElideRight;maximumLineCount:1;verticalAlignment:Text.AlignVCenter
+  }
   Rectangle {id:playerMore;x:394;y:452;width:50;height:50;radius:25;color:menuSurface
    Loader {anchors.centerIn:parent;width:26;height:26;sourceComponent:glyph;property string symbol:page==="lyrics"?((player.running&&!player.paused)?"pause":"play"):"more"}
    MouseArea {objectName:"CloudPlayerMore";anchors.fill:parent;onClicked:{if(page==="lyrics")action("toggle");else playerMenu=true;}}
@@ -1622,7 +1673,7 @@ Rectangle {
     property bool active:index===activeLine
     opacity:active?1:0.3
     Behavior on opacity {enabled:app.visible&&page==="lyrics"&&!lyricEntering&&!lyricAnimating;NumberAnimation {duration:360;easing.type:Easing.InOutQuad}}
-    Text {font.family:app.uiFont;id:lyricText;width:360;anchors.verticalCenter:parent.verticalCenter;text:modelData.text;color:"white";font.pixelSize:42;font.bold:true;wrapMode:Text.Wrap
+    Text {font.family:app.uiFont;id:lyricText;width:360;anchors.verticalCenter:parent.verticalCenter;text:modelData.text;textFormat:Text.PlainText;color:"white";font.pixelSize:42;font.bold:true;wrapMode:Text.Wrap
      transform:Translate {x:active?0:8;y:active?0:6
       Behavior on x {enabled:app.visible&&page==="lyrics"&&!lyricEntering&&!lyricAnimating;NumberAnimation {duration:420;easing.type:Easing.OutCubic}}
       Behavior on y {enabled:app.visible&&page==="lyrics"&&!lyricEntering&&!lyricAnimating;NumberAnimation {duration:420;easing.type:Easing.OutCubic}}

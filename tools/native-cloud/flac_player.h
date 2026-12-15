@@ -165,7 +165,7 @@ static int play_flac(int fd,const char*path){
    }
    input.refill=lead;memset(&rs,0,sizeof(rs));if(bluetooth&&rate>48000)flac_filter_init(&filter,rate);
    /* Wait at the destination only, never build a lead for a binary-search probe. */
-   if(!complete&&mapped&&input.pos<input.size&&!flac_prime(&input)){
+   if(!complete&&mapped&&input.pos<input.size&&!flac_prime_seek(&input)){
     if(controls.seek_pending)continue;
     failed=!stopping;flac_error(&input,false);break;
    }

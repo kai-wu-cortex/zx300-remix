@@ -104,13 +104,41 @@ int main(void) {
     event(mode,8); /* stale event for the old phone handle */
     now += 30000; pan_traffic(1500);
     assert(!phone.sniff && !phone.requested && !phone.attempts && requests == 4);
+    /* A new phone session. Sparse heartbeat pairs must never wake it.
+     * A burst of small TCP control frames can carry a real request. */
+    pan_link_opened(42);
+    event(mode,8);
+    for (unsigned i=0; i<5; ++i) {
+        pan_traffic(98); pan_traffic(98);
+        now += 30000;
+    }
+    assert(requests == 4);
+    for (unsigned i=0; i<8; ++i) { pan_traffic(66); now += 30; }
+    assert(requests == 5);
+    now += 2000; pan_traffic(1500);
+    now += 8000; pan_traffic(1500);
+    assert(requests == 7);
+    /* After the initial three attempts a transfer that is still in Sniff
+     * gets one probe per 30 s at most. Idle and trickle traffic do not. */
+    now += 29999; pan_traffic(1500); pan_traffic(1500);
+    assert(requests == 7);
+    now++; pan_traffic(1500);
+    now += 1000; pan_traffic(1500);
+    assert(requests == 7);
+    now += 5; pan_traffic(1500);
+    assert(requests == 8);
+    now += 2001; pan_traffic(1500); pan_traffic(1500);
+    assert(requests == 8);
+    mode[5] = ACL_CONNECTION_MODE_ACTIVE; event(mode,8);
+    now += 30000; pan_traffic(1500); pan_traffic(1500);
+    assert(requests == 8 && phone.attempts == 0);
     return 0;
 }
 """, bt=bt)
 
     def test_coalesced_and_fragmented_h4(self):
         source = (PAN / "mtk_transport.c").read_text(encoding="utf-8")
-        reader = source[source.index("static void read_ready("):source.index("static int open_radio(")]
+        reader = source[source.index("static int read_h4_chunk("):source.index("static int open_radio(")]
         harness = r"""
 #include <errno.h>
 #include <setjmp.h>
@@ -128,15 +156,18 @@ enum { HCI_ACL_DATA_PACKET = 2, HCI_SCO_DATA_PACKET = 3, HCI_EVENT_PACKET = 4 };
 static int radio_fd;
 static uint8_t rx[HCI_INCOMING_PRE_BUFFER_SIZE + 4096];
 static size_t used, available, consumed, packets, moved, copies;
-static uint8_t wire[8192];
+static uint8_t wire[16384];
 static size_t delivered;
+static size_t read_limit, reads;
 static jmp_buf failed;
 static const char *failure;
 
 static ptrdiff_t fake_read(int fd, void *dst, size_t cap) {
     (void)fd;
+    ++reads;
     size_t n = available - consumed;
     if (!n) { errno = EAGAIN; return -1; }
+    if (read_limit && n > read_limit) n = read_limit;
     if (n > cap) n = cap;
     memcpy(dst, wire + consumed, n);
     consumed += n;
@@ -181,7 +212,7 @@ int main(void) {
         memcpy(wire + i * sizeof(event), event, sizeof(event));
     }
     feed(1024);
-    assert(packets == 128 && used == 0 && moved == 0);
+    assert(packets == 128 && used == 0 && moved == 0 && reads == 1);
     const uint8_t mixed[] = {3, 0, 0, 1, 8, 4, 0x10, 1, 0, 2, 0, 0, 0xdc, 5};
     memcpy(wire + 1024, mixed, sizeof(mixed));
     for (unsigned i = 0; i < 1500; ++i) wire[1038 + i] = (uint8_t)i;
@@ -205,6 +236,37 @@ int main(void) {
     assert(packets == 2 && used == 1086 && moved == 1086 && copies == 1);
     feed(4515);
     assert(packets == 3 && used == 0 && copies == 1);
+    /* Under backlog a single readiness dispatch should drain two reads,
+     * then yield to TAP ACKs and audio timers even if more data is ready. */
+    consumed = delivered = packets = moved = copies = 0;
+    for (unsigned i = 0; i < 9; ++i) {
+        const uint8_t acl[] = {2, 0, 0x20, 0xdc, 5};
+        memcpy(wire + i * 1505, acl, sizeof(acl));
+        memset(wire + i * 1505 + 5, i + 1, 1500);
+    }
+    feed(9 * 1505);
+    assert(packets == 4 && consumed == 2 * 1505 + 4096 && used == 1086);
+    feed(9 * 1505);
+    assert(packets == 8 && used == 1086);
+    feed(9 * 1505);
+    assert(packets == 9 && used == 0 && copies == 4);
+    /* 1500 IP bytes with a 3-byte compressed BNEP header and a 4-byte
+     * L2CAP header. Simulate a 1021-byte ACL boundary on the MTK driver.
+     * Preserve both original H4 packets; BTstack owns reassembly. */
+    consumed = delivered = packets = moved = copies = reads = 0;
+    const uint8_t start[] = {2, 42, 0x20, 0xfd, 3, 0xdf, 5, 0x40, 0, 2, 8, 0};
+    const uint8_t tail[]  = {2, 42, 0x10, 0xe6, 1};
+    memcpy(wire, start, sizeof(start));
+    memcpy(wire + 1026, tail, sizeof(tail));
+    read_limit = 1026;
+    feed(1517);
+    assert(packets == 2 && reads == 2 && used == 0 && copies == 0);
+    consumed = delivered = packets = reads = 0;
+    feed(1026); /* delayed continuation: no spinning on EAGAIN */
+    assert(packets == 1 && reads == 2 && used == 0);
+    feed(1517);
+    assert(packets == 2 && reads == 3 && used == 0);
+    read_limit = 0;
     wire[0] = 0xff;
     reject("H4_type", 1);
     memcpy(wire, full, sizeof(full));

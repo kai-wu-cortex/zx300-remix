@@ -29,13 +29,15 @@ static void transport_failure(const char *why) {
     fprintf(stderr, "transport_failure=%s errno=%d\n", why, errno);
     exit(3);
 }
-static void read_ready(btstack_data_source_t *ds, btstack_data_source_callback_type_t type) {
-    (void)ds; (void)type;
+static int read_h4_chunk(int extra) {
     uint8_t *const start = rx + HCI_INCOMING_PRE_BUFFER_SIZE;
     uint8_t *b = start;
-    ssize_t n = read(radio_fd, start + used, 4096 - used);
-    if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
+    size_t room = 4096 - used;
+    ssize_t n = read(radio_fd, start + used, room);
+    if (n < 0 && (errno == EAGAIN || errno == EINTR)) return 0;
+    if (extra && n == 0) return 0;
     if (n <= 0) transport_failure("read");
+    int backlog = (size_t)n == room;
     used += (size_t)n;
     while (used) {
         size_t header, len;
@@ -43,12 +45,20 @@ static void read_ready(btstack_data_source_t *ds, btstack_data_source_callback_t
         case HCI_EVENT_PACKET: header = 3; break;
         case HCI_ACL_DATA_PACKET: header = 5; break;
         case HCI_SCO_DATA_PACKET: header = 4; break;
-        default: transport_failure("H4_type"); return;
+        default: transport_failure("H4_type"); return 0;
         }
         if (used < header) break;
         len = header + (b[0] == HCI_ACL_DATA_PACKET ? (size_t)(b[3] | b[4] << 8) : b[header - 1]);
         if (len > 4096) transport_failure("H4_length");
         if (used < len) break;
+        /* A full-size IP packet can span ACL packets even on a short
+         * driver read. Peek at the last first-fragment's L2CAP length
+         * before BTstack consumes the buffer. Never reassemble it here. */
+        if (!extra && used == len && b[0] == HCI_ACL_DATA_PACKET &&
+            len >= 9 && (b[2] & 0x30) == 0x20) {
+            size_t l2cap_len = b[5] | b[6] << 8;
+            if (l2cap_len > len - 9 && l2cap_len <= HCI_ACL_PAYLOAD_SIZE - 4) backlog = 1;
+        }
 #ifdef ZX300_PAN_AUDIO
         if (b[0] == HCI_ACL_DATA_PACKET && len >= 13 && (b[2] & 0x30) != 0x10 &&
             b[7] == 1 && b[8] == 0) {
@@ -74,6 +84,14 @@ static void read_ready(btstack_data_source_t *ds, btstack_data_source_callback_t
     /* BTstack consumes each frame synchronously. Its Ethernet pre-buffer
      * may overlap consumed frames. Only retain the final partial H4 frame. */
     if (used && b != start) memmove(start, b, used);
+    return backlog;
+}
+static void read_ready(btstack_data_source_t *ds, btstack_data_source_callback_type_t type) {
+    (void)ds; (void)type;
+    /* A full read can leave a split ACL frame and more radio data queued.
+     * The descriptor is O_NONBLOCK. Drain one more chunk at most before
+     * yielding to the TAP (TCP ACKs) and the headset's 5 ms audio tick. */
+    if (read_h4_chunk(0) && radio_fd >= 0) (void)read_h4_chunk(1);
 }
 static int open_radio(void) {
     void *lib = dlopen("/system/lib/libbtdrv.so", RTLD_NOW | RTLD_LOCAL);

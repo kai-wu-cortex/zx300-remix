@@ -431,6 +431,17 @@ int main(void){
     native.jobs[0].pid=0;
     check_pause_confirmation();
     check_mode_lease();
+    /* A sparse range can finish without increasing the published prefix.
+     * Buffering ends before PCM4 reopens and reports its first progress. */
+    prepare();native_playback_tick();
+    incoming="{\"buffering\":true}\n";native_playback_tick();
+    assert(native_phase()==PB_BUFFERING&&!native.paused);
+    tick+=45000;incoming="{\"buffering\":false}\n";native_playback_tick();
+    assert(native_phase()==PB_PLAYING&&native.player==43&&!native.decoder_error);
+    tick+=1000;incoming="{\"elapsed\":42250}\n";native_playback_tick();
+    assert(native_phase()==PB_PLAYING&&native.elapsed==42250);
+    tick+=PB_OUTPUT_TIMEOUT;native_playback_tick();
+    assert(native_phase()==PB_FAILED&&!native.player&&native.start_seek==42250);
     prepare();native_playback_tick();
     incoming="{\"buffering\":true}\n{\"elapsed\":46000}\n{\"bufferTimeout\":true}\n";
     native_playback_tick();assert(native.session.buffer_timeout);

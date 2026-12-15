@@ -70,6 +70,16 @@ int main(void) {
     assert(!playback_stalled(&s,1,PB_BUFFERING,1,1));
     assert(!playback_stalled(&s,20000,PB_BUFFERING,1,2));
     assert(playback_stalled(&s,20000+PB_BUFFER_TIMEOUT,PB_BUFFERING,1,2));
+    /* Sparse FLAC refills can leave the file prefix and elapsed unchanged.
+     * Allow a single PCM restart, never an unbounded sequence of flags. */
+    playback_reset(&s);
+    assert(!playback_stalled(&s,0,PB_BUFFERING,42000,65536));
+    assert(!playback_stalled(&s,45000,PB_PLAYING,42000,65536));
+    assert(!playback_stalled(&s,46000,PB_BUFFERING,42000,65536));
+    assert(playback_stalled(&s,47000,PB_PLAYING,42000,65536));
+    playback_reset(&s);
+    assert(!playback_stalled(&s,0,PB_BUFFERING,42000,65536));
+    assert(playback_stalled(&s,PB_BUFFER_TIMEOUT,PB_PLAYING,42000,65536));
     assert(!playback_stalled(&s,600000,PB_RECOVERING,1,1));
     assert(!playback_stalled(&s,700000,PB_SWITCHING,1,1));
     assert(!playback_stalled(&s,800000,PB_IDLE,1,1));

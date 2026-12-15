@@ -12,7 +12,7 @@
 #define ESTRPIPE 86
 #endif
 typedef long snd_pcm_sframes_t;
-enum { SND_PCM_STATE_PREPARED=0,SND_PCM_STATE_SETUP=1,SND_PCM_STATE_RUNNING=2,SND_PCM_STATE_DRAINING=3 };
+enum { SND_PCM_STATE_PREPARED=0,SND_PCM_STATE_SETUP=1,SND_PCM_STATE_RUNNING=2,SND_PCM_STATE_DRAINING=3,SND_PCM_STATE_XRUN=4 };
 static int pcm=1,stopping,state,prepare_error,recover_error,wait_result;
 static unsigned calls,reports,az_drops,recovered;
 static unsigned prepared,resumed,resume_busy,stop_during_resume;
@@ -56,7 +56,12 @@ static int delay_error;
 static int snd_pcm_delay(int f,snd_pcm_sframes_t *out){
     assert(f==pcm);*out=queued;return delay_error;
 }
-static int snd_pcm_state(int f){assert(f==pcm);return state;}
+static uint64_t drain_at;
+static int snd_pcm_state(int f){
+    assert(f==pcm);
+    if(state==SND_PCM_STATE_DRAINING&&t>=drain_at){state=SND_PCM_STATE_SETUP;idle_value=0;}
+    return state;
+}
 static int snd_pcm_prepare(int f){assert(f==pcm);prepared++;state=0;return prepare_error;}
 static int snd_pcm_recover(int f,int err,int silent){
     assert(f==pcm&&silent&&err==-EPIPE);recovered++;state=SND_PCM_STATE_PREPARED;return recover_error;
@@ -90,14 +95,21 @@ static snd_pcm_sframes_t snd_pcm_writei(int f,const void *p,unsigned n){
     return r;
 }
 static void wired_report(void){reports++;}
-static int drain_busy,drains,stop_after,jack_until,drop_count;
+static int drain_busy,drains,stop_after,jack_until,drop_count,drain_error;
 static int snd_pcm_drain(int f){
     assert(f==pcm);
     drains++;
     if(drains==stop_after)stopping=1;
-    if(state==SND_PCM_STATE_PREPARED){start_pcm();state=SND_PCM_STATE_DRAINING;}
-    if(drains<=drain_busy)return -EAGAIN;
-    state=SND_PCM_STATE_SETUP;idle_value=0;return 0;
+    if(drain_error)return drain_error;
+    if(state==SND_PCM_STATE_PREPARED)start_pcm();
+    if(state==SND_PCM_STATE_RUNNING){
+        if(!drain_busy){state=SND_PCM_STATE_SETUP;idle_value=0;return 0;}
+        state=SND_PCM_STATE_DRAINING;
+        drain_at=t+10*drain_busy;
+    }
+    /* Sony pcm_native.c returns EAGAIN for every nonblocking DRAIN,
+     * even when the IRQ has since transitioned the stream to SETUP. */
+    return -EAGAIN;
 }
 static int jack_current(void){return drains<jack_until;}
 static int jack_lost(void){return -ENODEV;}
@@ -150,16 +162,24 @@ static void test_drain(void){
     wired.buffer_ms=240;drains=drop_count=stopping=0;
     jack_until=100;drain_busy=22;
     uint64_t start=t;
-    assert(!wired_refill()&&drains==23&&drop_count==1&&t-start==220);
+    assert(!wired_refill()&&drains==1&&drop_count==1&&t-start==220);
     assert(idle_value==0&&!guard.pending);
-    drains=0;drain_busy=70;start=t;
+    drains=0;drain_busy=70;start=t;start_pcm();
     assert(wired_refill()==-ETIMEDOUT&&t-start==540&&drop_count==2);
-    drains=0;jack_until=1;
+    drains=0;jack_until=1;start_pcm();
     assert(wired_refill()==-ENODEV&&drains==1&&drop_count==3);
-    drains=0;jack_until=100;stop_after=1;
+    drains=0;jack_until=100;stop_after=1;start_pcm();
     assert(!wired_refill()&&drains==1&&drop_count==4);
     pcm=0;stopping=0;
     assert(!wired_refill()&&drains==1&&drop_count==4);
+    pcm=1;stop_after=0;drains=0;start_pcm();drain_busy=47;wired.buffer_ms=500;start=t;
+    assert(!wired_finish()&&drains==1&&t-start==470&&state==SND_PCM_STATE_SETUP);
+    drains=0;start_pcm();drain_busy=0;
+    assert(!wired_finish()&&drains==1);
+    drains=0;start_pcm();drain_error=-ENODEV;
+    assert(wired_finish()==-ENODEV&&drains==1);
+    drains=drain_error=0;state=SND_PCM_STATE_XRUN;
+    assert(wired_finish()<0&&!drains);
 }
 static void test_start_guard(void){
     int16_t data[16]={0};

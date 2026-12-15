@@ -64,6 +64,28 @@ int main(int argc,char**argv){
  assert(flac_prime(&i)&&!tick&&!events);
  i.pos=total-2;prefix=total;
  assert(flac_prime(&i)&&flac_read(&i,buf,sizeof(buf))==2&&!tick);
+ /* A marginal PAN link delivers one block/s for 108 blocks of FLAC
+  * consumed in 100s. The old 3s start ran dry partway through. */
+ i=start(path);i.size=total=108*STREAM_BLOCK;grow_from=STREAM_BLOCK;
+ flac_set_lead(&i,0,44100,100*44100);
+ assert(flac_prime(&i)&&tick>=8000&&tick<=10000&&events==2);
+ uint64_t started=tick;
+ for(unsigned sec=1;sec<=100;sec++){
+  tick=started+sec*1000;
+  i.pos=(uint64_t)total*sec/100-64;
+  assert(flac_read(&i,buf,64)==64&&tick==started+sec*1000);
+ }
+ assert(events==2);
+ /* Never hold playback indefinitely to meet a projected deficit. */
+ i=start(path);i.size=total=300*STREAM_BLOCK;grow_from=STREAM_BLOCK;
+ flac_set_lead(&i,0,44100,100*44100);
+ assert(flac_prime(&i)&&tick<=10000&&tick>=8000);
+ i=start(path);i.size=total=108*STREAM_BLOCK;grow_from=STREAM_BLOCK;
+ flac_set_lead(&i,0,44100,100*44100);cancel_at=4100;
+ assert(!flac_prime(&i)&&i.interrupted&&!i.failed&&tick==4100);
+ i=start(path);i.size=total=108*STREAM_BLOCK;i.pos=grow_from=12*STREAM_BLOCK;
+ flac_set_lead(&i,0,44100,100*44100);
+ assert(flac_prime_seek(&i)&&tick==3000);
  /* One block per second, while decoded audio consumes two. A second
   * underrun extends the wait, but a new seek starts promptly again. */
  i=start(path);flac_set_lead(&i,0,44100,16*44100);
@@ -74,7 +96,7 @@ int main(int argc,char**argv){
  tick=0;grow_from=16*STREAM_BLOCK;
  drflac_int64 pos;assert(flac_seek(&i,(int)grow_from,DRFLAC_SEEK_SET));
  assert(flac_tell(&i,&pos)&&pos==(drflac_int64)grow_from);
- assert(flac_prime(&i)&&tick==3000&&!i.last_underrun);
+ assert(flac_prime_seek(&i)&&tick==3000&&!i.last_underrun);
  tick=0;i.pos=grow_from=19*STREAM_BLOCK;
  assert(flac_read(&i,buf,64)==64&&tick==4000);
  /* The optional reserve can expire, never the bytes required for a read. */
