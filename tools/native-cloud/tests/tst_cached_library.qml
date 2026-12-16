@@ -53,6 +53,31 @@ Item {
    command="";arg="";body={};reads=[];downloads=[];answer=202;
   }
   function cleanup(){app.api="";app.visible=false;}
+  // The desktop software backend extends the last row of the jacket. On
+  // GLES the tint at the end of the ramp differs from that row. Exercise
+  // its opaque endpoint even when the legacy fragment shader is unavailable.
+  Component {id:opaqueTint;Rectangle {x:0;y:176;width:480;height:10;color:"#685644"}}
+  function checkLyricBlend(){
+   app.openLyrics();tryVerify(function(){return !app.lyricAnimating;},1200);
+   var pos=find("CloudCoverPosition");
+   compare(pos.y,-24);wait(70);
+   var frame=grabImage(app),x=12,edge=480+pos.y;
+   // The jacket moves up on entry. At its bottom, only the atmosphere
+   // should remain, even with a high-contrast cover or the 240px decode.
+   var top=frame.red(x,150),bottom=frame.red(x,edge);
+   verify(top>180&&bottom>45&&top>bottom,"visible cover and album tint");
+   for(var y=edge-2;y<=edge+2;y++)
+    verify(Math.abs(frame.red(x,y)-bottom)<5,"lyrics seam at "+y+": "+frame.red(x,y)+" vs "+bottom);
+   verify(Math.abs(frame.red(x,edge-90)-(top+bottom)/2)<6,"linear lyric blend");
+   var tint=opaqueTint.createObject(find("CloudAlbumWash").item);
+   wait(60);frame=grabImage(app);tint.destroy();
+   verify(Math.abs(frame.red(x,edge)-104)<3,"tint reaches full opacity");
+   verify(Math.abs(frame.red(x,edge-1)-frame.red(x,edge))<3,"tint must hide the last cover row");
+   compare(pos.opacity,1);
+   fuzzyCompare(find("CloudCatalogCover").opacity,0.88,0.001);
+   app.back();compare(app.page,"player");compare(pos.y,0);
+   compare(find("CloudCatalogCover").opacity,1);
+  }
   function test_player_palette_and_single_lyric_under_memory_limits(){
    app.api="http://fixture/";app.page="player";app.coverMode=false;app.rows=[];
    var track=tracks(48,1,true)[0],lrc="[ar:歌手]\n[00:01][00:06]A\n[00:03.500]B\n[00:03.500]最后一行\n[00:07]  ";
@@ -91,14 +116,15 @@ Item {
     var shader=find("CloudAlbumShader");
     return !wash.item.useShader||(shader&&shader.status===ShaderEffect.Compiled);
    },2200);
-   wait(90);checkFade();
-   if(wash.item.useShader){wash.item.useShader=false;wait(90);checkFade();}
+   wait(90);checkFade();checkLyricBlend();
+   if(wash.item.useShader){wash.item.useShader=false;wait(90);checkFade();checkLyricBlend();}
    health={pressure:2};cover.checkHealth();tryCompare(wash,"active",false);
    tryVerify(function(){return !find("CloudAlbumPalette");});compare(line.text,"A");
    show(3999,89,"",true);compare(line.text,"");compare(line.cues,null);
    show(3999,90,"[00:01.00]缓存歌词",true);compare(line.text,"缓存歌词");
    health={pressure:1};cover.checkHealth();tryCompare(wash,"active",true);
    compare(cover.sourceSize.width,240);
+   checkLyricBlend();
    app.openLyrics();tryCompare(find("CloudLyrics"),"count",1);compare(line.cues,null);
    tryVerify(function(){return !app.lyricAnimating;});compare(app.activeLine,0);
    compare(app.lyrics[0].text,"缓存歌词");

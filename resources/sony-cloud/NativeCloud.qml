@@ -40,14 +40,13 @@ Rectangle {
   OpacityAnimator {target:playerControls;from:1;to:0;duration:180;easing.type:Easing.OutCubic}
   YAnimator {target:playerMetadata;from:0;to:-64;duration:300;easing.type:Easing.OutCubic}
   YAnimator {target:coverPosition;from:0;to:-24;duration:300;easing.type:Easing.OutCubic}
-  OpacityAnimator {target:coverPosition;from:1;to:0.88;duration:300;easing.type:Easing.OutCubic}
   OpacityAnimator {target:emptyLyrics;from:0;to:1;duration:300;easing.type:Easing.OutCubic}
   onStopped:if(page==="lyrics"&&!lyricTransitionPending){if(lyricRefreshPending){lyricRefreshPending=false;lyricRows=lyrics;enterLyrics(false);}else updateActiveLyric();}
  }
  Component.onCompleted: {lyricReady=true;if(page==="lyrics")enterLyrics();}
  onPageChanged: {cancelCatalog();if(page!=="connection")forgetTarget=null;if(page!=="headphones"){audioScanPending=false;scanState="idle";}if(page!=="player"){capsuleMotion.stop();playerReveal=1;}if(page==="player"||page==="lyrics")ensureArt(true);if(!lyricReady)return;if(page==="lyrics")enterLyrics(true);else{lyricEntry.stop();lyricReturn.stop();lyricPageMotion.stop();lyricTransitionPending=false;lyricReveal=1;lyricEntering=false;resetLyricVisuals();if(lyricRefreshPending){lyricRefreshPending=false;lyricRows=lyrics;}updateActiveLyric();}}
  onLyricsChanged: {lyricPreparedLine=-2;if(lyricAnimating){lyricRefreshPending=true;return;}lyricRefreshPending=false;lyricRows=lyrics;if(lyricReady){updateActiveLyric();if(page==="lyrics")enterLyrics();}}
- function resetLyricVisuals(){playerMetadata.y=0;coverPosition.y=0;coverPosition.opacity=1;playerControls.opacity=1;lyricList.y=480;lyricList.opacity=0;emptyLyrics.opacity=0;}
+ function resetLyricVisuals(){playerMetadata.y=0;coverPosition.y=0;playerControls.opacity=1;lyricList.y=480;lyricList.opacity=0;emptyLyrics.opacity=0;}
  function updateActiveLyric(){
   if(lyricAnimating&&!lyricEntering)return;
   var lines=lyrics,elapsed=player.elapsed||0,at=activeLine;
@@ -1022,9 +1021,13 @@ Rectangle {
   Rectangle {anchors.fill:parent;color:app.boundedArtwork?app.playerBase:mediaTint;opacity:mediaPage?(app.boundedArtwork?1:0.72):0}
  }
  Item {id:coverPosition;objectName:"CloudCoverPosition";width:480;height:800;visible:mediaPage
+ // Fade the artwork alone. Qt applies parent opacity to each child, so
+ // fading the wash as well would leak the jacket through its last row.
+ readonly property real jacketOpacity:app.page==="lyrics"?1-0.12*app.lyricReveal:1
  // Let the retired viewport drain before fetching the new cover. The
  // current playback status, not an old click, owns the one decoded image.
  Image {id:catalogCover;objectName:"CloudCatalogCover";width:480;height:480
+  opacity:coverPosition.jacketOpacity
   x:34*(1-playerReveal);y:capsuleOriginY*(1-playerReveal)
   transformOrigin:Item.TopLeft;scale:52/480+(1-52/480)*playerReveal
   visible:app.boundedArtwork&&!app.coverMode&&!app.analysisOpen
@@ -1058,6 +1061,7 @@ Rectangle {
    Item {id:albumWash
     property bool useShader:Qt.platform.os==="linux"
     ShaderEffectSource {id:albumTexture;objectName:"CloudAlbumPalette";visible:!albumWash.useShader
+     opacity:albumWash.useShader?1:coverPosition.jacketOpacity
      y:180;width:480;height:360;sourceItem:catalogCover;textureSize:Qt.size(16,16);smooth:true;live:true
      sourceRect:albumWash.useShader?Qt.rect(0,0,480,480):Qt.rect(0,479,480,1)
     }
@@ -1104,6 +1108,7 @@ Rectangle {
  }
  Loader {active:app.visible&&!app.boundedArtwork;sourceComponent:Component {
  Canvas {id:coverFade;objectName:"CloudCoverFade";x:34*(1-playerReveal);y:capsuleOriginY*(1-playerReveal);width:480;height:480;visible:mediaPage
+  opacity:coverPosition.jacketOpacity
   transformOrigin:Item.TopLeft;scale:52/480+(1-52/480)*playerReveal
   // Retain exactly the current cover while navigating. Clearing its source on
   // hide races Canvas' asynchronous loader when the mini-player reopens it.
