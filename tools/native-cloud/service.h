@@ -220,6 +220,14 @@ static bool native_action(cJSON*j){
   for(int i=0;i<count;i++){cJSON*s=cJSON_GetArrayItem(q,i);if(!native_id(nstr(s,"id"))||strlen(nstr(s,"name"))>512||strlen(nstr(s,"artist"))>512||nint(s,"duration")<0)return false;}
   cJSON*copy=cJSON_Duplicate(q,true);if(!copy)return false;native_stop_audio();native_drop_prefetch();catalog_detach();cJSON_Delete(native.queue);native.queue=copy;native.offline_only=cJSON_IsTrue(cJSON_GetObjectItem(j,"offline"));native_play(index);return true;
  }
+ if(!strcmp(cmd,"daily")){
+  /* One page fits the same 20-track queue as a playlist. */
+  size_t n=strlen(arg);
+  if(!n||n>6||strspn(arg,"0123456789")!=n)return false;
+  unsigned long offset=strtoul(arg,NULL,10);
+  if(offset>100000||offset%20)return false;
+  return native_job_start(0,cmd,"ui-daily",arg,false);
+ }
  struct {const char*cmd,*verb;bool network;} verbs[]={
  {"search","ui-search",false},{"account","ui-account",false},{"favorites","ui-favorites",false},{"playlists","ui-playlists",false},{"playlist","ui-playlist",false},
  {"login","ui-login",false},{"login-poll","ui-login-poll",false},{"verify","ui-verify",false},{"logout","ui-logout",false},{"like","ui-like",false},{"unlike","ui-unlike",false},

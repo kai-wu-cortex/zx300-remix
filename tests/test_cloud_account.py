@@ -31,14 +31,28 @@ struct sink {char *data;size_t size,max;};
 static const char *err;
 static int offline=0;
 static int logged=1,song_calls,seen_like,qr_code=801,qr_requests;
+static int daily_requests;
+static const char *daily_fixture,*request_post;
 static int account_ready(void){return 1;}
 static const char *str(const cJSON *j,const char *key){cJSON *v=cJSON_GetObjectItemCaseSensitive(j,key);return cJSON_IsString(v)?v->valuestring:NULL;}
 static int numeric_id(const char *s){return *s&&strlen(s)<=16&&strspn(s,"0123456789")==strlen(s)&&strspn(s,"0")!=strlen(s);}
-static void field(const char *s){if(s)fputs(s,stdout);}
-static int song_rows(cJSON *s){song_calls++;assert(cJSON_GetArraySize(s)==1);return 1;}
+static int save_text(const char *id,const char *ext,const char *text){
+ assert(numeric_id(id)&&!strcmp(ext,"json"));
+ assert(!strstr(text,"private-marker"));
+ if(!strcmp(id,"21"))assert(strstr(text,"cover.jpg"));
+ song_calls++;return 1;
+}
+/* production song rows */
 static int fetch(const char *url,struct sink *s,long seconds){(void)seconds;const char *body=NULL;char ids[1024];
  if(offline)return 0;
- if(strstr(url,"account/get"))body=logged?"{\"code\":200,\"profile\":{\"userId\":123,\"nickname\":\"测试账号\"}}":"{\"code\":200,\"profile\":null}";
+ if(strstr(url,"account/get")){
+  assert(!request_post);
+  body=logged?"{\"code\":200,\"profile\":{\"userId\":123,\"nickname\":\"测试账号\"}}":"{\"code\":200,\"profile\":null}";
+ }
+ else if(!strcmp(url,"https://music.163.com/api/v3/discovery/recommend/songs")){
+  assert(logged&&s->max==META_MAX&&seconds==35&&request_post&&!*request_post);
+  daily_requests++;body=daily_fixture;
+ }
  else if(strstr(url,"qrcode/unikey"))body="{\"code\":200,\"unikey\":\"fixture_key_123456\"}";
  else if(strstr(url,"qrcode/client/login")){qr_requests++;snprintf(ids,sizeof(ids),"{\"code\":%d}",qr_code);body=ids;}
  else if(strstr(url,"song/like/get")){strcpy(ids,"{\"code\":200,\"ids\":[");for(int i=1;i<=23;i++){char n[32];snprintf(n,sizeof(n),"%s%d",i>1?",":"",i);strcat(ids,n);}strcat(ids,"]}");body=ids;}
@@ -58,10 +72,31 @@ static void web(const char *request,int status){
 int main(void){
  assert(account_command("account",""));assert(account_command("favorites","20"));assert(song_calls==1);
  assert(account_command("favorites","40"));assert(song_calls==1);assert(!account_command("favorites","-1"));
+ char daily[2048]="{\"code\":200,\"data\":{\"dailySongs\":[null,{\"id\":-1},";
+ for(int i=1;i<=20;i++){char item[80];snprintf(item,sizeof(item),"{\"id\":%d,\"name\":\"Track %d\"},",i,i);strcat(daily,item);}
+ strcat(daily,"{\"id\":21,\"name\":\"晚风\",\"dt\":90000,\"ar\":[{\"name\":\"歌手\"}],\"al\":{\"picUrl\":\"cover.jpg\"},\"reason\":\"private-marker\"}]}}");
+ daily_fixture=daily;
+ assert(!account_command("daily","-1")&&!account_command("daily","20&x=1"));
+ assert(!account_command("daily","1")&&!account_command("daily","100020")&&!daily_requests);
+ assert(account_command("daily","0")&&song_calls==21);
+ assert(account_command("daily","20")&&song_calls==22);
+ assert(account_command("daily","40")&&song_calls==22);
+ daily_fixture="{\"code\":200,\"data\":{\"dailySongs\":[]}}";
+ assert(account_command("daily","0")&&song_calls==22);
+ daily_fixture="{\"code\":200,\"data\":{}}";
+ assert(!account_command("daily","0")&&!strcmp(err,"collection_request_failed"));
+ daily_fixture="{\"code\":200,\"data\":{\"dailySongs\":[null]}}";
+ assert(!account_command("daily","0")&&!strcmp(err,"collection_request_failed"));
+ daily_fixture="{\"code\":301}";
+ assert(!account_command("daily","0")&&!strcmp(err,"login_required"));
+ daily_fixture="{\"code\":302}";
+ assert(!account_command("daily","0")&&!strcmp(err,"login_required"));
+ int before=daily_requests;
  assert(!account_command("playlist","../../etc:0"));assert(!account_command("like","1&x=2"));assert(!seen_like);
  assert(account_command("like","1"));assert(seen_like==1);assert(account_command("liked","1"));assert(account_command("playlists","0"));
  offline=1;assert(!account_command("account",""));assert(!strcmp(err,"account_unavailable"));offline=0;
  logged=0;assert(!account_command("favorites","0"));assert(!strcmp(err,"login_required"));
+ assert(!account_command("daily","0")&&!strcmp(err,"login_required")&&daily_requests==before);
  assert(account_command("login",""));struct stat st;assert(!stat(ACCOUNT "/qr-key",&st)&&!(st.st_mode&077));
  assert(account_command("login-poll",""));
  qr_code=8821;assert(account_command("login-poll",""));assert(!access(ACCOUNT "/verify-required",R_OK));
@@ -82,11 +117,17 @@ int main(void){
  return 0;
 }
 """
-   c=Path(td)/'test.c';c.write_text(code)
+   src=(ROOT/'tools/pan/cloud_music.c').read_text(encoding='utf-8')
+   rows=src[src.index('static void field('):src.index('static int search_rows(')]
+   code=code.replace('/* production song rows */',rows)
+   c=Path(td)/'test.c';c.write_text(code,encoding='utf-8')
    binary=Path(td)/'test'
    subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-Wno-deprecated-declarations','-fsanitize=address,undefined','-D_DARWIN_C_SOURCE','-DCLOUD_HOST_TEST','-DACCOUNT="'+td+'"','-I'+str(ROOT/'tools/pan'),'-I'+str(ROOT/'build/pan-r22/cjson-1.7.19'),str(c),str(ROOT/'build/pan-r22/cjson-1.7.19/cJSON.c'),'-lcurl','-o',str(binary)],check=True)
    run=subprocess.run([str(binary)],check=True,capture_output=True,text=True)
    self.assertIn('page\t20\t23',run.stdout)
+   self.assertIn('page\t0\t21\n1\t0\tTrack 1\t\n',run.stdout)
+   self.assertIn('page\t20\t21\n21\t90000\t晚风\t歌手\npage\t40\t21\npage\t0\t0\n',run.stdout)
+   self.assertNotIn('private-marker',run.stdout+run.stderr)
    self.assertIn('测试账号',run.stdout)
    self.assertIn('logged_out',run.stdout)
    url=next(line.split('\t',1)[1] for line in run.stdout.splitlines() if line.startswith('verify\t'))

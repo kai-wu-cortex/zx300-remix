@@ -348,6 +348,10 @@ static const char*native_error(const char*s){
 /* The radio runs the same inquiry for PAN phones and experimental headsets.
  * The requested operation, not the active audio jack, identifies the target. */
 static const char*native_job_error(const char*kind,const char*err){
+#ifdef NETEASE_KEEP_SONGS
+ if(!strcmp(kind,"daily")&&strstr(err,"error=collection_request_failed"))
+  return "每日推荐暂时不可用，请稍后重试";
+#endif
  if(strstr(err,"bluetooth_scan_failed")){
   if(!strcmp(kind,"scan"))return "请检查手机蓝牙和网络共享，保持手机可被发现后重试";
   if(!strcmp(kind,"scan-headphones"))return "请确认耳机处于配对状态后重试";

@@ -25,10 +25,14 @@
 | 模块 | 当前内容 |
 | --- | --- |
 | Sony 原生界面 | 首页网易云 / wiliwili 入口；横向分页、列表惯性、CoverFlow 与绘制节奏优化 |
-| 网易云音乐 | 搜索、二维码登录与会话保存、收藏、歌词、串流播放、上一首/下一首、硬件音量、离线缓存与清理 |
+| 网易云音乐 | 每日推荐、搜索、二维码登录与会话保存、收藏、歌词、串流播放、上一首/下一首、硬件音量、离线缓存与清理 |
 | 蓝牙 PAN | 安卓网络共享与 iPhone 个人热点、选择手机、配对、重连与保活；网易云与 wiliwili 共用连接 |
 | wiliwili | ZX300 触控与惯性、顶部 Tab、硬件键、缓存离线播放、全屏横屏、约 1/3 屏幕的视频预览和大号全屏按钮 |
 | AstraPod | Rockbox hosted port，ZX300 音频/触屏/GPU 适配、Classic / Apple Music / nano 风格、歌词和封面交互 |
+
+在网易云的「音乐」页，点「收藏与发现」下的「每日推荐」。连接手机热点并登录后，播放器会直接从网易云获取当天为你推荐的歌曲。点歌名播放，也可用「播放全部」或「封面浏览」。推荐超过 20 首时，按现有播放队列容量分页，点「播放本页」播放当前页，在列表底部翻页。重新打开「每日推荐」会重新获取列表。
+
+每日推荐的接口与列表结构参考了 [HyPlayer 的 NeteaseCloudMusicAPI](https://github.com/HyPlayer/NeteaseCloudMusicAPI/blob/main/NeteaseCloudMusicApi/CloudMusicApiProviders.cs) 和 [mygo-music-netease](https://github.com/sogud/mygo-music-netease/blob/main/index.js)。播放器复用本机已保存的网易云登录状态，无需部署这两个项目。项目地址也可在「设置 → 关于作者 → 开源致谢」查看。
 
 网易云右上角的输出快捷菜单支持 3.5 mm、4.4 mm 平衡、Sony 蓝牙及热点 + 蓝牙耳机；切换会保留当前歌曲和进度并自动续播，暂停状态也会保留。验证范围见 [音频输出说明](docs/AUDIO_OUTPUT.md)。
 

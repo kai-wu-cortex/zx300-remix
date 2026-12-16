@@ -24,6 +24,35 @@ static bool audio_idle(void){return true;}
 static char cloud_prefix[80]="/capability/";
 #include "service.h"
 #include "http.h"
+static void check_daily(void){
+ cJSON *j=cJSON_Parse("{\"command\":\"daily\"}");
+ assert(!native_action(j));
+ cJSON_AddNumberToObject(j,"arg",0);assert(!native_action(j));
+ const char *bad[]={"-20","+20"," 20","20:1","20\n","1","100020","999999999999999999"};
+ for(size_t i=0;i<sizeof(bad)/sizeof(*bad);i++){
+  cJSON_ReplaceItemInObject(j,"arg",cJSON_CreateString(bad[i]));
+  assert(!native_action(j)&&!native.jobs[0].pid);
+ }
+ cJSON_ReplaceItemInObject(j,"arg",cJSON_CreateString("0"));
+ native.active=false;assert(!native_action(j));native.active=true;
+ native.output_resume=true;assert(!native_action(j));native.output_resume=false;
+ native.clearing=true;assert(!native_action(j));native.clearing=false;
+ /* BASE deliberately points to a missing worker. Inspect dispatch before
+  * reaping the child, without reaching the live service or touching login. */
+ for(int i=0;i<2;i++){
+  const char *offset=i?"20":"0";
+  cJSON_ReplaceItemInObject(j,"arg",cJSON_CreateString(offset));
+  assert(native_action(j));
+  struct native_job *job=&native.jobs[0];
+  assert(job->pid>1&&!strcmp(job->kind,"daily")&&!strcmp(job->arg,offset));
+  assert(!native_action(j));
+  native_cancel(&job->pid);assert(!job->pid);
+ }
+ cJSON_Delete(j);
+ assert(strstr(native_job_error("daily","error=login_required"),"登录"));
+ assert(strstr(native_job_error("daily","error=collection_request_failed"),"每日推荐"));
+ assert(strstr(native_job_error("daily","error=account_unavailable"),"网络"));
+}
 static void check_forget_phone(void){
  int fd=mkstemp(test_phone_path);assert(fd>=0);
  assert(write(fd,"00:11:22:33:44:ab\n",18)==18);close(fd);
@@ -226,6 +255,7 @@ int main(void){signal(SIGPIPE,SIG_IGN);int s=socket(AF_INET,SOCK_STREAM|SOCK_NON
  check(s,port,"POST /wrong/open HTTP/1.1\r\nContent-Length: 0\r\n\r\n",403);
  check(s,port,"POST /capability/open HTTP/1.1\r\nContent-Length: 0\r\n\r\n",202);assert(native.active);
  check_status_delta(s,port);
+ check_daily();
  check_forget_phone();
  assert(strstr(native_job_error("scan","bluetooth_scan_failed"),"手机"));
  assert(!strstr(native_job_error("scan","bluetooth_scan_failed"),"耳机"));

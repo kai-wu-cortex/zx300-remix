@@ -166,7 +166,8 @@ static int fetch(const char *url, struct sink *s, long seconds) {
         if(fd<0){close(account_lock);curl_easy_cleanup(c);return 0;}close(fd);
         curl_easy_setopt(c,CURLOPT_COOKIEFILE,ACCOUNT "/cookies.txt");
         curl_easy_setopt(c,CURLOPT_COOKIEJAR,ACCOUNT "/cookies.next");
-        if(request_post)curl_easy_setopt(c,CURLOPT_COOKIE,"os=pc; appver=; osver=; deviceId=pyncm!");
+        /* Only the quality payload needs desktop parameters. Daily uses an empty POST. */
+        if(request_post&&*request_post)curl_easy_setopt(c,CURLOPT_COOKIE,"os=pc; appver=; osver=; deviceId=pyncm!");
     }
     if(request_post)curl_easy_setopt(c,CURLOPT_POSTFIELDS,request_post);
     curl_easy_setopt(c,CURLOPT_PROXY,"");
@@ -453,9 +454,9 @@ int main(int argc,char **argv) {
         if(parent==1||prctl(PR_SET_PDEATHSIG,SIGTERM)||getppid()!=parent)return 1;
     }
 #endif
-    int account_cmd=argc==3&&(!strcmp(argv[1],"login")||!strcmp(argv[1],"login-poll")||!strcmp(argv[1],"account")||!strcmp(argv[1],"logout")||!strcmp(argv[1],"favorites")||!strcmp(argv[1],"playlists")||!strcmp(argv[1],"playlist")||!strcmp(argv[1],"like")||!strcmp(argv[1],"unlike")||!strcmp(argv[1],"liked")||!strcmp(argv[1],"verify"));
+    int account_cmd=argc==3&&(!strcmp(argv[1],"login")||!strcmp(argv[1],"login-poll")||!strcmp(argv[1],"account")||!strcmp(argv[1],"logout")||!strcmp(argv[1],"favorites")||!strcmp(argv[1],"daily")||!strcmp(argv[1],"playlists")||!strcmp(argv[1],"playlist")||!strcmp(argv[1],"like")||!strcmp(argv[1],"unlike")||!strcmp(argv[1],"liked")||!strcmp(argv[1],"verify"));
     if(argc!=3 || (!stream_mode&&!account_cmd&&strcmp(argv[1],"search")&&strcmp(argv[1],"lyrics")&&strcmp(argv[1],"cache")&&strcmp(argv[1],"probe")&&strcmp(argv[1],"source-info")&&strcmp(argv[1],"art"))) {
-        fprintf(stderr,"usage: cloud-music search TEXT | lyrics SONG_ID | cache SONG_ID | probe HTTPS_URL\n"); return 2;
+        fprintf(stderr,"usage: cloud-music search TEXT | daily OFFSET | lyrics SONG_ID | cache SONG_ID | probe HTTPS_URL\n"); return 2;
     }
     umask(077);
     if(!strcmp(argv[1],"logout"))return account_command("logout",argv[2])?0:1;

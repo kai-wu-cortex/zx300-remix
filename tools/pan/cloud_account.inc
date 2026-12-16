@@ -85,7 +85,41 @@ static int detail_rows(cJSON *ids,int offset) {
     if(ok){printf("page\t%d\t%d\n",offset,total);ok=song_rows(cJSON_GetObjectItemCaseSensitive(j,"songs"));}
     cJSON_Delete(j);return ok;
 }
+/* NetEase returns the full day's songs, already in playback order. Page only
+ * usable tracks so a malformed entry cannot strand the next page. Keep the
+ * same public metadata used by artwork and music tags, omitting recommendation
+ * reasons and ranking data from the on-disk song cache. */
+static int daily_rows(cJSON *songs,int offset) {
+    if(!cJSON_IsArray(songs))return 0;
+    static const char *const fields[]={"id","name","ar","artists","dt","duration",
+                                       "al","album","no","trackNo","cd","disc"};
+    cJSON *page=cJSON_CreateArray(),*s;
+    if(!page)return 0;
+    int total=0,ok=0;
+    cJSON_ArrayForEach(s,songs) {
+        cJSON *id=cJSON_GetObjectItemCaseSensitive(s,"id");
+        const char *name=str(s,"name");
+        if(!cJSON_IsNumber(id)||id->valuedouble<1||id->valuedouble>9007199254740991.0||
+           (double)(unsigned long long)id->valuedouble!=id->valuedouble||!name||!*name)continue;
+        int index=total++;
+        if(index<offset||index>=offset+20)continue;
+        cJSON *row=cJSON_CreateObject();
+        if(!cJSON_AddItemToArray(page,row)){cJSON_Delete(row);goto done;}
+        for(size_t k=0;k<sizeof(fields)/sizeof(fields[0]);k++) {
+            cJSON *value=cJSON_GetObjectItemCaseSensitive(s,fields[k]);
+            if(value&&!cJSON_AddItemReferenceToObject(row,fields[k],value))goto done;
+        }
+    }
+    if(!total&&cJSON_GetArraySize(songs))goto done;
+    printf("page\t%d\t%d\n",offset,total);
+    ok=song_rows(page);
+done:
+    cJSON_Delete(page);return ok;
+}
 static int account_command(const char *command,const char *arg) {
+    int offset=0;
+    if(!strcmp(command,"daily")&&(strlen(arg)>6||strspn(arg,"0123456789")!=strlen(arg)||
+       !offset_arg(arg,&offset)||offset%20))return 0;
     if(!account_ready()){err="account_storage_failed";return 0;}
     if(!strcmp(command,"login"))return qr_login();
     if(!strcmp(command,"verify"))return start_verification();
@@ -111,7 +145,7 @@ static int account_command(const char *command,const char *arg) {
         printf("account\t%s\t",uid);field(str(cJSON_GetObjectItemCaseSensitive(account,"profile"),"nickname"));putchar('\n');
         cJSON_Delete(account);return 1;
     }cJSON_Delete(account);
-    int offset=0,ok=0;char path[1024];cJSON *j=NULL;
+    int ok=0;char path[1024];cJSON *j=NULL;
     if(!strcmp(command,"liked")) {
         if(!numeric_id(arg))return 0;
         snprintf(path,sizeof(path),"/api/song/like/get?uid=%s",uid);j=account_get(path);
@@ -121,6 +155,17 @@ static int account_command(const char *command,const char *arg) {
                 if(!cJSON_IsNumber(id))continue;
                 snprintf(n,sizeof(n),"%.0f",id->valuedouble);if(!strcmp(n,arg)){liked=1;break;}}
             puts(liked?"liked":"unliked");ok=1;}
+    }else if(!strcmp(command,"daily")) {
+        request_post="";
+        j=account_get("/api/v3/discovery/recommend/songs");
+        request_post=NULL;
+        int code=response_code(j);
+        if(code==200) {
+            cJSON *data=cJSON_GetObjectItemCaseSensitive(j,"data");
+            ok=daily_rows(cJSON_GetObjectItemCaseSensitive(data,"dailySongs"),offset);
+        }
+        if(!ok)err=code==301||code==302?"login_required":"collection_request_failed";
+        cJSON_Delete(j);return ok;
     }else if(!strcmp(command,"favorites")) {
         if(!offset_arg(arg,&offset))return 0;
         snprintf(path,sizeof(path),"/api/song/like/get?uid=%s",uid);j=account_get(path);

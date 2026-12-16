@@ -32,7 +32,10 @@ static void account_result(struct account_session *s,const char *kind,bool ok,
                            const char *result,const char *error)
 {
     if(!ok){
-        if(!strcmp(kind,"account")&&strstr(error,"error=login_required"))s->expired=true;
+        /* The daily worker checks the current profile. Only an explicit
+         * rejection of a saved login counts as expiry, never an outage. */
+        if((!strcmp(kind,"account")||(s->saved&&!strcmp(kind,"daily")))&&
+           strstr(error,"error=login_required"))s->expired=true;
         return;
     }
     if(!strcmp(kind,"logout")||(!strcmp(kind,"account")&&!strncmp(result,"login\t8821",10))){

@@ -21,6 +21,14 @@ int main(void)
     assert(saved("#HttpOnly_.music.163.com\tTRUE\t/\tTRUE\t0\tMUSIC_U\tfixture\n"));
     assert(saved("# ordinary header\r\nmusic.163.com\tFALSE\t/\tTRUE\t0\tMUSIC_U\ttest"));
     struct account_session state={.saved=true};
+    account_result(&state,"daily",false,"","error=collection_request_failed\n");
+    assert(state.saved && !state.expired);
+    account_result(&state,"daily",false,"","error=account_unavailable\n");
+    assert(state.saved && !state.expired);
+    account_result(&state,"daily",false,"","error=login_required\n");
+    assert(state.saved && state.expired);
+    account_result(&state,"account",true,"account\t1\tfixture\n","");
+    assert(state.saved && !state.expired);
     account_result(&state,"account",false,"","error=account_unavailable");
     assert(state.saved && !state.expired);
     account_result(&state,"account",false,"","error=login_required\n");
@@ -32,6 +40,8 @@ int main(void)
     account_result(&state,"logout",false,"","failure");
     assert(state.saved);
     account_result(&state,"logout",true,"","");
+    assert(!state.saved && !state.expired);
+    account_result(&state,"daily",false,"","error=login_required\n");
     assert(!state.saved && !state.expired);
     account_result(&state,"account",true,"login\t8821\n","");
     assert(!state.saved && !state.expired);
