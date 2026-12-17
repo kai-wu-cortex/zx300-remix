@@ -270,6 +270,81 @@ Item {
    compare(Object.keys(versions).length,128);compare(app.thumbnailOrder.length,128);
    compare(app.artVersion("1001"),0);compare(app.artVersion("1211"),211);
   }
+  function test_slots_survive_scroll_and_release_on_selection(){
+   app.api="http://fixture/";
+   health={pressure:0,artPressure:1,rowPixels:96,playerPixels:240,spacingMs:120};
+   begin(211);next(true,0);
+   var list=find("CloudResults"),pool=[];
+   for(var i=0;i<7;i++)pool.push(find("CachedSlot"+i).item);
+   verify(!find("CachedSlot7"));
+   tryCompare(find("CloudRowArt0"),"status",Image.Ready);
+   compare(find("CloudRowArt0").sourceSize.width,96);
+   list.positionViewAtIndex(5,ListView.Beginning);wait(1);
+   verify(find("CachedSlot0").z>find("CachedSlot6").z);
+   var oldHit=find("CloudTrackRow6");
+   mousePress(oldHit,240,52);
+   list.positionViewAtIndex(12,ListView.Beginning);wait(1);
+   verify(!oldHit.parent.samePress);
+   mouseRelease(oldHit,240,52);
+   verify(command!=="play");
+   for(var j=0;j<88;j++){
+    list.positionViewAtIndex((j*7)%200,ListView.Beginning);
+    wait(1);
+   }
+   list.positionViewAtIndex(140,ListView.Beginning);
+   wait(80);drain(true,5);
+   for(i=0;i<7;i++)compare(find("CachedSlot"+i).item,pool[i]);
+   verify(!find("CloudRowArt0"));
+   tryCompare(find("CloudRowArt140"),"status",Image.Ready);
+   health={pressure:0,artPressure:2};list.checkCoverHealth();
+   tryCompare(find("CloudRowArt140"),"status",Image.Null);
+   verify(find("CloudTrackRow140").enabled);
+   var hit=find("CloudTrackRow140");
+   fuzzyCompare(hit.mapToItem(list,0,0).y,0,1);
+   mousePress(hit,240,52);
+   verify(hit.pressed);compare(hit.parent.pressedIndex,140);
+   mouseRelease(hit,240,52);
+   compare(command,"play");compare(arg,"1140");compare(body.index,140);
+   verify(!find("CachedSlot0"));compare(rowsAtPlay,0);
+  }
+  function test_cover_budget_in_queue_mini_and_full_view(){
+   app.api="http://fixture/";begin(211);next(true,0);
+   app.playFlow(0);
+   var q=tracks(0,7,true);
+   app.consume({active:true,revision:1,queue:q,lyricRevision:1,lyrics:"",
+      player:{offlineOnly:true,song:q[0],catalog:"41",catalogIndex:0},artState:"ready"});
+   var img=find("CloudCatalogCover"),full=find("CloudFullArt"),mini=find("CloudMiniArt");
+   tryCompare(img,"status",Image.Ready);
+   app.coverMode=true;
+   compare(full.status,Image.Null);compare(img.status,Image.Ready);
+   compare(img.mapToItem(app,0,0).y,160);
+   health={pressure:2};img.checkHealth();
+   tryCompare(img,"status",Image.Null);compare(full.status,Image.Null);
+   app.back();app.go("queue","播放队列");app.rows=q;
+   var list=find("CloudResults"),row=find("CloudRowArt0");
+   compare(row.status,Image.Null);compare(mini.status,Image.Null);
+   health={pressure:0};list.checkCoverHealth();
+   tryCompare(row,"status",Image.Ready);tryCompare(mini,"status",Image.Ready);
+   verify(!row.cache&&!mini.cache);
+   health={pressure:0,dark:true};list.checkCoverHealth();
+   tryCompare(row,"status",Image.Null);tryCompare(mini,"status",Image.Null);
+   app.back();app.back();tryCompare(list,"count",211);
+   compare(mini.status,Image.Null);
+  }
+  function test_budget_hysteresis_does_not_reload_current_jacket(){
+   app.api="http://fixture/";begin(211);next(true,0);
+   health={pressure:0,artPressure:0,rowPixels:128,playerPixels:480,spacingMs:68};
+   app.playFlow(0);
+   app.consume({active:true,revision:1,queue:[],lyricRevision:1,lyrics:"",
+      player:{offlineOnly:true,song:tracks(0,1,true)[0],catalog:"41",catalogIndex:0},artState:"ready"});
+   var image=find("CloudCatalogCover");
+   tryCompare(image,"status",Image.Ready);compare(image.sourceSize.width,480);
+   health={pressure:1,artPressure:1,rowPixels:96,playerPixels:240,spacingMs:120};
+   image.checkHealth();compare(image.sourceSize.width,480);
+   health={pressure:0,artPressure:2};image.checkHealth();tryCompare(image,"status",Image.Null);
+   health={pressure:1,artPressure:1,rowPixels:96,playerPixels:240,spacingMs:120};
+   image.checkHealth();tryCompare(image,"status",Image.Ready);compare(image.sourceSize.width,240);
+  }
   function test_cached_play_after_forty_covers(){
    app.api="http://fixture/";begin(211);next(true,0);
    var list=find("CloudResults");

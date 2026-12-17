@@ -77,6 +77,16 @@ static void cloud_accept(int server,pid_t child){
 #ifdef NETEASE_KEEP_SONGS
   }else if(!strcmp(method,"GET")&&native.active&&!strncmp(route,"catalog/",8)){
    native.heartbeat=now();payload=catalog_get(route+8);code=payload?200:409;
+#ifdef ZX300_RUST_LITE
+  }else if(!strcmp(method,"GET")&&!strncmp(route,"pulse/",6)){
+   uint32_t cursor[3];code=400;
+   if(zx_status_cursor(route+6,strlen(route+6),cursor)){
+    native.heartbeat=now();
+    cJSON *j=native_status(!native.active||cursor[0]!=native.revision,
+                           !native.active||cursor[1]!=native.lyric_revision,&cursor[2]);
+    payload=cJSON_PrintUnformatted(j);cJSON_Delete(j);code=payload?200:503;
+   }
+#endif
   }else if(!strcmp(method,"GET")&&!strncmp(route,"status/",7)){
    unsigned rev,lyric;
    code=400;

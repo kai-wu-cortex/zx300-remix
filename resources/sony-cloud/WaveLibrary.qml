@@ -15,8 +15,14 @@ Item {
  property bool flipped:false
  property bool statsPending:false
  property bool checking:false
- property bool screenOff:false
- property int pressure:0
+ // Only the native service chooses the budget. Local previews have no API.
+ readonly property string healthApi:host&&host.api?host.api:""
+ property int healthGeneration:0
+ property bool healthRequired:false
+ property var artBudget:null
+ property bool screenOff:!!artBudget&&artBudget.dark
+ readonly property int flowRadius:artBudget?artBudget.radius:healthRequired?0:3
+ property int pressure:artBudget?artBudget.level:healthRequired?2:0
  // A shared list thumbnail is sufficient for a normal wall, not a turned
  // sleeve. Keep one texture per jacket at the largest displayed edge.
  readonly property int previewSize:host?host.artThumbnailSize:160
@@ -42,6 +48,7 @@ Item {
    if(body.item&&section===0&&!showWall)body.item.position=selected;
   }
   positioned=true;
+  health();
  }
  // The catalog is a count plus a generation. Read only the bound sleeves
  // and focus row. A miss stays blank until the host publishes a revision.
@@ -109,12 +116,32 @@ Item {
    if(code===200&&text.length<4096){try{wave.stats=JSON.parse(text)||{};}catch(e){}}
   });
  }
+ onHealthApiChanged:{
+  // Losing a live endpoint must not turn this view into a local preview.
+  if(healthApi)healthRequired=true;
+  healthGeneration++;checking=false;artBudget=null;
+  if(positioned)health();
+ }
  function health(){
-  if(!host||!host.api||checking)return;
+  if(!healthApi||checking||!visible)return;
+  var generation=healthGeneration;
   checking=true;host.request("GET","analysis-health",null,function(code,text){
-   if(!wave)return;
+   if(!wave||generation!==wave.healthGeneration)return;
    wave.checking=false;
-   if(code===200&&text.length<160){try{var d=JSON.parse(text);if(d.pressure>=0&&d.pressure<=2){wave.pressure=d.pressure;wave.screenOff=d.dark===true;}}catch(e){}}
+   if(code===200&&typeof text==="string"&&text.length<160){
+    try{
+     var d=JSON.parse(text),legacy=d.artPressure===undefined;
+     var level=legacy?d.pressure:d.artPressure;
+     var radius=legacy&&d.flowRadius===undefined?3:d.flowRadius;
+     if((level===0||level===1||level===2)&&(radius===0||radius===1||radius===2||radius===3)&&
+        (d.dark===undefined||typeof d.dark==="boolean")){
+      wave.artBudget={level:level,radius:radius,dark:d.dark===true};
+      return;
+     }
+    }catch(e){}
+   }
+   // NativeCloud delivers a zero status on timeout. Retire stale permission.
+   wave.artBudget=null;
   });
  }
  function timeText(sec){
@@ -149,12 +176,12 @@ Item {
   ScriptAction {script:wave.fading=false}
  }
  onWideChanged:turn(visible&&!screenOff&&pressure<2&&section===0)
- onPressureChanged:if(pressure===2)turn(false)
+ onPressureChanged:if(positioned&&pressure===2)turn(false)
  onScreenOffChanged:{
   if(screenOff)turn(false);
   else if(showWall&&section===0&&body.item)body.item.startImages();
  }
- Timer {running:wave.visible;repeat:true;triggeredOnStart:true;interval:1500;onTriggered:wave.health()}
+ Timer {running:wave.visible&&!!wave.healthApi;repeat:true;interval:1500;onTriggered:wave.health()}
  Timer {running:wave.visible&&wave.section===1;repeat:true;interval:5000;onTriggered:wave.refreshCard()}
  Rectangle {anchors.fill:parent;visible:wave.fullView;color:"#090a0c"}
  Rectangle {anchors.fill:parent;visible:!wave.fullView;gradient:Gradient {GradientStop {position:0;color:wave.section===0?"#131416":"#242333"} GradientStop {position:0.48;color:wave.section===0?"#030405":"#101018"} GradientStop {position:1;color:wave.section===0?"#141619":"#14151e"}}}
@@ -206,7 +233,8 @@ Item {
   onPressed:start=mouseY
   onReleased:if(mouseY-start>=60)wave.wide=false
  }
- Text {rotation:wave.wide?90:0;visible:!body.active;anchors.centerIn:parent;font.family:wave.face;color:wave.dim;font.pixelSize:20;text:"内存紧张，画面已暂停"}
+ Text {rotation:wave.wide?90:0;visible:!body.active;anchors.centerIn:parent;font.family:wave.face;color:wave.dim;font.pixelSize:20
+  text:wave.artBudget?"内存紧张，画面已暂停":"正在等待封面服务…"}
  Component {
   id:albumFlow
   Item {
@@ -226,7 +254,7 @@ Item {
     var jacket=jackets.itemAt((n%size+size)%size);
     // Healthy sessions may prefetch both neighbors from disk or network.
     // Under pressure even missing artwork must be on screen to fetch it.
-    return jacket&&jacket.row===wrap(n)&&(!wave.pressure||jacket.needsImage)?jacket.song:null;
+    return jacket&&jacket.row===wrap(n)&&jacket.inRadius&&(!wave.pressure||jacket.needsImage)?jacket.song:null;
    }
    function settle(to,seconds){
     snap.stop();
@@ -260,7 +288,9 @@ Item {
      // Retain the seven metadata slots. Only five projected sleeves reach
      // the portrait clip at rest. Allow a small perspective margin, and
      // prewarm both edges during motion so dragging and rotation stay smooth.
-     readonly property bool needsImage:visible&&(strip.moving||wave.turning||
+     // Keep the same delegates and URLs for the overlap as the focus moves.
+     readonly property bool inRadius:Math.abs(logical-Math.round(strip.position))<=wave.flowRadius
+     readonly property bool needsImage:inRadius&&visible&&(strip.moving||wave.turning||
          (offset-half-8)*strip.zoom<strip.width/2)
      objectName:"WaveJacket"+row
      visible:depth<(wave.fullView?3.5:3.2)&&(strip.count!==2||depth<1.5)
@@ -503,7 +533,7 @@ Item {
           if(status===Image.Error&&wave.host&&wave.host.queueArtRetry)wave.host.queueArtRetry(tile.song.id);
          }
          // Share decoded covers when the library fits the 5 x 4 pool.
-         asynchronous:true;smooth:true;cache:shelf.count<=20
+         asynchronous:true;smooth:true;cache:wave.shareCovers
         }
         Rectangle {
          anchors.fill:parent;visible:tile.focusTile||cover.status!==Image.Ready
@@ -559,7 +589,7 @@ Item {
   Rectangle {x:-9;y:-12;width:458;height:88;radius:22;color:"#10ffffff";border.color:"#12ffffff"}
   Image {
    objectName:"WaveMiniArt";width:56;height:56;y:4
-   source:visible?wave.coverUrl(wave.displaySong):""
+   source:visible&&!wave.pressure&&wave.flowRadius>0?wave.coverUrl(wave.displaySong):""
    asynchronous:true;cache:wave.shareCovers
    sourceSize:wave.tracks.length<=20?Qt.size(wave.previewSize,wave.previewSize):Qt.size(56,56)
    fillMode:Image.PreserveAspectCrop

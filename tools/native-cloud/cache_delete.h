@@ -105,6 +105,7 @@ static void cache_prune_queue(void){
         for(int i=cJSON_GetArraySize(native.queue)-1;i>=0;i--){
             if(i==native.index||strcmp(nstr(cJSON_GetArrayItem(native.queue,i),"id"),id->valuestring))continue;
             cJSON_DeleteItemFromArray(native.queue,i);
+            native.queue_revision++;
             if(i<native.index)native.index--;
         }
     }

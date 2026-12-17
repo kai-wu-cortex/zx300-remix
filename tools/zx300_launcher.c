@@ -120,6 +120,11 @@ static bool audio_idle(void)
     return found;
 }
 #define ZX_ANALYZER
+#ifdef ZX300_RUST_LITE
+/* Reuse the existing UI identity check. Never enumerate /proc on an art request. */
+static pid_t sony_ui_pid;
+#define ZX_SONY_UI_PID sony_ui_pid
+#endif
 #include "native-cloud/analyzer_link.h"
 #include "native-cloud/service.h"
 #include "native-cloud/analyzer_service.h"
@@ -186,6 +191,9 @@ int main(void)
         }
         if(listener>=0 && !child && !inject_child && !native.active && !native.player && now()>=inject_after && access("/tmp/zx300-launch-session",F_OK)!=0) {
             pid_t sony=sony_pid();inject_after=now()+10000;
+#ifdef ZX300_RUST_LITE
+            sony_ui_pid=sony;
+#endif
             if(sony && sony!=injected) {
                 inject_target=sony;inject_child=fork();
                 if(!inject_child){execl("/system/xbin/busybox","busybox","sh",BASE "/sony-cloud-entry.sh",NULL);_exit(127);}

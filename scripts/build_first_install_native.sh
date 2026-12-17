@@ -32,5 +32,13 @@ cp -R /opt/wiliwili-sysroot/usr/include/EGL /opt/wiliwili-sysroot/usr/include/KH
 cp "$alsa/lib/libasound.a" "$out/relink/"
 echo 'Native programs and relink objects built.'
 
-"$cc" -std=c11 -Os -Wall -Wextra -Werror -I"$deps/https-arm/include" -I"$deps/cjson-1.7.19" "$root/tools/pan/cloud_music.c" "$deps/cjson-1.7.19/cJSON.c" -L"$deps/https-arm/lib" -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -pthread -lm -o "$out/cloud-music"
+# Validate downloads with the same Rust archive the launcher uses for serving.
+set --
+if [ "${ZX300_RUST_LITE:-1}" = 1 ]; then
+    set -- -DZX300_RUST_LITE -static-libgcc -Wl,--gc-sections \
+        "$out/rust-lite/eh_abort.o" "$out/rust-lite/libpolicy.a"
+fi
+"$cc" -std=c11 -Os -Wall -Wextra -Werror -I"$deps/https-arm/include" -I"$deps/cjson-1.7.19" \
+    "$root/tools/pan/cloud_music.c" "$deps/cjson-1.7.19/cJSON.c" "$@" \
+    -L"$deps/https-arm/lib" -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -pthread -lm -o "$out/cloud-music"
 "$cc" -std=c11 -Os -Wall -Wextra -Werror -I"$deps/https-arm/include" "$root/tools/wiliwili-zx300/network-probe.c" -L"$deps/https-arm/lib" -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -pthread -lm -o "$out/wiliwili-network-probe"

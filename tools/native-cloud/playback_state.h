@@ -21,6 +21,7 @@ static struct playback_service_state {
  unsigned pcm_buffer_ms,pcm_xruns,pcm_suspends,pcm_latency;
  bool pcm4_open,pcm4_restore_idle,pcm4_stalled,jack_lost;
  cJSON *queue;
+ unsigned queue_revision; /* advances on structural changes, not playhead changes */
 } native={.player_in=-1,.player_out=-1,.volume=31};
 
 static inline bool native_pcm_live(void){

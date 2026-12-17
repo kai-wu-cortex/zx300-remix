@@ -204,15 +204,42 @@ static int az_pressure(int prior,long kb){
 }
 static char *az_health(void){
     static int mode;
+    long available=-1;
     FILE *fp=fopen("/proc/meminfo","r");
-    if(fp){mode=az_pressure(mode,az_available(fp));fclose(fp);}
+    if(fp){available=az_available(fp);fclose(fp);mode=az_pressure(mode,available);}
     az_dark=az_screen_off();az_critical=mode==2;
+#if defined(ZX300_RUST_LITE) && defined(ZX_SONY_UI_PID)
+    static uint32_t prior;
+    unsigned rss=0;
+    if(ZX_SONY_UI_PID>1){
+        char path[64],line[96];
+        snprintf(path,sizeof(path),"/proc/%d/status",(int)ZX_SONY_UI_PID);
+        FILE *s=fopen(path,"r");
+        if(s){
+            while(fgets(line,sizeof(line),s))if(sscanf(line,"VmRSS: %u",&rss)==1)break;
+            fclose(s);
+        }
+    }
+    struct zx_cover_budget b=zx_cover_budget(available,rss,prior);
+    prior=b.level;
+    char reply[160];
+    snprintf(reply,sizeof(reply),"{\"pressure\":%d,\"cpu\":%d%s,\"artPressure\":%u,\"flowRadius\":%u,"
+             "\"rowPixels\":%u,\"playerPixels\":%u,\"spacingMs\":%u}",
+             mode,az_cpu(),az_dark?",\"dark\":true":"",b.level,b.radius,b.row_px,b.player_px,b.spacing_ms);
+#else
     char reply[80];
     snprintf(reply,sizeof(reply),"{\"pressure\":%d,\"cpu\":%d%s}",mode,az_cpu(),az_dark?",\"dark\":true":"");
+#endif
     return strdup(reply);
 }
 /* No per-bin cJSON nodes. Only bounded internally generated integers. */
 static void az_array(cJSON *j,const char *key,const int *values,unsigned count){
+#ifdef ZX300_RUST_LITE
+    /* One call per complete row. Both endpoints use signed 32-bit samples;
+     * a missing or invalid row must never publish the partially written JSON. */
+    char raw[AZ_TRACE*2*5+2]={0};
+    if(!zx_spectrum_array(raw,sizeof(raw),values,count))return;
+#else
     char raw[AZ_TRACE*2*6+2];size_t used=1;raw[0]='[';
     for(unsigned i=0;i<count;i++){
         int n=snprintf(raw+used,sizeof(raw)-used,"%s%d",i?",":"",values[i]);
@@ -220,6 +247,7 @@ static void az_array(cJSON *j,const char *key,const int *values,unsigned count){
         used+=(size_t)n;
     }
     raw[used++]=']';raw[used]=0;
+#endif
     cJSON_AddRawToObject(j,key,raw);
 }
 enum az_view {AZ_ALL,AZ_SPECTRUM,AZ_STEREO,AZ_SIGNAL};
@@ -269,9 +297,11 @@ static char *az_view_report(enum az_view page){
         }
     }
     for(int c=0;c<2;c++){
-        int bars[AZ_BANDS];
-        for(int i=0;i<AZ_BANDS;i++)bars[i]=(int)roundf(az.bands[c][i]);
-        if(page==AZ_ALL||page==AZ_SPECTRUM)az_array(j,c?"right":"left",bars,AZ_BANDS);
+        if(page==AZ_ALL||page==AZ_SPECTRUM){
+            int bars[AZ_BANDS];
+            for(int i=0;i<AZ_BANDS;i++)bars[i]=(int)roundf(az.bands[c][i]);
+            az_array(j,c?"right":"left",bars,AZ_BANDS);
+        }
         cJSON_AddNumberToObject(j,c?"rdb":"ldb",az.level[c]);
     }
     if(page==AZ_ALL||page==AZ_STEREO){

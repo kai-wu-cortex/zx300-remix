@@ -42,8 +42,8 @@ static void check_cached_playback(void){
  for(int i=0;i<500&&(cache_saves[0].pid||cache_saves[1].pid);i++){native_save_tick();usleep(10000);}
  assert(media.count==2&&media_waiting("811",MEDIA_ART)&&media_waiting("812",MEDIA_LRC));
  media_stop(MEDIA_PLAY);
- fixture(NCACHE "/811.jpg","\xff\xd8\xff\xd9");fixture(NCACHE "/811.lrc","[00:01]第一首");
- fixture(NCACHE "/812.jpg","\xff\xd8\xff\xd9");fixture(NCACHE "/812.lrc","[00:02]下一首");
+ thumbnail_fixture(NCACHE "/811.jpg");fixture(NCACHE "/811.lrc","[00:01]第一首");
+ thumbnail_fixture(NCACHE "/812.jpg");fixture(NCACHE "/812.lrc","[00:02]下一首");
  assert(!cache_clear_temporary());
  for(int i=1;i>=0;i--){
   native_play(i);

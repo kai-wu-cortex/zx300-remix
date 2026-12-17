@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: MIT. Drive production lifecycle and pipe logic
  * with a virtual clock, synthetic child status and counted descriptors. */
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <assert.h>
 #include <stdlib.h>
 #include <sys/types.h>
@@ -209,6 +212,42 @@ static void check_progress_reads(void){
     assert(progress_reads==5&&native_prefetch_complete());
     native.prefetch_status=-2;native.prefetch_received=native.prefetch_total=0;
 }
+static void check_live_progress_reads(void){
+    /* 20 Hz launcher, healthy 400 s stream. Decoder reports position and
+     * continues running even when the launcher skips a sidecar read. */
+    prepare();native.elapsed=native.start_seek=1;
+    cJSON *song=native_song();cJSON_AddNumberToObject(song,"duration",400000);
+    stream_length=40000000;published=5000000;
+    native_playback_tick();assert(native.player&&native.received==published);
+    progress_reads=0;
+    char update[64];
+    for(unsigned i=1;i<=6000;i++){
+        tick+=50;published+=5000;
+        snprintf(update,sizeof(update),"{\"elapsed\":%u}\n",i*50);
+        incoming=update;native_playback_tick();
+        assert(native.player&&native.elapsed==i*50&&!native.buffering);
+        assert(native.received<=published&&published-native.received<=15000);
+    }
+    fprintf(stderr,"Live healthy stream: %u progress reads in 6000 steady ticks\n",progress_reads);
+#ifdef ZX300_RUST_LITE
+    assert(progress_reads==1500);
+#else
+    assert(progress_reads==6000);
+#endif
+    progress_reads=0;
+    native.buffering=true;tick++;native_playback_tick();
+    assert(progress_reads==1);
+    native.buffering=false;native.elapsed=399000;tick++;native_playback_tick();
+    assert(progress_reads==2);
+    tick++;native_playback_tick();assert(progress_reads==3);
+    native.elapsed=123000;tick++;native_playback_tick();assert(progress_reads==4);
+    worker_done=1;published=stream_length;tick++;native_playback_tick();
+    assert(progress_reads==5&&!native.stream.pid&&native.received==stream_length);
+    /* Identical path and pid in this harness. Never reuse the old prefix. */
+    prepare();published=65536;progress_reads=0;native_playback_tick();
+    assert(progress_reads==1&&native.received==published);
+    published=stream_length=0;cJSON_DeleteItemFromObject(song,"duration");
+}
 static void check_slow_start(void){
     /* 240 s at 1 Mbit/s on a 25 kB/s PAN. Only the contiguous prefix
      * advances, in 64 KiB publications, even if the file is preallocated. */
@@ -379,6 +418,7 @@ int main(void){
     check_slow_start();
     check_prefetch_policy();
     check_progress_reads();
+    check_live_progress_reads();
     check_pcm_power();
     prepare();native_playback_tick();
     incoming="{\"pcm4Open\":true,\"idleBefore\":1}\n";native_playback_tick();

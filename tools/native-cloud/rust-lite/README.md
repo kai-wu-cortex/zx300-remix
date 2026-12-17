@@ -1,4 +1,4 @@
-# Rust-Lite cache policy, catalog compression and tempo analysis
+# Rust-Lite for NetEase playback and browsing
 
 The default launcher policy gives the playing track priority over periodic
 offline copies and speculative downloads. It can reduce the number of seamless
@@ -68,6 +68,38 @@ NetEase clients first fetch a full `status`. If the response advertises
 and lyric revisions independently. The server omits only unchanged fields.
 The initial read, recovery after a failed poll and older clients use a full
 response. Audio control and volume updates continue during memory pressure.
+
+The Rust build also advertises `queueRevision` and `queueCount` on full
+snapshots. A client holding that queue can request
+`pulse/<command>/<lyrics>/<queue>` through the same private service.
+Playback and cache counters are written into one fixed buffer. The client
+restores the current song by index and verifies its ID. A changed queue is
+sent again, including after a catalog window moves. The client must request
+full status after a timeout, a lost revision or an identity mismatch.
+Only display metadata can be reused for up to two seconds. A new play,
+queue edit or different producer path invalidates it. A missing sidecar
+is retried on the next poll. This does not affect audio verification.
+
+For normal LRC files, Rust sorts at most 768 cues without heap allocation.
+Each cue packs milliseconds and a UTF-16 line offset in one exact integer.
+The player renders one line and creates the full row model only on the
+lyrics page. The original LRC stays available to handle larger inputs and
+unrecognized syntax. Analysis reports use bounded integer array writers
+while retaining the existing FFT, PCM and display pipelines.
+
+The stream reader checks the producer's first progress line in a 32-byte
+window. Healthy playback may space progress reads by 100 or 200 ms.
+Decoder events, seek, buffering, producer exit and final publication
+checks keep their original cadence. A byte count alone never commits audio.
+The catalog worker serializes normal rows into a 1025-byte scratch buffer
+and falls back to cJSON for larger records.
+
+For the default Rust build, build both the launcher and `cloud-music`
+to apply the cover header checks on download and display. The dedicated
+art budget controls QML decoding independently of the audio reserve.
+The cached browser reuses seven complete row components even on the
+firmware's older Qt. Off-screen artwork can be unloaded without retiring
+the row. The fallback C build retains the older file checks and protocol.
 
 For FLAC, the player keeps at most 4096 seek points and bounds decoder heap
 allocations to 4 MiB plus 128 KiB. Larger optional tables use frame search

@@ -64,7 +64,38 @@ static bool native_status_text(cJSON *state,const char *key,const char *text){
  if(cJSON_AddItemToObjectCS(state,key,ref))return true;
  cJSON_Delete(ref);return false;
 }
-static cJSON*native_status(bool result,bool lyrics){
+#ifdef ZX300_RUST_LITE
+/* Allocate scratch only when publishing a changed lyric. The legacy string
+ * stays authoritative if an index cannot be generated or allocated. */
+static __attribute__((noinline)) void native_status_cues(cJSON *j){
+ char buf[12800];
+ if(zx_lyric_index(native.lrc,strlen(native.lrc),buf,sizeof(buf)))
+  cJSON_AddRawToObject(j,"lyricCues",buf);
+}
+#endif
+static void native_status_quality(cJSON *j,bool incremental){
+#ifdef ZX300_RUST_LITE
+ /* Only reuse trusted, serialized display metadata. A missing or late
+  * quality publication is retried on every poll until it actually exists. */
+ static struct zx_quality_key key;
+ static char json[1024];
+ bool remember=incremental&&native.active&&native.stream_path[0];
+ if(remember&&zx_quality_reuse(&key,now(),native.lyric_revision,native.queue_revision,
+                               native.stream_path,strlen(native.stream_path))&&json[0]){
+  cJSON_AddRawToObject(j,"sourceQuality",json);return;
+ }
+ json[0]=0;
+#else
+ (void)incremental;
+#endif
+ cJSON *q=native_source_info(native.stream_path,nstr(native_song(),"id"));
+ if(!q)return;
+#ifdef ZX300_RUST_LITE
+ if(remember&&cJSON_IsObject(q)&&!cJSON_PrintPreallocated(q,json,sizeof(json),false))json[0]=0;
+#endif
+ if(!cJSON_AddItemToObject(j,"sourceQuality",q))cJSON_Delete(q);
+}
+static cJSON*native_status(bool result,bool lyrics,const uint32_t *queue_cursor){
  cJSON*j=cJSON_CreateObject();char net[64],phone[64];native_line("/tmp/zx300-pan-r22/status",net,sizeof(net));native_line(NPHONE,phone,sizeof(phone));
  cJSON_AddBoolToObject(j,"canForgetPhone",native_can_forget_phone(phone));
  struct stat off;bool request_off=stat("/tmp/zx300-pan-r22/sony-off-request",&off)==0&&time(NULL)>=off.st_mtime&&time(NULL)-off.st_mtime<15;
@@ -81,7 +112,7 @@ static cJSON*native_status(bool result,bool lyrics){
  cJSON_AddStringToObject(j,"headphoneName",headphone);
  char phone_name[256];headphone_name(NPHONE,"/data/rockbox-zx300/network/phone-info","/tmp/zx300-pan-r22/scan.log",phone_name,sizeof(phone_name));
  cJSON_AddStringToObject(j,"phoneName",phone_name);
- cJSON_AddStringToObject(j,"quality",native_quality());cJSON*q=native_source_info(native.stream_path,nstr(native_song(),"id"));if(q)cJSON_AddItemToObject(j,"sourceQuality",q);
+ cJSON_AddStringToObject(j,"quality",native_quality());native_status_quality(j,queue_cursor!=NULL);
  cJSON_AddNumberToObject(j,"sourceRate",native.source_rate);cJSON_AddNumberToObject(j,"sourceBits",native.source_bits);cJSON_AddNumberToObject(j,"sourceChannels",native.source_channels);cJSON_AddNumberToObject(j,"outputBits",native.output_bits);
  cJSON_AddNumberToObject(j,"pcmBufferMs",native.pcm_buffer_ms);
  cJSON_AddNumberToObject(j,"pcmXruns",native.pcm_xruns);cJSON_AddNumberToObject(j,"pcmSuspends",native.pcm_suspends);
@@ -97,38 +128,71 @@ static cJSON*native_status(bool result,bool lyrics){
  cJSON_AddNumberToObject(j,"statusDelta",1);
  if((result&&!native_status_text(j,"result",native.result))||
     (lyrics&&!native_status_text(j,"lyrics",native.lrc))){cJSON_Delete(j);return NULL;}
+#ifdef ZX300_RUST_LITE
+ if(lyrics&&native.active&&native.lrc[0])native_status_cues(j);
+#endif
  cJSON_AddNumberToObject(j,"qrSize",native.qr_size);cJSON_AddStringToObject(j,"qrBits",native.qr_size?native.qr_bits:"");
  cJSON_AddNumberToObject(j,"volumeRevision",native.volume_revision);
  bool loading_art=native.jobs[1].pid||native.art_retry_at||native_companion_art_pending()||media_waiting(nstr(native_song(),"id"),MEDIA_ART);
  cJSON_AddStringToObject(j,"artState",native.art_ready?"ready":loading_art?"loading":"failed");
  cJSON_AddNumberToObject(j,"artRevision",native.art_revision);cJSON_AddNumberToObject(j,"lyricRevision",native.lyric_revision);
- cJSON *p=cJSON_AddObjectToObject(j,"player");cJSON *song=native_song();if(song)cJSON_AddItemReferenceToObject(p,"song",song);
+ cJSON *song=native_song();
+ unsigned play_received=native.received,play_total=native.total;
+ bool next=*native.prefetch_id!=0&&!native.download_recovering&&!native.stream_failed;
+ if(next&&native_prefetch_complete())native_refresh_prefetch(true);
+ unsigned received=next?native.prefetch_received:native.received,total=next?native.prefetch_total:native.total;
+ const char*phase=next?(native.prefetch_failed?"failed":native.prefetch_status==1?"complete":total?"downloading":"connecting"):
+     (native.download_recovering?"retrying":native.stream_failed?"failed":native.waiting&&!total?"connecting":total&&received==total&&native_stream_progress(native.stream_path,&native.received,&native.total)==1?"complete":total?"downloading":"idle");
+ const char *cache_id=next?native.prefetch_id:nstr(song,"id");
+ bool waiting=native.waiting||native.output_resume||native.download_recovering||native.buffering;
+#ifdef ZX300_RUST_LITE
+ /* The queue is immutable until replaced, edited or pruned. A client only
+  * acknowledges a fully received generation, never another client's read. */
+ if(!cJSON_AddNumberToObject(j,"queueRevision",native.queue_revision)||
+    !cJSON_AddNumberToObject(j,"queueCount",cJSON_GetArraySize(native.queue))){cJSON_Delete(j);return NULL;}
+ if(queue_cursor&&native.active){
+  const struct zx_pulse pulse={
+   native_phase_name(),phase,cache_id,catalog.file.count?catalog.file.ticket:"",
+   native.offline|native.offline_only<<1|native.paused<<2|(native.player!=0)<<3|waiting<<4|native.liked<<5|next<<6,
+   native.elapsed,native.volume,play_received,play_total,native.index,catalog.base+native.index,catalog.file.count,received,total
+  };
+  char rows[768];
+  size_t split=zx_status_rows(&pulse,rows,sizeof(rows));
+  if(split){
+   if(!cJSON_AddRawToObject(j,"player",rows)||!cJSON_AddRawToObject(j,"cache",rows+split)||
+      !native_status_text(j,"pulseSong",nstr(song,"id"))||
+      (*queue_cursor!=native.queue_revision&&native.queue&&!cJSON_AddItemReferenceToObject(j,"queue",native.queue))){
+    cJSON_Delete(j);return NULL;
+   }
+   batch_state(j);return j;
+  }
+ }
+#else
+ (void)queue_cursor;
+#endif
+ cJSON *p=cJSON_AddObjectToObject(j,"player");if(song)cJSON_AddItemReferenceToObject(p,"song",song);
  cJSON_AddStringToObject(p,"phase",native_phase_name());
  cJSON_AddBoolToObject(p,"offline",native.offline);cJSON_AddBoolToObject(p,"offlineOnly",native.offline_only);
  cJSON_AddNumberToObject(p,"elapsed",native.elapsed);cJSON_AddNumberToObject(p,"volume",native.volume);cJSON_AddBoolToObject(p,"paused",native.paused);
- cJSON_AddBoolToObject(p,"running",native.player!=0);cJSON_AddBoolToObject(p,"waiting",native.waiting||native.output_resume||native.download_recovering||native.buffering);cJSON_AddBoolToObject(p,"liked",native.liked);
- cJSON_AddNumberToObject(p,"received",native.received);cJSON_AddNumberToObject(p,"total",native.total);cJSON_AddNumberToObject(p,"index",native.index);
+ cJSON_AddBoolToObject(p,"running",native.player!=0);cJSON_AddBoolToObject(p,"waiting",waiting);cJSON_AddBoolToObject(p,"liked",native.liked);
+ cJSON_AddNumberToObject(p,"received",play_received);cJSON_AddNumberToObject(p,"total",play_total);cJSON_AddNumberToObject(p,"index",native.index);
  if(catalog.file.count){
   cJSON_AddStringToObject(p,"catalog",catalog.file.ticket);
   cJSON_AddNumberToObject(p,"catalogIndex",catalog.base+native.index);
   cJSON_AddNumberToObject(p,"catalogTotal",catalog.file.count);
  }
- cJSON *cache=cJSON_AddObjectToObject(j,"cache");bool next=*native.prefetch_id!=0&&!native.download_recovering&&!native.stream_failed;
- if(next&&native_prefetch_complete())native_refresh_prefetch(true);
- unsigned received=next?native.prefetch_received:native.received,total=next?native.prefetch_total:native.total;
- const char*phase=next?(native.prefetch_failed?"failed":native.prefetch_status==1?"complete":total?"downloading":"connecting"):
-     (native.download_recovering?"retrying":native.stream_failed?"failed":native.waiting&&!total?"connecting":total&&received==total&&native_stream_progress(native.stream_path,&native.received,&native.total)==1?"complete":total?"downloading":"idle");
+ cJSON *cache=cJSON_AddObjectToObject(j,"cache");
  cJSON_AddStringToObject(cache,"target",next?"next":"current");cJSON_AddStringToObject(cache,"phase",phase);
- cJSON_AddStringToObject(cache,"songId",next?native.prefetch_id:nstr(song,"id"));
+ cJSON_AddStringToObject(cache,"songId",cache_id);
  cJSON_AddNumberToObject(cache,"received",received);cJSON_AddNumberToObject(cache,"total",total);
  cJSON_AddNumberToObject(cache,"percent",total?(int)((uint64_t)received*100/total):-1);
  batch_state(j);
  if(native.queue)cJSON_AddItemReferenceToObject(j,"queue",native.queue);return j;
 }
-static cJSON*native_state(void){return native_status(true,true);}
+static cJSON*native_state(void){return native_status(true,true,NULL);}
 static cJSON*native_status_since(unsigned revision,unsigned lyric){
  return native_status(!native.active||revision!=native.revision,
-                      !native.active||lyric!=native.lyric_revision);
+                      !native.active||lyric!=native.lyric_revision,NULL);
 }
 static bool native_cache_job(bool clear,unsigned offset,const cJSON *ids){
  struct native_job*j=&native.jobs[0];if(j->pid)return false;
@@ -138,7 +202,7 @@ static bool native_cache_job(bool clear,unsigned offset,const cJSON *ids){
  if(clear){
   /* Give complete streams to the writer before removing their private names. */
   native_stop_audio();native_drop_prefetch();native.clearing=true;
-  cJSON_Delete(native.queue);native.queue=NULL;native.index=0;native.offline_only=false;catalog_detach();
+  cJSON_Delete(native.queue);native.queue=NULL;native.queue_revision++;native.index=0;native.offline_only=false;catalog_detach();
  }
  snprintf(j->kind,sizeof(j->kind),"%s",ids?"delete-cache":clear?"clear-cache":"cached");snprintf(j->out,sizeof(j->out),NROOT "/job0.out");snprintf(j->err,sizeof(j->err),NROOT "/job0.err");
  j->arg[0]=0;unlink(j->err);
@@ -205,8 +269,18 @@ static bool native_action(cJSON*j){
  if(!strcmp(cmd,"seek"))return native_player_value(j,true);
  if(!strcmp(cmd,"enqueue")){
   cJSON*song=cJSON_GetObjectItem(j,"song");if(!native_id(nstr(song,"id"))||strlen(nstr(song,"name"))>512||strlen(nstr(song,"artist"))>512||!native.queue)return false;
-  if(cJSON_GetArraySize(native.queue)>=20)cJSON_DeleteItemFromArray(native.queue,19);
-  native_drop_prefetch();catalog_detach();return cJSON_InsertItemInArray(native.queue,native.index+1,cJSON_Duplicate(song,true));
+  int count=cJSON_GetArraySize(native.queue);
+  if(native.index<0||native.index>=count||count>20)return false;
+  cJSON *copy=cJSON_Duplicate(song,true);if(!copy)return false;
+  /* Save any ready prefetch against its old owner before inserting.
+   * In a full queue the last slot may be the currently playing song. */
+  native_drop_prefetch();
+  if(!cJSON_InsertItemInArray(native.queue,native.index+1,copy)){cJSON_Delete(copy);return false;}
+  if(count==20){
+   if(native.index==19){cJSON_DeleteItemFromArray(native.queue,0);native.index--;}
+   else cJSON_DeleteItemFromArray(native.queue,20);
+  }
+  catalog_detach();native.queue_revision++;return true;
  }
  if(!strcmp(cmd,"play")){
   if(cJSON_GetObjectItemCaseSensitive(j,"catalog")){
@@ -218,7 +292,7 @@ static bool native_action(cJSON*j){
   }
   cJSON*q=cJSON_GetObjectItem(j,"queue");int count=cJSON_GetArraySize(q),index=nint(j,"index");if(!cJSON_IsArray(q)||count<1||count>20||index<0||index>=count)return false;
   for(int i=0;i<count;i++){cJSON*s=cJSON_GetArrayItem(q,i);if(!native_id(nstr(s,"id"))||strlen(nstr(s,"name"))>512||strlen(nstr(s,"artist"))>512||nint(s,"duration")<0)return false;}
-  cJSON*copy=cJSON_Duplicate(q,true);if(!copy)return false;native_stop_audio();native_drop_prefetch();catalog_detach();cJSON_Delete(native.queue);native.queue=copy;native.offline_only=cJSON_IsTrue(cJSON_GetObjectItem(j,"offline"));native_play(index);return true;
+  cJSON*copy=cJSON_Duplicate(q,true);if(!copy)return false;native_stop_audio();native_drop_prefetch();catalog_detach();cJSON_Delete(native.queue);native.queue=copy;native.queue_revision++;native.offline_only=cJSON_IsTrue(cJSON_GetObjectItem(j,"offline"));native_play(index);return true;
  }
  if(!strcmp(cmd,"daily")){
   /* One page fits the same 20-track queue as a playlist. */

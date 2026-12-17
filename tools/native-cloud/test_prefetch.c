@@ -128,6 +128,16 @@ int main(void){
  unsigned r=0,t=0;char current[512]=NCACHE "/stream-123-101.mp3",next[512]=NCACHE "/stream-456-102.mp3";
  fixture(current,4096,1000000,0);assert(native_stream_progress(current,&r,&t)==0&&r==4096&&t==1000000);
  fixture(current,1000001,1000000,0);assert(native_stream_progress(current,&r,&t)==-2);
+ assert(r==4096&&t==1000000);
+ fixture(current,1000000,1000000,0);assert(native_stream_progress(current,&r,&t)==0&&r==t);
+ fixture(current,0,1000000,-1);assert(native_stream_progress(current,&r,&t)==-1&&!r&&t==1000000);
+ /* A library sidecar starts with the same progress record. Do not parse
+  * the UTF-8 filename or RX2 marker as additional progress fields. */
+ FILE *side=fopen(NCACHE "/stream-123-101.mp3.state","w");assert(side);
+ assert(fputs("536870912 536870912 1\n歌手 - 曲目.flac\nRX2\n",side)>=0);assert(!fclose(side));
+ assert(native_stream_progress(current,&r,&t)==1&&r==536870912&&t==r);
+ fixture(current,1024,2048,1);assert(native_stream_progress(current,&r,&t)==-2);
+ assert(r==536870912&&t==r);
  fixture(current,1000000,1000000,1);fixture(next,1000000,1000000,1);
  native.queue=cJSON_Parse("[{\"id\":\"123\",\"duration\":120000},{\"id\":\"456\",\"duration\":120000}]");native.active=true;
  check_copy_handoff(next);

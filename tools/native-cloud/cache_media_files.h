@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT. Same formats and limits as cloud_music.c.
- * Check only the edges of artwork. Never allocate a decoded image here. */
+ * Check edges and, in Rust builds, bounded header dimensions. No pixel decoding. */
 #include "artwork_file.h"
 static int media_open(const char *id,const char *ext,off_t limit,off_t *bytes){
     if(!native_id(id))return -1;

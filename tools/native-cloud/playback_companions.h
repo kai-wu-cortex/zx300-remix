@@ -42,6 +42,15 @@ static bool native_companion_ready(void){
     return native.received>=consumed+128u*1024u&&horizon>=native.elapsed+8000u;
 }
 #endif
+static uint64_t native_art_retry_at(bool spawn_failure){
+#ifdef ZX300_RUST_LITE
+ unsigned delay=zx_cover_retry_ms(native.art_attempts,spawn_failure);
+#else
+ unsigned n=native.art_attempts;
+ unsigned delay=n==0||n>=3?0:spawn_failure?3000:n==1?1500:5000;
+#endif
+ return delay?now()+delay:0;
+}
 static bool native_art_start(void){
  const char*id=nstr(native_song(),"id");
  if(!native.active||!native_id(id)||native.jobs[1].pid||native.art_attempts>=3||native.art_ready)return false;
@@ -63,7 +72,7 @@ static bool native_art_start(void){
 #endif
  native.art_attempts++;native.art_retry_at=0;native.art_last_attempt=now();
  bool ok=native_job_start(1,"art","ui-art",id,false);
- if(!ok)native.art_retry_at=now()+3000;
+ if(!ok)native.art_retry_at=native_art_retry_at(true);
  return ok;
 }
 #ifdef NETEASE_KEEP_SONGS

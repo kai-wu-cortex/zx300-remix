@@ -93,10 +93,24 @@ static void native_remove_stream(char *path){
 /* Read producer-published bytes, including the period before the first playable
  * 64 KiB. File size is sparse reservation, never download progress. */
 static int native_stream_progress(const char*path,unsigned*received,unsigned*total){
+#ifdef ZX300_RUST_LITE
+ /* All producers atomically rename the complete state record. A single
+  * unbuffered read covers even a 512 MiB prefix and failure status. */
+ char p[540];size_t len=strlen(path);
+ if(!len||len>sizeof(p)-sizeof(".state"))return -2;
+ memcpy(p,path,len);memcpy(p+len,".state",sizeof(".state"));
+ int fd=open(p,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+ if(fd<0)return -2;
+ unsigned char line[32];ssize_t n;
+ do {n=read(fd,line,sizeof(line));}while(n<0&&errno==EINTR);
+ close(fd);
+ return n>0?zx_stream_parse(line,(size_t)n,received,total):-2;
+#else
  if(!*path)return -2;char p[540];snprintf(p,sizeof(p),"%s.state",path);FILE*f=fopen(p,"r");if(!f)return -2;
  unsigned long a=0,t=0;int status=-1;int count=fscanf(f,"%lu %lu %d",&a,&t,&status);fclose(f);
  if(count!=3||!t||t>CLOUD_AUDIO_MAX||a>t||(status==1&&a!=t)||status < -1||status>1)return -2;
  *received=a;*total=t;return status;
+#endif
 }
 static cJSON*native_song(void);
 #ifdef NETEASE_KEEP_SONGS
@@ -265,6 +279,7 @@ static void native_play(int index){
 static void cache_prune_queue(void);
 #endif
 static void native_close(void){
+ native.art_retry_at=0;
 #ifdef NETEASE_KEEP_SONGS
  native_companion_reset();
  batch_stop();
@@ -391,7 +406,17 @@ static void native_tick(void){
    continue;
   }
   if(i==3){char liked[32];native_line(j->out,liked,sizeof(liked));native.liked=ok&&!strcmp(liked,"liked");continue;}
-  if(i==1){native.art_ready=ok;if(ok)native.art_revision++;else native.art_retry_at=native.art_attempts<3?now()+(native.art_attempts==1?1500:5000):0;continue;}
+  if(i==1){
+   /* A queue replacement can retire this track before the child is reaped.
+    * Never undo a newer publication by the background media worker. */
+   if(!native.active||native.clearing||native.art_ready||strcmp(j->arg,nstr(native_song(),"id")))continue;
+#ifdef NETEASE_KEEP_SONGS
+   ok=ok&&media_cover(j->arg);
+#endif
+   if(ok){native.art_ready=true;native.art_revision++;native.art_retry_at=0;}
+   else native.art_retry_at=native_art_retry_at(false);
+   continue;
+  }
   if(i==2){native_read(j->out,native.lrc,sizeof(native.lrc));if(!ok)native.lrc[0]=0;native.lyric_revision++;continue;}
   native.revision++;snprintf(native.kind,sizeof(native.kind),"%s",j->kind);
   if(ok){native_read(j->out,native.result,sizeof(native.result));native.message[0]=0;if(!strcmp(j->kind,"clear-cache"))native.clearing=false;
@@ -425,7 +450,12 @@ static void native_tick(void){
    snprintf(native.message,sizeof(native.message),"%s",native_job_error(j->kind,err));
   }
  }
- if(native.art_retry_at&&now()>=native.art_retry_at)native_art_start();
+ /* Consume a due timer once. A cancelled or stale request must not retry on
+  * every launcher tick, including after returning to a different queue. */
+ if(native.art_retry_at&&now()>=native.art_retry_at){
+  native.art_retry_at=0;
+  if(!native.clearing&&!strcmp(native.jobs[1].arg,nstr(native_song(),"id")))native_art_start();
+ }
  native_playback_tick();
 #ifdef NETEASE_KEEP_SONGS
  native_companion_tick();
@@ -522,6 +552,10 @@ static bool native_select_output(const char *arg){
    if(native_stream_progress(native.stream_path,&received,&total)!=1||received!=total){snprintf(native.message,sizeof(native.message),"请等当前歌曲缓存完成，或选择热点 + 蓝牙耳机继续在线播放");return true;}
   }
   native_suspend_output();
+  native.art_retry_at=0;
+#ifdef NETEASE_KEEP_SONGS
+  companion.art=false;
+#endif
   for(int i=1;i<5;i++)native_cancel(&native.jobs[i].pid);
   bool started=native_job_start(0,"audio-output","audio",arg,true);if(!started){native.output_resume=false;native.paused=true;native.decoder_error=true;}return started;
 }

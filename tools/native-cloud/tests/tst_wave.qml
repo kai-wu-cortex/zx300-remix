@@ -6,13 +6,16 @@ Item {
  width:480;height:800
  Cloud.NativeCloud {
   id:app
-  function art(id){return "";}
+  function art(id){return spec.holdHealth&&id?Qt.resolvedUrl("artwork-fixture.png")+"?id="+id:"";}
   function poll(){}
   function action(cmd,arg,opts){spec.command=cmd;spec.opts=opts||{};}
   function request(method,path,body,done){
    spec.paths.push(path);
    if(path==="wave-card")done(200,'{"seconds":3661,"artist":"A","song":"B","level":4,"days":5}');
-   else if(path==="analysis-health")done(200,'{"pressure":0,"cpu":29}');
+   else if(path==="analysis-health"){
+    if(spec.holdHealth)spec.healthReads.push(done);
+    else done(200,'{"pressure":0,"cpu":29}');
+   }
    else if(path.indexOf("catalog/")===0){
     var parts=path.split("/"),start=Number(parts[2]),limit=Number(parts[3]),items=[];
     for(var i=start;i<Math.min(start+limit,rows.length);i++)items.push({id:String(i+1),name:"曲目 "+i});
@@ -45,14 +48,49 @@ Item {
   property string command:""
   property var opts:({})
   property var paths:[]
+  property bool holdHealth:false
+  property var healthReads:[]
   function item(n){return findChild(app,n);}
   function init(){
+   holdHealth=false;healthReads=[];
    app.api="";app.visible=true;app.history=[];app.page="list";app.listing="cached";app.flowVertical=false;
    var songs=[];for(var i=0;i<12;i++)songs.push({id:String(i+1),name:"曲目 "+i,artist:"歌手",duration:190000});
    app.rows=songs;app.sessionData={active:true,network:"disconnected",player:{running:false,song:songs[0]},queue:songs};
    command="";opts={};paths=[];app.openFlow();wait(300);
   }
   function cleanup(){app.api="";app.visible=false;}
+  function test_health_budget_gates_new_and_retired_hosts(){
+   app.back();holdHealth=true;app.api="http://fixture/";app.openFlow();
+   var w=item("WaveLibrary"),body=item("WaveBody");
+   verify(!body.active);compare(w.visibleArtIds(),[]);compare(healthReads.length,1);
+   var old=healthReads.shift();app.api="http://fixture2/";
+   old(200,'{"pressure":0}');verify(!body.active);verify(w.checking);
+   healthReads.shift()(200,'{"pressure":0,"artPressure":2,"flowRadius":0}');
+   verify(!body.active);
+   w.health();healthReads.shift()(200,'{"pressure":0}');
+   verify(body.active);compare(w.flowRadius,3);
+   w.health();healthReads.shift()(0,"");verify(!body.active);
+   w.health();healthReads.shift()(200,'{"pressure":0,"artPressure":1,"flowRadius":0.5}');
+   verify(!body.active);
+   w.health();healthReads.shift()(200,'{"pressure":0,"artPressure":0,"flowRadius":3}');
+   verify(body.active);compare(w.visibleArtIds().length,7);
+   app.api="";verify(!body.active,"a disconnected host must not allow unbudgeted covers");
+  }
+  function test_host_radius_preserves_overlap_and_limits_downloads(){
+   app.back();holdHealth=true;app.api="http://fixture/";app.openFlow();
+   var w=item("WaveLibrary");
+   healthReads.shift()(200,'{"pressure":0,"artPressure":1,"flowRadius":1}');
+   var strip=item("CloudCoverFlow"),shared=item("WaveArt1");
+   tryCompare(shared,"status",Image.Ready);verify(!shared.cache);
+   compare(w.visibleArtIds(),["1","2","12"]);compare(String(item("WaveArt2").source),"");
+   compare(String(item("WaveMiniArt").source),"");
+   strip.position=1;w.selected=1;
+   compare(w.visibleArtIds(),["2","3","1"]);compare(item("WaveArt1"),shared);compare(shared.status,Image.Ready);
+   w.health();healthReads.shift()(200,'{"pressure":0,"artPressure":1,"flowRadius":0}');
+   compare(w.visibleArtIds(),["2"]);compare(item("WaveArt1"),shared);compare(shared.status,Image.Ready);
+   compare(String(item("WaveArt0").source),"");compare(String(item("WaveArt2").source),"");
+   w.showWall=true;verify(!item("WaveTileArt1").cache);
+  }
   function test_thumbnail_poll_only_reads_bound_songs(){
    app.back();
    var songs=[],reads=0;

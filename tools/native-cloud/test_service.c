@@ -1,4 +1,7 @@
 #define _GNU_SOURCE
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <assert.h>
 #include <linux/input.h>
 #include <stdbool.h>
@@ -24,6 +27,7 @@ static bool audio_idle(void){return true;}
 static char cloud_prefix[80]="/capability/";
 #include "service.h"
 #include "http.h"
+#include "test_artwork_fixture.h"
 static void check_daily(void){
  cJSON *j=cJSON_Parse("{\"command\":\"daily\"}");
  assert(!native_action(j));
@@ -182,9 +186,13 @@ static void check_player_restore_deadline(void){
  close(fds[1]);char c;assert(read(fds[0],&c,1)==1&&c=='R');native_cancel_timeout(&pid,400);assert(pid==0);assert(read(fds[0],&c,1)==1&&c=='D');close(fds[0]);
 }
 static void check(int server,int port,const char*request,int status);
+static void thumbnail_fixture(const char *path){
+ int fd=open(path,O_WRONLY|O_CREAT|O_EXCL,0600);assert(fd>=0);
+ assert(write(fd,TEST_COVER_JPEG,sizeof(TEST_COVER_JPEG)-1)==sizeof(TEST_COVER_JPEG)-1);close(fd);
+}
 static void check_thumbnails(int server,int port){
  char path[512];mkdir(NCACHE,0700);snprintf(path,sizeof(path),NCACHE "/456.jpg");
- int fd=open(path,O_WRONLY|O_CREAT|O_EXCL,0600);assert(fd>=0);assert(write(fd,"\xff\xd8\xff\xd9",4)==4);close(fd);
+ thumbnail_fixture(path);
  check(server,port,"GET /capability/art/456?v=0r1 HTTP/1.1\r\n\r\n",200);
  unsigned art=native.art_revision,revision=native.revision;bool ready=native.art_ready;
  assert(!native_thumbnail("../456"));assert(!native_thumbnail(""));
@@ -193,12 +201,12 @@ static void check_thumbnails(int server,int port){
  assert(native_thumbnail("456"));assert(!strcmp(native.thumb_id,"456")&&native.thumb_revision==1);
  assert(native.art_revision==art&&native.revision==revision&&native.art_ready==ready&&native.index==0);
  assert(cJSON_GetArraySize(native.queue)==2);
- fd=open(path,O_WRONLY|O_TRUNC);assert(fd>=0);assert(write(fd,"broken",6)==6);close(fd);
+ int fd=open(path,O_WRONLY|O_TRUNC);assert(fd>=0);assert(write(fd,"broken",6)==6);close(fd);
  check(server,port,"GET /capability/art/456?v=1r0 HTTP/1.1\r\n\r\n",404);
  native.stream.pid=12;assert(!native_thumbnail("456"));native.stream.pid=0;
  assert(native.thumb_revision==1);
  snprintf(path,sizeof(path),NCACHE "/789.jpg");
- fd=open(path,O_WRONLY|O_CREAT|O_EXCL,0600);assert(fd>=0);assert(write(fd,"\xff\xd8\xff\xd9",4)==4);close(fd);
+ thumbnail_fixture(path);
  pid_t p=fork();assert(p>=0);if(!p)_exit(0);
  native.jobs[4].pid=p;strcpy(native.jobs[4].arg,"789");native.thumb_started=native.heartbeat=now();
  for(int i=0;i<100&&native.jobs[4].pid;i++){usleep(1000);native_tick();}
@@ -208,6 +216,23 @@ static void check_thumbnails(int server,int port){
  unlink(path);unlink(NCACHE "/456.jpg");rmdir(NCACHE);
 }
 static void check(int server,int port,const char*request,int status){int c=socket(AF_INET,SOCK_STREAM,0);struct sockaddr_in a={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK),.sin_port=htons(port)};assert(!connect(c,(void*)&a,sizeof(a)));assert(write(c,request,strlen(request))==(ssize_t)strlen(request));cloud_accept(server,0);char out[8000]={0};assert(read(c,out,sizeof(out)-1)>0);int got=0;assert(sscanf(out,"HTTP/1.1 %d",&got)==1&&got==status);close(c);}
+static void check_queue_tail(void){
+ native.queue=cJSON_CreateArray();
+ for(int i=0;i<20;i++){
+  cJSON *entry=cJSON_CreateObject();char id[12];
+  snprintf(id,sizeof(id),"%d",i+1);
+  assert(cJSON_AddStringToObject(entry,"id",id)&&cJSON_AddItemToArray(native.queue,entry));
+ }
+ native.index=19;
+ cJSON *playing=native_song();
+ unsigned before=native.queue_revision;
+ cJSON *request=cJSON_Parse("{\"command\":\"enqueue\",\"song\":{\"id\":\"21\"}}");
+ assert(native_action(request));cJSON_Delete(request);
+ assert(native.queue_revision==before+1&&native.index==18&&native_song()==playing);
+ assert(cJSON_GetArraySize(native.queue)==20);
+ assert(!strcmp(nstr(cJSON_GetArrayItem(native.queue,19),"id"),"21"));
+ cJSON_Delete(native.queue);native.queue=NULL;native.index=0;
+}
 static void check_status_delta(int server,int port){
  /* Compare wire size using synthetic data. A second client with no cursors
   * must always receive both strings, even while this client is up to date. */
@@ -217,6 +242,26 @@ static void check_status_delta(int server,int port){
  native.queue=cJSON_Parse("[{\"id\":\"123\",\"name\":\"test\",\"artist\":\"ART\",\"duration\":100000}]");
  assert(native.queue);
  size_t sizes[4]={0};
+#ifdef ZX300_RUST_LITE
+ uint32_t cursor=native.queue_revision;
+ cJSON *fast=native_status(false,false,&cursor);
+ assert(!cJSON_HasObjectItem(fast,"queue")&&!strcmp(nstr(fast,"pulseSong"),"123"));
+ char *encoded=cJSON_PrintUnformatted(fast);cJSON_Delete(fast);assert(encoded);
+ fast=cJSON_Parse(encoded);free(encoded);assert(fast);
+ cJSON *plain=native_status_since(12,34);
+ cJSON_DeleteItemFromObject(cJSON_GetObjectItem(plain,"player"),"song");
+ assert(cJSON_Compare(cJSON_GetObjectItem(fast,"player"),cJSON_GetObjectItem(plain,"player"),true));
+ assert(cJSON_Compare(cJSON_GetObjectItem(fast,"cache"),cJSON_GetObjectItem(plain,"cache"),true));
+ cJSON_Delete(plain);cJSON_Delete(fast);
+ cursor++;
+ fast=native_status(false,false,&cursor);
+ assert(cJSON_Compare(cJSON_GetObjectItem(fast,"queue"),native.queue,true));
+ cJSON_Delete(fast);
+ check(server,port,"GET /capability/pulse/12/34/0 HTTP/1.1\r\n\r\n",200);
+ check(server,port,"GET /capability/pulse/12/34 HTTP/1.1\r\n\r\n",400);
+ check(server,port,"GET /capability/pulse/12/34/4294967296 HTTP/1.1\r\n\r\n",400);
+ check(server,port,"GET /wrong/pulse/12/34/0 HTTP/1.1\r\n\r\n",403);
+#endif
  for(unsigned i=0;i<4;i++){
   cJSON *state=i?native_status_since(i==2?11:12,i==3?33:34):native_state();
   assert(nint(state,"statusDelta")==1);
@@ -255,6 +300,7 @@ int main(void){signal(SIGPIPE,SIG_IGN);int s=socket(AF_INET,SOCK_STREAM|SOCK_NON
  check(s,port,"POST /wrong/open HTTP/1.1\r\nContent-Length: 0\r\n\r\n",403);
  check(s,port,"POST /capability/open HTTP/1.1\r\nContent-Length: 0\r\n\r\n",202);assert(native.active);
  check_status_delta(s,port);
+ check_queue_tail();
  check_daily();
  check_forget_phone();
  assert(strstr(native_job_error("scan","bluetooth_scan_failed"),"手机"));

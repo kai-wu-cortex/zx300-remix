@@ -12,6 +12,14 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 
 mod tempo;
 mod catalog;
+mod artwork;
+mod cover_job;
+mod cover_budget;
+mod spectrum;
+mod pulse;
+mod lyrics;
+mod library;
+mod stream;
 
 const MIB: u32 = 1024;
 const LOW: u32 = 1;

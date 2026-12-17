@@ -178,6 +178,20 @@ static void native_refresh_prefetch(bool inspect){
                                                   &native.prefetch_total);
     if(native.prefetch_status==-1)native.prefetch_failed=true;
 }
+#ifdef ZX300_RUST_LITE
+#include "rust-lite/policy.h"
+/* Reuse only the UI counters during healthy playback. Reaping, watchdogs,
+ * decoder range checks and explicit progress/commit requests stay live. */
+static bool native_defer_progress(void){
+    if(!native.start.polled_at||native.stream.pid<=0||!native_pcm_live()||
+       native.waiting||native.buffering||native.offline||native.stream_failed||
+       native.download_recovering||native.output_resume||native.session.pending||
+       native.prefetch.pid||native.session.elapsed!=native.elapsed)return false;
+    uint64_t age=now()-native.start.polled_at;
+    if(age>=200)return false;
+    return age<zx_stream_poll_ms(native.received,native.total,native.elapsed,nint(native_song(),"duration"));
+}
+#endif
 static void native_playback_tick(void){
     decoder_power_tick();
     bool producer=native.stream.pid>0;
@@ -189,13 +203,21 @@ static void native_playback_tick(void){
      * output switch) always checks the actual file. Never infer status 1
      * from a byte count. Save and UI paths perform their own checks. */
     int progress=-2;
-    if(producer||native.stream.pid>0||native.waiting||native.stream_failed||
-       !native.total||native.received!=native.total)
+    bool sample_progress=producer||native.stream.pid>0||native.waiting||native.stream_failed||
+                         !native.total||native.received!=native.total;
+#ifdef ZX300_RUST_LITE
+    if(sample_progress&&native_defer_progress())sample_progress=false;
+    else native.start.polled_at=0;
+#endif
+    if(sample_progress)
         progress=native_stream_progress(native.stream_path,&native.received,&native.total);
     native.start.holding=false;
     if(!native.offline&&native.stream.pid>0&&progress==0&&native.total){
         uint64_t sample=now();
         stream_measure(&native.start,sample,native.received);
+#ifdef ZX300_RUST_LITE
+        native.start.polled_at=sample;
+#endif
         if(native.waiting&&!native.start_seek&&!native.elapsed&&native.received&&native_announced()){
             native.announced=true;
             if(!native.start.timing){

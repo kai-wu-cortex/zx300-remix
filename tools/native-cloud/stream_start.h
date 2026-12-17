@@ -6,6 +6,9 @@
 #include <stdint.h>
 struct stream_start {
     uint64_t since,last,playable_at;
+#ifdef ZX300_RUST_LITE
+    uint64_t polled_at; /* Reset with the producer, never keyed by song ID. */
+#endif
     unsigned base,seen,rate;
     bool sampled,holding,timing,flac;
 };

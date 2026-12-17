@@ -23,6 +23,7 @@ static bool native_id(const char *id){
     size_t n=strlen(id);return n&&n<=18&&strspn(id,"0123456789")==n;
 }
 #include "cache_media_files.h"
+#include "test_artwork_fixture.h"
 static void write_fixture(const char *name,const char *data,size_t length){
     FILE *f=fopen(name,"wb");assert(f);
     assert(fwrite(data,1,length,f)==length);assert(!fclose(f));
@@ -32,14 +33,20 @@ int main(void){
     const char *art=NCACHE "/42.jpg",*lrc=NCACHE "/42.lrc";
     char buf[256];
     assert(!media_cover("42")&&!media_lyrics("42",buf,sizeof(buf)));
+#ifdef ZX300_RUST_LITE
     write_fixture(art,"\xff\xd8\xff\xd9",4);
+    assert(!media_cover("42"));
+    write_fixture(art,"\211PNG\r\n\032\n12345678IENDabcd",24);
+    assert(!media_cover("42"));
+#endif
+    write_fixture(art,TEST_COVER_JPEG,sizeof(TEST_COVER_JPEG)-1);
     const char *song="[00:01.20]缓存歌词\r\n[00:10.50]second line\n";
     write_fixture(lrc,song,strlen(song));
     assert(media_cover("42")&&media_lyrics("42",NULL,0));
     assert(media_lyrics("42",buf,sizeof(buf))&&!strcmp(buf,song));
     assert(!media_lyrics("42",buf,4)&&!*buf);
     assert(!media_cover("../42")&&!media_lyrics("../42",NULL,0));
-    write_fixture(art,"\211PNG\r\n\032\n12345678IENDabcd",24);
+    write_fixture(art,TEST_COVER_PNG,sizeof(TEST_COVER_PNG)-1);
     assert(media_cover("42"));
     write_fixture(art,"\xff\xd8_incomplete",13);
     assert(!media_cover("42"));

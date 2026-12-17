@@ -63,7 +63,7 @@ Rectangle {
   }
   activeLine=at;
   if(page==="lyrics"&&lyricFollowing&&!lyricEntering)lyricList.currentIndex=at;
-  else if(page==="player"&&visible&&!boundedArtwork&&lyricPreparedLine!==at)lyricWarmup.restart();
+  else if(page==="player"&&visible&&!compactLyrics&&lyricPreparedLine!==at)lyricWarmup.restart();
  }
  function enterLyrics(animate){
   if(animate){lyricTransitionPending=true;lyricPageMotion.stop();resetLyricVisuals();lyricReveal=0;}
@@ -79,7 +79,7 @@ Rectangle {
  // Align once before revealing the text. The transition only changes scene
  // opacity/transforms; it never re-rasterizes the cover or resizes lyric text.
  Timer {id:lyricEntry;interval:0;onTriggered:{if(page==="lyrics"){alignLyrics();lyricEntering=false;if(lyricTransitionPending){lyricPageMotion.start();lyricTransitionPending=false;}else{lyricList.y=448;lyricList.opacity=1;}}}}
- Timer {id:lyricWarmup;interval:180;onTriggered:if(app.visible&&page==="player"&&!boundedArtwork&&!capsuleAnimating)alignLyrics()}
+ Timer {id:lyricWarmup;interval:180;onTriggered:if(app.visible&&page==="player"&&!compactLyrics&&!capsuleAnimating)alignLyrics()}
  Timer {id:lyricReturn;interval:3200;onTriggered:{if(page==="lyrics"&&!lyricList.moving){lyricList.currentIndex=-1;lyricFollowing=true;alignLyrics();}}}
  property int seen: -1
  property int lyricSeen: -1
@@ -105,7 +105,7 @@ Rectangle {
  property var inflight: []
  // Old Qt can omit DONE on abort; release request state before aborting.
  Timer {interval:500;running:inflight.length>0;repeat:true;onTriggered:expireRequests(Date.now())}
- function expireRequests(now){var rs=inflight.slice();for(var i=0;i<rs.length;i++)if(now>=rs[i].until)rs[i].fail();}
+ function expireRequests(now){var rs=inflight.slice();for(var i=0;i<rs.length;i++)if(now>=rs[i].until&&rs[i].fail)rs[i].fail();}
  property bool cacheFetchPending:false
  property bool outputMenu:false
  function outputName(mode){return mode==="balanced"?"4.4 mm 平衡耳机":mode==="sony-bluetooth"?"Sony 蓝牙耳机":mode==="pan-bluetooth"?"热点 + 蓝牙耳机":"3.5 mm 有线耳机";}
@@ -143,9 +143,7 @@ Rectangle {
   return text;
  }
  // Badge follows returned source quality, never the saved request preference.
- function sourceBadgeStyle(quality){
-  var q=quality===undefined?(sessionData.sourceQuality||{}):(quality||{}),level=q.level;
-  var styles={
+ readonly property var badgePalette:({
    standard:{label:"标准音质",ink:"#c9ccd1",tier:0},
    exhigh:{label:"极高音质",ink:"#a9c9ef",tier:1},
    lossless:{label:"无损音质",ink:"#a8d9c5",tier:2},
@@ -154,8 +152,10 @@ Rectangle {
    sky:{label:"沉浸环绕声",ink:"#c9b8ed",tier:5},
    jymaster:{label:"超清母带",ink:"#efb96f",tier:6},
    vivid:{label:"臻音全景声",ink:"#efc0d5",tier:7}
-  };
-  if(styles[level])return styles[level];
+  })
+ function sourceBadgeStyle(quality){
+  var q=quality===undefined?(sessionData.sourceQuality||{}):(quality||{}),level=q.level;
+  if(badgePalette[level])return badgePalette[level];
   return {label:q.format?q.format.toUpperCase()+" 音源":"音源待确认",ink:"#bdbdc7",tier:0};
  }
  property var sourceBadge:sourceBadgeStyle()
@@ -559,7 +559,9 @@ Rectangle {
   return ["lossless","hires","jyeffect","sky","jymaster","vivid"].indexOf(sessionData.quality)>=0;
  }
  readonly property bool boundedArtwork:catalogMedia||streamingFlac
- readonly property bool deferCatalogLyrics:boundedArtwork&&(!visible||page!=="lyrics"||analysisOpen)
+ readonly property bool indexedLyrics:!!sessionData.lyricCues
+ readonly property bool compactLyrics:boundedArtwork||indexedLyrics
+ readonly property bool deferCatalogLyrics:compactLyrics&&(!visible||page!=="lyrics"||analysisOpen)
  onDeferCatalogLyricsChanged:if(lyricReady&&(visible||deferCatalogLyrics))syncLyrics()
  property bool coverList:page==="list"||page==="queue"
  property real contentInset:coverList?0:24
@@ -660,12 +662,20 @@ Rectangle {
  function submitSearch(){finishComposition();keyboard=false;listing="search";rows=[];action("search",searchText.text);}
  function createRequest(){return new XMLHttpRequest();}
  function request(method,route,body,callback) {
-  var r=createRequest(),done=false,entry={until:Date.now()+(route.indexOf("analysis")===0?850:(route==="status"||route.indexOf("status/")===0)?3000:12000)};
-  function finish(code,text){if(done)return;done=true;r.onreadystatechange=null;var next=[];for(var n=0;n<inflight.length;n++)if(inflight[n]!==entry)next.push(inflight[n]);inflight=next;if(callback)callback(code,text);}
+  var r=createRequest(),done=false,entry={until:Date.now()+(route.indexOf("analysis")===0?850:(route==="status"||route.indexOf("status/")===0||route.indexOf("pulse/")===0)?3000:12000)};
+  function finish(code,text){
+   if(done)return;
+   done=true;r.onreadystatechange=null;
+   // Break the XHR -> completion -> old catalog / status reference chain
+   // before handing off to a callback that can initiate the next request.
+   var complete=callback;callback=null;entry.fail=null;
+   var next=[];for(var n=0;n<inflight.length;n++)if(inflight[n]!==entry)next.push(inflight[n]);
+   inflight=next;if(complete)complete(code,text);
+  }
   entry.fail=function(){try{finish(0,"");}finally{r.abort();}};
   inflight=inflight.concat([entry]);
   r.onreadystatechange=function(){if(r.readyState===XMLHttpRequest.DONE)finish(r.status,r.responseText);};
-  try{r.open(method,api+route);if(body!==null)r.setRequestHeader("Content-Type","application/json");r.send(body===null?"":JSON.stringify(body));}catch(e){entry.fail();}
+  try{r.open(method,api+route);if(body!==null)r.setRequestHeader("Content-Type","application/json");r.send(body===null?"":JSON.stringify(body));}catch(e){if(entry.fail)entry.fail();}
  }
  property bool audioScanPending: false
  property string scanState:"idle"
@@ -861,7 +871,27 @@ Rectangle {
   }
   if(typeof sessionData.lyricRevision!=="number"||sessionData.lyricRevision===lyricSeen)return;
   lyricSeen=sessionData.lyricRevision;
-  lyrics=parseLyrics(sessionData.lyrics||"",false);
+  var raw=sessionData.lyrics||"",cues=sessionData.lyricCues;
+  if(!cues){lyrics=parseLyrics(raw,false);return;}
+  var rows=[],stride=raw.length+1;
+  for(var i=0;i<cues.length;i++){
+   var cue=cues[i];
+   rows.push({at:Math.floor(cue/stride),text:lyricAt(raw,cue%stride)});
+  }
+  lyrics=rows;
+ }
+ // Validate only a newly published index. A malformed optional index must
+ // not suppress the raw LRC, or be carried across a lyric revision.
+ function validLyricCues(raw,cues){
+  if(typeof raw!=="string"||raw.length>65535||!Array.isArray(cues)||!cues.length||cues.length>768)return false;
+  var stride=raw.length+1,prev=-1;
+  for(var i=0;i<cues.length;i++){
+   var n=cues[i],start=n%stride;
+   if(typeof n!=="number"||!isFinite(n)||n<0||n<prev||Math.floor(n)!==n||n>=4294967296*stride||
+      start>=raw.length||(start&&raw.charAt(start-1)!=="\n"))return false;
+   prev=n;
+  }
+  return true;
  }
  function lyricWords(line){return line.replace(/\[[^\]]*\]/g,"").trim();}
  function parseLyrics(text,compact){
@@ -897,6 +927,9 @@ Rectangle {
  }
  function consume(s){
   updateBufferRate(s.active&&!s.outputSwitching&&!s.downloadRecovering?s.player:null,Date.now());
+  // Follow an edited or relocated queue only after its snapshot is accepted.
+  // Reusing the acknowledged array keeps delegates stable on elapsed ticks.
+  if(page==="queue"&&hasQueueCursor(s)&&rows!==s.queue)rows=s.queue;
   // A completed cache write changes the URL itself. Drop only the delayed
   // placeholder retries for that song, even on the same command revision.
   if(s.artState==="ready"&&s.artRevision!==sessionData.artRevision&&s.player&&s.player.song)cancelArtRetry(s.player.song.id);
@@ -994,12 +1027,36 @@ Rectangle {
  property bool resyncStatus:true
  function resetPoll(){pollEpoch++;polling=false;resyncStatus=true;deferredSession=null;}
  function poll(){if(!polling&&visible&&api&&!closing)requestStatus();}
+ function hasQueueCursor(s){
+  return typeof s.queueRevision==="number"&&s.queueRevision>=0&&s.queueRevision<=4294967295&&
+         Math.floor(s.queueRevision)===s.queueRevision&&Array.isArray(s.queue)&&s.queue.length===s.queueCount&&s.queueCount<=20;
+ }
+ // The client owns the acknowledged snapshot. Never carry a song over a
+ // missing queue edit, a lost reply, a conflicting identity or a reopen.
+ function hydrateQueue(state,base,pulse){
+  if(state.queueRevision===undefined)return state.pulseSong===undefined&&!pulse;
+  if(state.queue===undefined){
+   if(pulse&&state.queueRevision===base.queueRevision)state.queue=base.queue;
+   else if(state.queueCount===0)state.queue=[];
+   else return false;
+  }
+  if(!hasQueueCursor(state))return false;
+  if(state.pulseSong===undefined)return !pulse||!state.active||!!(state.player&&state.player.song)||state.queueCount===0;
+  if(!pulse||!state.player||typeof state.pulseSong!=="string")return false;
+  var slot=state.player.index,track=state.queue[slot];
+  if(!state.queueCount)return state.pulseSong==="";
+  if(typeof slot!=="number"||!track||!state.pulseSong||String(track.id)!==state.pulseSong)return false;
+  state.player.song=track;
+  return true;
+ }
  function requestStatus(){
   // During a drag the newest complete snapshot may not have reached
   // consume() yet. Hydrate every reply before replacing that snapshot.
   var epoch=pollEpoch,base=deferredSession||sessionData;
   var delta=!firstStatus&&!resyncStatus&&base.statusDelta===1;
-  var route=delta?"status/"+base.revision+"/"+base.lyricRevision:"status";
+  var pulse=delta&&hasQueueCursor(base);
+  var route=pulse?"pulse/"+base.revision+"/"+base.lyricRevision+"/"+base.queueRevision:
+            delta?"status/"+base.revision+"/"+base.lyricRevision:"status";
   polling=true;
   request("GET",route,null,function(code,text){
    if(epoch!==pollEpoch)return;
@@ -1009,10 +1066,14 @@ Rectangle {
    if(code!==200){notice="连接暂时中断，正在重试";return;}
    try{
     var state=JSON.parse(text);
+    if(!hydrateQueue(state,base,pulse)){notice="状态读取失败";return;}
     if(delta&&state.statusDelta===1){
      if(state.result===undefined&&state.revision===base.revision)state.result=base.result;
-     if(state.lyrics===undefined&&state.lyricRevision===base.lyricRevision)state.lyrics=base.lyrics;
+     if(state.lyrics===undefined&&state.lyricRevision===base.lyricRevision){
+      state.lyrics=base.lyrics;state.lyricCues=base.lyricCues;
+     }
     }
+    if(state.lyricCues&&state.lyricCues!==base.lyricCues&&!validLyricCues(state.lyrics,state.lyricCues))state.lyricCues=null;
     if((delta||state.statusDelta===1)&&
        (typeof state.revision!=="number"||typeof state.lyricRevision!=="number"||
         typeof state.result!=="string"||typeof state.lyrics!=="string")){
@@ -1070,13 +1131,20 @@ Rectangle {
  // Let the retired viewport drain before fetching the new cover. The
  // current playback status, not an old click, owns the one decoded image.
  Image {id:catalogCover;objectName:"CloudCatalogCover";width:480;height:480
-  opacity:coverPosition.jacketOpacity
-  x:34*(1-playerReveal);y:capsuleOriginY*(1-playerReveal)
-  transformOrigin:Item.TopLeft;scale:52/480+(1-52/480)*playerReveal
-  visible:app.boundedArtwork&&!app.coverMode&&!app.analysisOpen
+  // Move the single live jacket into the full-screen view. Its URL, health
+  // polling and decode dimensions stay unchanged during a long press.
+  parent:app.coverMode?fullJacketSlot:coverPosition
+  z:-1 // Reparenting back must keep the wash above the image.
+  opacity:app.coverMode?1:coverPosition.jacketOpacity
+  x:app.coverMode?0:34*(1-playerReveal);y:app.coverMode?0:capsuleOriginY*(1-playerReveal)
+  transformOrigin:Item.TopLeft;scale:app.coverMode?1:52/480+(1-52/480)*playerReveal
+  visible:app.boundedArtwork&&!app.analysisOpen
   asynchronous:true;cache:false;fillMode:Image.PreserveAspectCrop
-  readonly property string targetArt:visible&&(!!app.player.catalog||(app.streamingFlac&&app.sessionData.artState==="ready"))&&app.song.id?app.art(app.song.id):""
+  // A temporary visibility edge during reparenting must not reload the file.
+  readonly property string targetArt:app.visible&&app.mediaPage&&app.boundedArtwork&&!app.analysisOpen&&
+       (!!app.player.catalog||(app.streamingFlac&&app.sessionData.artState==="ready"))&&app.song.id?app.art(app.song.id):""
   property int pressure:2
+  property int decodePixels:0
   property int generation:0
   property bool checking:false
   function checkHealth(){
@@ -1084,20 +1152,27 @@ Rectangle {
    var token=generation;checking=true;
    app.request("GET","analysis-health",null,function(code,text){
     if(token!==generation)return;
-    checking=false;pressure=app.coverPressure(code,text);
+    checking=false;
+    var budget=app.coverBudget(code,text);
+    if(!budget){pressure=2;return;}
+    // Never resize a decoded jacket on every pressure transition. Restart
+    // with a smaller image only after the previous one has been released.
+    if(pressure===2||!decodePixels)decodePixels=budget.playerPixels;
+    else if(!budget.modern)decodePixels=budget.playerPixels;
+    pressure=budget.level;
    });
   }
-  onTargetArtChanged:{generation++;checking=false;pressure=2;if(targetArt)coverDelay.restart();else coverDelay.stop();}
+  onTargetArtChanged:{generation++;checking=false;pressure=2;decodePixels=0;if(targetArt)coverDelay.restart();else coverDelay.stop();}
   Timer {id:coverDelay;interval:120;onTriggered:catalogCover.checkHealth()}
   Timer {interval:1400;running:!!catalogCover.targetArt;repeat:true;onTriggered:catalogCover.checkHealth()}
-  sourceSize:pressure===0?Qt.size(480,480):Qt.size(240,240)
+  sourceSize:Qt.size(decodePixels||240,decodePixels||240)
   source:pressure<2?targetArt:""
   onStatusChanged:if(status===Image.Error&&targetArt)app.artDecodeError()
  }
  // Keep the same y=300..480 crossfade as the original Canvas below. Sample
  // the one pressure-checked cover, without loading a second JPEG, allocating
  // a full-size Canvas or reading pixels back into the UI thread.
- Loader {objectName:"CloudAlbumWash";active:catalogCover.visible&&catalogCover.status===Image.Ready
+ Loader {objectName:"CloudAlbumWash";active:!app.coverMode&&catalogCover.visible&&catalogCover.status===Image.Ready
   x:catalogCover.x;y:catalogCover.y+300*catalogCover.scale
   width:480;height:540;scale:catalogCover.scale;transformOrigin:Item.TopLeft
   sourceComponent:Component {
@@ -1177,14 +1252,23 @@ Rectangle {
  }
  }}
  }
- function coverPressure(code,text){
+ function coverBudget(code,text){
   if(code===200&&text&&text.length<160){
    try{
     var state=JSON.parse(text);
-    if(!state.dark&&(state.pressure===0||state.pressure===1))return state.pressure;
+    if(!state||state.dark)return null;
+    if(state.artPressure===undefined){
+     if(state.pressure===0)return {level:0,playerPixels:480,rowPixels:artThumbnailSize,spacingMs:68};
+     if(state.pressure===1)return {level:1,playerPixels:240,rowPixels:96,spacingMs:68};
+    }else if((state.artPressure===0||state.artPressure===1)&&
+             (state.playerPixels===240||state.playerPixels===480)&&
+             (state.rowPixels===96||state.rowPixels===128)&&
+             (state.spacingMs===68||state.spacingMs===120)){
+     state.level=state.artPressure;state.modern=true;return state;
+    }
    }catch(e){}
   }
-  return 2;
+  return null;
  }
  MouseArea {anchors.fill:parent;onClicked:{}}
  // Navigation lives above content; no live blur or full-screen offscreen textures.
@@ -1308,13 +1392,29 @@ Rectangle {
    // received a healthy reading; a delayed reply must not revive old rows.
    // Keep retiring delegates on the lightweight path. Switching back to
    // regular loaders/image caching during teardown creates transient copies.
-   readonly property bool indexed:!!app.rows.catalog
+   readonly property bool budgetQueue:page==="queue"&&app.boundedArtwork
+   readonly property bool indexed:!!app.rows.catalog||budgetQueue
    readonly property var emptyRow:({name:"",artist:""})
-   readonly property var listBank:visible&&app.cachedList&&indexed?app.catalogWindow:null
+   // The transport queue is an ordinary array, even for catalog playback.
+   // A fresh object invalidates outstanding health requests on each visit.
+   readonly property var listBank:!visible?null:budgetQueue?({checking:false}):app.cachedList&&indexed?app.catalogWindow:null
    readonly property var healthBank:app.api?listBank:null
    property int artPressure:2
+   property int nextPixels:96
+   property int nextDelay:68
    readonly property bool coversAllowed:artPressure<2
-   onListBankChanged:if(listBank)catalogScroll.restart();else coverStep.stop()
+   onListBankChanged:{
+    trimRetired.stop();trimPending=false;
+    if(listBank)catalogScroll.restart();else coverStep.stop();
+   }
+   // Collect retired QV4 wrappers outside the gesture and the tap handler.
+   // One pass per pressure transition, never one per poll or row.
+   Timer {id:trimRetired;interval:65;onTriggered:if(results.listBank&&results.artPressure&&!results.moving&&typeof gc==="function")gc()}
+   onMovementEnded:{
+    if(listBank){app.requestViewport();coverStep.restart();if(artPressure&&trimPending)trimRetired.restart();}
+    trimPending=false;
+   }
+   property bool trimPending:false
    onHealthBankChanged:{artPressure=2;checkCoverHealth();}
    function checkCoverHealth(){
     var bank=healthBank;
@@ -1323,29 +1423,34 @@ Rectangle {
     app.request("GET","analysis-health",null,function(code,text){
      bank.checking=false;
      if(bank!==results.healthBank||bank.failed)return;
-     var pressure=app.coverPressure(code,text);
-     results.artPressure=pressure;
-     if(pressure)bank.repair=-1;
+     var budget=app.coverBudget(code,text);
+     if((budget?budget.level:2)>results.artPressure){
+      if(results.moving)results.trimPending=true;else trimRetired.restart();
+     }
+     if(budget){results.nextPixels=budget.rowPixels;results.nextDelay=budget.spacingMs;}
+     results.artPressure=budget?budget.level:2;
+     if(results.artPressure)bank.repair=-1;
     });
    }
    Timer {interval:1100;running:!!results.healthBank;repeat:true;onTriggered:results.checkCoverHealth()}
    // Schedule one visible image at a time, without retaining delegates.
    // The first timer tick follows the text layout. Do no work while moving.
-   Timer {id:coverStep;interval:68;onTriggered:results.loadNextCover()}
+   Timer {id:coverStep;interval:results.nextDelay;onTriggered:results.loadNextCover()}
    function loadNextCover(){
     if(!listBank||!coversAllowed||moving)return;
-    var all=contentItem.children,first=null;
-    for(var i=0;i<all.length;i++){
-     var d=all[i];
+    var first=null;
+    for(var i=0;i<cachedSlots.count;i++){
+     var slot=cachedSlots.itemAt(i),d=slot&&slot.item;
+     if(!d||!slot.visible)continue;
      if(d.artLoading)return;
-     if(d.wantedCover&&!d.admittedCover&&(!first||d.y<first.y))first=d;
+     if(d.wantedCover&&!d.admittedCover&&(!first||d.index<first.index))first=d;
     }
     // A synchronous hit may skip Image.Loading. In that case there is no
     // status edge to advance the queue, so arm one follow-up tick as well.
     if(first){
      // Changing sourceSize on a live image would decode every visible
      // row together. Apply the budget only when admitting a new cover.
-     first.coverPixels=artPressure===1?96:app.artThumbnailSize;
+     first.coverPixels=nextPixels;
      first.admittedCover=first.wantedCover;coverStep.start();
     }
    }
@@ -1358,7 +1463,6 @@ Rectangle {
    }
    // Qt otherwise retains item zero even after jumping to the last row.
    onCountChanged:if(app.cachedList&&count>0)currentIndex=-1
-   onMovementEnded:if(listBank){app.requestViewport();coverStep.restart();}
    onContentYChanged:if(listBank&&!catalogScroll.running)catalogScroll.start()
    onOriginYChanged:if(listBank&&!catalogScroll.running)catalogScroll.start()
    onHeightChanged:if(listBank&&!catalogScroll.running)catalogScroll.start()
@@ -1405,11 +1509,41 @@ Rectangle {
      Text {width:396;font.family:app.uiFont;font.pixelSize:17;color:secondary;text:scanBusy?"正在搜索时，热点会暂时断开":"Sony 已配对耳机不会自动导入实验模式"}
     }
    }
-   delegate:Rectangle {width:results.width;height:app.coverList?132:listing==="cached"?112:92;radius:(page==="network"||page==="headphones")?app.groupRadius:0;border.width:(page==="network"||page==="headphones")?1:0;border.color:menuEdge;color:rowHit.pressed?menuPressed:(page==="network"||page==="headphones")?menuSurface:app.coverList?"#0cffffff":"transparent"
+   // The firmware's Qt predates ListView.reuseItems. Leave scroll geometry
+   // to ListView, but keep at most seven heavy rows on its contentItem.
+   // The same absolute row always occupies the same slot while in view.
+   delegate:results.indexed?spacer:normalRow
+   Component {id:spacer;Item {width:results.width;height:132}}
+   Component {id:normalRow;Loader {
+    property int rowIndex:index
+    width:results.width;height:app.coverList?132:listing==="cached"?112:92
+    sourceComponent:trackRow
+   }}
+   // originY is the start of the inline header, not the first track.
+   readonly property real rowOrigin:originY+(headerItem?headerItem.height:0)
+   readonly property int firstVisible:Math.max(0,Math.floor((contentY-rowOrigin)/132))
+   Item {
+    parent:results.contentItem;z:1;width:results.width
+    Repeater {
+     id:cachedSlots;model:results.listBank?Math.min(results.count,7):0
+     Loader {
+      objectName:"CachedSlot"+index
+      readonly property int rowIndex:results.firstVisible+(index+7-results.firstVisible%7)%7
+      // Keep overlapping tilted jackets in song order across slot wrap.
+      z:rowIndex-results.firstVisible
+      width:results.width;height:132;y:results.rowOrigin+rowIndex*132
+      visible:rowIndex<results.count&&y+height>results.contentY&&y<results.contentY+results.height
+      sourceComponent:trackRow
+     }
+    }
+   }
+   Component {id:trackRow
+   Rectangle {width:results.width;height:parent?parent.height:132;radius:(page==="network"||page==="headphones")?app.groupRadius:0;border.width:(page==="network"||page==="headphones")?1:0;border.color:menuEdge;color:rowHit.pressed?menuPressed:(page==="network"||page==="headphones")?menuSurface:app.coverList?"#0cffffff":"transparent"
+    readonly property int index:parent?parent.rowIndex:-1
     property var currentRow:app.rows.catalog?app.peekCatalogRow(index):app.rows[index]
     property var rowData:currentRow||results.emptyRow
     readonly property bool artLoading:rowImage.status===Image.Loading
-    readonly property bool inViewport:y+height>results.contentY&&y<results.contentY+results.height
+    readonly property bool inViewport:visible&&parent&&parent.y+height>results.contentY&&parent.y<results.contentY+results.height
     readonly property string wantedCover:!!results.listBank&&results.coversAllowed&&inViewport?app.cachedArt(rowData):""
     property string admittedCover:""
     property int coverPixels:app.artThumbnailSize
@@ -1431,16 +1565,26 @@ Rectangle {
     }
     Text {font.family:app.uiFont;x:app.coverList?230:80;y:app.coverList?38:17;width:app.coverList?(app.cachedList||app.playlistList?174:230):272;text:rowData.name;textFormat:Text.PlainText;color:primary;font.pixelSize:app.coverList?22:23;font.bold:app.coverList||rowData.id===song.id;elide:Text.ElideRight}
     Text {font.family:app.uiFont;x:app.coverList?230:80;y:app.coverList?76:54;width:app.coverList?(app.cachedList||app.playlistList?174:230):272;text:page==="network"?(rowData.id===sessionData.phone?(app.networkConnected?"当前热点":"已保存的手机"):"轻点连接"):(rowData.artist||"");color:secondary;font.pixelSize:app.detailType;textFormat:Text.PlainText;elide:Text.ElideRight}
-    Loader {objectName:"CloudCachedBadge"+index;visible:listing==="cached"&&!!rowData.id;active:visible;x:app.coverList?230:80;y:app.coverList?102:80;width:88;height:24;sourceComponent:results.indexed?compactBadge:qualityBadge;property var badgeStyle:app.sourceBadgeStyle(rowData.quality||{})}
+    Loader {objectName:"CloudCachedBadge"+index;visible:listing==="cached"&&!!rowData.id;active:results.indexed||visible;x:app.coverList?230:80;y:app.coverList?102:80;width:88;height:24;sourceComponent:results.indexed?compactBadge:qualityBadge;property var badgeStyle:app.sourceBadgeStyle(rowData.quality||{})}
     Rectangle {visible:page!=="network"&&page!=="headphones";x:app.coverList?172:80;y:parent.height-1;width:parent.width-x;height:1;color:line}
-    MouseArea {id:rowHit;objectName:"CloudTrackRow"+index;anchors.fill:parent;enabled:!!rowData.id&&(page==="network"?!app.phoneControlsBusy:page!=="headphones"||(!pending&&!sessionData.busy&&!scanBusy));onClicked:{if(app.cachedList&&app.selectingCache)app.toggleCacheId(rowData.id);else if(page==="network")app.selectPhone(rowData.id);else if(page==="headphones")action("select-headphone",rowData.id);else if(page==="queue")playFlow(index);else playAt(index);}onPressAndHold:{if(app.cachedList&&!app.batchRunning){app.selectingCache=true;app.toggleCacheId(rowData.id);}else if(listing!=="playlists"&&page!=="network"&&page!=="headphones"){selectedSong=rowData;modal=true;}}}
+    // A recycled physical slot must never forward a stale press to a new song.
+    property int pressedIndex:-1
+    property string pressedId:""
+    readonly property bool samePress:!results.indexed||(pressedIndex===index&&pressedId===String(rowData.id))
+    MouseArea {id:rowHit;objectName:"CloudTrackRow"+index;anchors.fill:parent;enabled:!!rowData.id&&(page==="network"?!app.phoneControlsBusy:page!=="headphones"||(!pending&&!sessionData.busy&&!scanBusy))
+     onPressed:{pressedIndex=index;pressedId=String(rowData.id);}
+     onClicked:{if(!samePress)return;if(app.cachedList&&app.selectingCache)app.toggleCacheId(rowData.id);else if(page==="network")app.selectPhone(rowData.id);else if(page==="headphones")action("select-headphone",rowData.id);else if(page==="queue")playFlow(index);else playAt(index);}
+     onPressAndHold:{if(!samePress)return;if(app.cachedList&&!app.batchRunning){app.selectingCache=true;app.toggleCacheId(rowData.id);}else if(listing!=="playlists"&&page!=="network"&&page!=="headphones"){selectedSong=rowData;modal=true;}}
+    }
     MouseArea {
      id:trackTool;objectName:"CloudTrackTool"+index
      x:parent.width-68;y:28;width:64;height:76
      visible:app.cachedList||app.playlistList
      enabled:!!rowData.id&&!app.catalogJob
      property bool chosen:app.selectedCacheIds.indexOf(String(rowData.id))>=0
+     onPressed:{pressedIndex=index;pressedId=String(rowData.id);}
      onClicked:{
+      if(!samePress)return;
       if(app.playlistList)app.offerBatch(rowData.id,rowData.name,rowData.duration);
       else if(app.selectingCache)app.toggleCacheId(rowData.id);
       else app.requestRemoval(rowData);
@@ -1456,6 +1600,7 @@ Rectangle {
        property color ink:app.selectingCache?"#292631":app.primary}
      }
     }
+   }
    }
    footer:Item {width:results.width;visible:height>0;height:app.coverList?150:(page==="network"||page==="headphones"||paged)?80:0
     property bool paged:(page==="search"||page==="list")&&!app.cachedList&&total>20
@@ -1736,10 +1881,10 @@ Rectangle {
    visible:page==="player"&&!app.analysisOpen&&!app.coverMode&&!!app.song.id
    // Binding the index to the string, rather than the polling object, keeps
    // unchanged lyrics indexed across status deltas. Release it on page exit.
-   readonly property string raw:visible&&app.boundedArtwork?(app.sessionData.lyrics||""):""
-   readonly property var cues:raw?app.parseLyrics(raw,true):null
+   readonly property string raw:visible&&app.compactLyrics?(app.sessionData.lyrics||""):""
+   readonly property var cues:raw?(app.indexedLyrics?app.sessionData.lyricCues:app.parseLyrics(raw,true)):null
    readonly property int offset:cues?app.lyricOffset(cues,raw.length+1,app.player.elapsed||0):-1
-   text:!visible?"":app.boundedArtwork?app.lyricAt(raw,offset):
+   text:!visible?"":app.compactLyrics?app.lyricAt(raw,offset):
         (app.activeLine>=0&&app.activeLine<app.lyrics.length?app.lyrics[app.activeLine].text:"")
    font.family:app.uiFont;font.pixelSize:19;color:"#eeffffff";textFormat:Text.PlainText
    elide:Text.ElideRight;maximumLineCount:1;verticalAlignment:Text.AlignVCenter
@@ -1955,7 +2100,7 @@ Rectangle {
   var bank=catalogWindow;
   if(!bank||!cachedList)return;
   bank.wanted=[];
-  var first=Math.max(0,Math.floor((results.contentY-results.originY-54)/132));
+  var first=results.firstVisible;
   for(var i=first;i<Math.min(bank.count,first+7);i++)catalogRow(i,true);
  }
  function cancelCatalog(){
@@ -2148,7 +2293,9 @@ Rectangle {
  }
  // A single persistent mini-player, never duplicated in the header.
  Rectangle {id:miniPlayer;objectName:"CloudMiniPlayer";x:20;y:app.coverList?704:658;width:440;height:72;radius:36;border.width:1;border.color:menuEdge;color:sheetInk;visible:!app.selectingCache&&(!fullscreen||app.coverList)&&song.id!==""
-  Image {x:14;y:10;width:52;height:52;rotation:-7;source:visible?art(song.id):"";fillMode:Image.PreserveAspectCrop;asynchronous:true;sourceSize.width:48;sourceSize.height:48}
+  Image {objectName:"CloudMiniArt";x:14;y:10;width:52;height:52;rotation:-7;cache:false
+   source:visible&&(!results.indexed||results.coversAllowed)?art(song.id):""
+   fillMode:Image.PreserveAspectCrop;asynchronous:true;sourceSize.width:48;sourceSize.height:48}
   Text {font.family:app.uiFont;x:80;y:13;width:245;text:song.name||"未知歌曲";textFormat:Text.PlainText;color:primary;font.pixelSize:21;elide:Text.ElideRight}
   Text {font.family:app.uiFont;x:80;y:42;width:245;textFormat:Text.PlainText;text:(song.artist||"")+(player.offline?" · 离线":"");color:secondary;font.pixelSize:17;elide:Text.ElideRight}
   MouseArea {x:0;y:0;width:340;height:64;onClicked:openFromCapsule()}
@@ -2293,10 +2440,12 @@ Rectangle {
  Rectangle {id:coverView;objectName:"ZX300FullCover";anchors.fill:parent;z:35;color:"#000000";visible:coverMode
   opacity:coverMode?1:0
   Behavior on opacity {NumberAnimation {duration:160}}
-  Image {id:fullArt;objectName:"CloudFullArt";anchors.fill:parent;cache:false;source:visible?art(song.id):"";fillMode:Image.PreserveAspectFit;asynchronous:true;sourceSize.width:384;sourceSize.height:384}
-  Text {font.family:app.uiFont;anchors.centerIn:parent;visible:fullArt.status!==Image.Ready;text:sessionData.artState==="failed"?"封面暂不可用":"正在加载封面";color:secondary;font.pixelSize:24}
+  Item {id:fullJacketSlot;width:480;height:480;anchors.centerIn:parent}
+  Image {id:fullArt;objectName:"CloudFullArt";anchors.fill:parent;cache:false;source:visible&&!app.boundedArtwork?art(song.id):"";fillMode:Image.PreserveAspectFit;asynchronous:true;sourceSize.width:384;sourceSize.height:384}
+  readonly property int jacketStatus:app.boundedArtwork?catalogCover.status:fullArt.status
+  Text {font.family:app.uiFont;anchors.centerIn:parent;visible:coverView.jacketStatus!==Image.Ready;text:sessionData.artState==="failed"?"封面暂不可用":app.boundedArtwork&&catalogCover.pressure===2&&!catalogCover.checking?"等待封面加载条件":"正在加载封面";color:secondary;font.pixelSize:24}
   MouseArea {anchors.fill:parent;onClicked:app.coverMode=false}
-  Rectangle {x:140;y:630;width:200;height:56;radius:4;color:"#25272b";visible:fullArt.status===Image.Error&&sessionData.artState==="failed"
+  Rectangle {x:140;y:630;width:200;height:56;radius:4;color:"#25272b";visible:coverView.jacketStatus===Image.Error&&sessionData.artState==="failed"
    Text {font.family:app.uiFont;anchors.centerIn:parent;text:"重试封面";color:primary;font.pixelSize:22}
    MouseArea {anchors.fill:parent;onClicked:{app.artRequested="";app.ensureArt();}}
   }
