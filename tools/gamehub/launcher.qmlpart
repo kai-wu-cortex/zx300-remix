@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: MIT
+ // ZX300_GAME_HUB_V1_BEGIN
+ property bool mergeOpen:false
+ property string hubLoadRevision:String(Date.now())+"-"+String(Math.random()).slice(2)
+ property int hubLoadRetry:0
+ property var gameSessions:({})
+ property int mergeSlot:mergeFindSlot()
+ function mergeFindSlot() {
+  var g=entry.libraryPager, h=entry.homeItem, s=entry.librarySlot;
+  if(!g||!h||s<0||!h.icon_list||!g.columnCount||!g.iconCountPerPage)return -1;
+  var cols=g.columnCount, per=g.iconCountPerPage, model=h.icon_list;
+  var count=typeof model.count==="function"?model.count():model.count;
+  if(typeof count!=="number")return -1;
+  var p=Math.floor(s/per), col=(s%per)%cols;
+  var opts=[]; if(col+1<cols)opts.push(s+1); if(col>0)opts.push(s-1);
+  opts.push(s+cols);opts.push(s-cols);
+  for(var j=0;j<opts.length;j++){
+   var t=opts[j]; if(t<count||Math.floor(t/per)!==p)continue;
+   var xx=entry.x+(t%cols-s%cols)*entry.width;
+   var yy=Math.floor((t%per)/cols)*entry.height;
+   var kids=entry.parent?entry.parent.children:[];
+   var hit=false;
+   for(var k=0;k<kids.length;k++){
+    var it=kids[k], name=String(it.objectName||"");
+    if(it===entry||name==="ZX300Merge2048Entry"||!it.visible||name.indexOf("ZX300")!==0)continue;
+    if(it.x<xx+entry.width&&it.x+it.width>xx&&it.y<yy+entry.height&&it.y+it.height>yy){hit=true;break;}
+   }
+   if(!hit)return t;
+  }
+  return -1;
+ }
+ function mergeStart(){
+  if(entry.busy||!entry.rootItem||!entry.nativeApp||entry.nativeApp.visible||entry.nativeApp.opening)return;
+  mergeOpen=true;
+ }
+ function mergeClose(){mergeOpen=false;}
+ Rectangle {
+  id:mergeEntry;objectName:"ZX300Merge2048Entry";parent:entry.parent
+  x:entry.libraryPager&&entry.mergeSlot>=0?entry.x+(entry.mergeSlot%entry.libraryPager.columnCount-entry.librarySlot%entry.libraryPager.columnCount)*entry.width:0
+  y:entry.libraryPager&&entry.mergeSlot>=0?Math.floor((entry.mergeSlot%entry.libraryPager.iconCountPerPage)/entry.libraryPager.columnCount)*entry.height:0
+  width:entry.width;height:entry.height;z:92
+  color:mergeEntryHit.pressed?"#202020":"transparent"
+  visible:entry.visible&&entry.mergeSlot>=0&&!entry.mergeOpen&&!entry.busy
+  Rectangle {x:12;y:(parent.height-58)/2;width:58;height:58;radius:29;color:"#111a20";border.width:1;border.color:"#65d5c7"
+   Grid {anchors.centerIn:parent;columns:2;spacing:3
+    Repeater {model:["2","9","15","8"];Rectangle {width:17;height:17;radius:3;color:index===3?"#65d5c7":"#30484c";Text{anchors.centerIn:parent;text:modelData;font.pixelSize:10;font.bold:true;color:index===3?"#102520":"#f2f7f5"}}}
+   }
+  }
+  Text{x:84;width:Math.max(0,parent.width-96);anchors.verticalCenter:parent.verticalCenter;text:"游戏中心";color:"#eeeeee";font.pixelSize:24;elide:Text.ElideRight}
+  MouseArea{id:mergeEntryHit;anchors.fill:parent;enabled:!entry.busy;onClicked:entry.mergeStart()}
+ }
+ Loader {
+  id:mergeLoader;objectName:"ZX300GameHubLoader";parent:entry.rootItem
+  anchors.fill:parent;z:100020;active:entry.mergeOpen;visible:active
+  source:entry.mergeOpen?("file:///contents/zx300-games/Hub.qml?zx="+entry.hubLoadRevision+"-"+entry.hubLoadRetry):""
+  onLoaded:{if(item){item.sessions=entry.gameSessions;item.forceActiveFocus();}}
+  onStatusChanged:{if(status===Loader.Error){entry.notice="游戏中心加载失败，请检查游戏文件";entry.mergeClose();entry.hubLoadRetry++;}}
+ }
+ Connections {target:mergeLoader.item;ignoreUnknownSignals:true;onExitRequested:entry.mergeClose();}
+ // ZX300_GAME_HUB_V1_END

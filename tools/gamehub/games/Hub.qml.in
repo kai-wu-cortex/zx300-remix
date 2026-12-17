@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: MIT
+import QtQuick 2.3
+Rectangle {
+ id:hub;objectName:"ZX300GameHub";color:"#101820";focus:true
+ signal exitRequested()
+ property var sessions:({})
+ property string currentFile:""
+ // ZX300_HOT_QML_V2
+ property var pendingComponent:null
+ property int requestId:0
+ property string attemptedUrl:""
+ property string primaryError:""
+ property string gameBaseUrl:"file:///contents/zx300-games/"
+ property string mergeFreshUrl:gameBaseUrl+"__MERGE_RUNTIME_PATH__"
+ property string message:""
+ property real u:Math.min(width/480,height/800)
+ property var games:[
+  {name:"2048",caption:"数字合并",glyph:"2",file:"Merge2048.qml",accent:"#65d5c7"},
+  {name:"积木雨",caption:"滑动落块",glyph:"▦",file:"BlockDrop.qml",accent:"#f4b86d"},
+  {name:"游蛇",caption:"滑动转弯",glyph:"●",file:"Snake.qml",accent:"#a5d47d"},
+  {name:"数独",caption:"数字推理",glyph:"9",file:"NumberGrid.qml",accent:"#8ec5f4"},
+  {name:"寻雷",caption:"安全探索",glyph:"✦",file:"MineField.qml",accent:"#eb9c99"},
+  {name:"华容道",caption:"移块救曹操",glyph:"▣",file:"SlidePuzzle.qml",accent:"#bca8fa"}]
+ function releaseComponent(){
+  requestId++;
+  gameLoader.sourceComponent=null;
+  pendingComponent=null;
+ }
+ function errorText(comp,url){
+  try{return comp.errorString()||("Cannot load "+url);}
+  catch(e){return String(e);}
+ }
+ function failGame(detail){
+  var failed=currentFile;
+  console.warn("ZX300_GAME_LOAD_ERROR "+failed+" "+detail);
+  releaseComponent();currentFile="";
+  message="加载失败："+failed+"\n"+detail;
+  forceActiveFocus();
+ }
+ function loadComponent(url,allowFallback){
+  var seq=++requestId;
+  attemptedUrl=url;
+  var comp=null;
+  try{comp=Qt.createComponent(url);}catch(e){failGame(String(e));return;}
+  if(!comp){failGame("createComponent returned null: "+url);return;}
+  pendingComponent=comp;
+  function finish(){
+   if(seq!==requestId||pendingComponent!==comp)return;
+   if(comp.status===Component.Loading)return;
+   if(comp.status===Component.Ready){
+    gameLoader.sourceComponent=comp;
+    return;
+   }
+   var detail=errorText(comp,url);
+   console.warn("ZX300_GAME_COMPONENT_ERROR "+url+" "+detail);
+   if(allowFallback&&currentFile==="Merge2048.qml"){
+    primaryError=detail;
+    loadComponent(mergeFreshUrl,false);
+   }else{
+    failGame((primaryError?primaryError+"\n备用路径：\n":"")+detail);
+   }
+  }
+  if(comp.status===Component.Loading)comp.statusChanged.connect(finish);
+  else finish();
+ }
+ function openGame(file){
+  if(currentFile!=="")return;
+  message="";primaryError="";currentFile=file;
+  loadComponent(gameBaseUrl+file,file==="Merge2048.qml");
+ }
+ function leaveGame(){
+  if(gameLoader.item&&typeof gameLoader.item.saveSession==="function"){
+   try{sessions[currentFile]=gameLoader.item.saveSession();}catch(e){}
+  }
+  releaseComponent();currentFile="";forceActiveFocus();
+ }
+ function back(){if(currentFile!=="")leaveGame();else exitRequested();}
+ Component.onCompleted:forceActiveFocus()
+ Keys.onPressed:{if(event.key===Qt.Key_Escape||event.key===Qt.Key_Back){hub.back();event.accepted=true;}}
+ MouseArea{anchors.fill:parent;preventStealing:true}
+ Column {
+  id:menu;anchors.horizontalCenter:parent.horizontalCenter;anchors.top:parent.top;anchors.topMargin:24*hub.u
+  width:440*hub.u;spacing:16*hub.u;visible:hub.currentFile===""
+  Row {height:54*hub.u;width:parent.width;spacing:12*hub.u
+   Rectangle{width:56*hub.u;height:54*hub.u;radius:12*hub.u;color:backHit.pressed?"#344650":"#23313d"
+    Text{anchors.centerIn:parent;text:"‹";font.pixelSize:38*hub.u;color:"#f0f5f5"}
+    MouseArea{id:backHit;anchors.fill:parent;onClicked:hub.exitRequested()}}
+   Text{width:parent.width-68*hub.u;height:parent.height;text:"游戏中心";font.bold:true;font.pixelSize:31*hub.u;color:"#eef6f5";verticalAlignment:Text.AlignVCenter}
+  }
+  Text{text:"选择一款游戏";font.pixelSize:18*hub.u;color:"#9cb0bb"}
+  Grid {columns:2;spacing:12*hub.u;width:parent.width
+   Repeater {model:hub.games;delegate:Rectangle{
+    width:214*hub.u;height:168*hub.u;radius:13*hub.u;color:hit.pressed?"#2e414a":"#1b2934";border.width:1;border.color:"#34434e"
+    Rectangle{x:15*hub.u;y:15*hub.u;width:50*hub.u;height:50*hub.u;radius:12*hub.u;color:modelData.accent
+     Text{anchors.centerIn:parent;text:modelData.glyph;font.pixelSize:25*hub.u;font.bold:true;color:"#12232a"}}
+    Text{x:15*hub.u;y:81*hub.u;width:parent.width-30*hub.u;text:modelData.name;font.pixelSize:25*hub.u;font.bold:true;color:"#f0f5f3";elide:Text.ElideRight}
+    Text{x:15*hub.u;y:122*hub.u;text:modelData.caption;font.pixelSize:17*hub.u;color:"#b2c0c6"}
+    MouseArea{id:hit;anchors.fill:parent;onClicked:hub.openGame(modelData.file)}
+   }}
+  }
+  Flickable{width:parent.width;height:hub.message!==""?Math.min(120*hub.u,errText.paintedHeight):0;visible:hub.message!=="";clip:true;contentWidth:width;contentHeight:errText.paintedHeight
+  Text{id:errText;width:parent.width;text:hub.message;font.pixelSize:15*hub.u;color:"#f1a49b";wrapMode:Text.WrapAnywhere}}
+ }
+ Loader {
+  id:gameLoader;objectName:"ZX300GameLoader";anchors.fill:parent;active:hub.currentFile!=="";visible:active
+  onLoaded:{if(item){if(hub.sessions[hub.currentFile]!==undefined&&typeof item.restoreSession==="function"){try{item.restoreSession(hub.sessions[hub.currentFile]);}catch(e){}}item.forceActiveFocus();}}
+  onStatusChanged:{if(status===Loader.Error&&hub.currentFile!==""){var detail=hub.pendingComponent?hub.errorText(hub.pendingComponent,hub.attemptedUrl):"Loader Error: "+hub.attemptedUrl;if(hub.currentFile==="Merge2048.qml"&&hub.attemptedUrl!==hub.mergeFreshUrl){hub.primaryError=detail;gameLoader.sourceComponent=null;hub.loadComponent(hub.mergeFreshUrl,false);}else hub.failGame(detail);}}
+ }
+ Connections{target:gameLoader.item;ignoreUnknownSignals:true;onExitRequested:hub.leaveGame()}
+}
