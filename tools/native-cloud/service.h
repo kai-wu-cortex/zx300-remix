@@ -122,7 +122,7 @@ static cJSON*native_status(bool result,bool lyrics,const uint32_t *queue_cursor)
  cJSON_AddBoolToObject(j,"pcm4Stalled",native.pcm4_stalled);
  cJSON_AddBoolToObject(j,"active",native.active);cJSON_AddBoolToObject(j,"hold",native.hold);cJSON_AddBoolToObject(j,"busy",native.jobs[0].pid!=0||native.output_resume);cJSON_AddBoolToObject(j,"outputSwitching",native.output_resume);cJSON_AddBoolToObject(j,"audioReconnecting",native.output_resume&&native.reconnect_deadline!=0);
  cJSON_AddBoolToObject(j,"downloadRecovering",native.download_recovering);cJSON_AddNumberToObject(j,"downloadAttempt",native.download_attempt);
- cJSON_AddBoolToObject(j,"thumbnailBusy",batch.running||media_thumbnail_busy());cJSON_AddStringToObject(j,"thumbnailId",native.thumb_id);cJSON_AddNumberToObject(j,"thumbnailRevision",native.thumb_revision);
+ cJSON_AddBoolToObject(j,"thumbnailBusy",batch.running||media_thumbnail_busy()||media_thumbnail_deferred());cJSON_AddStringToObject(j,"thumbnailId",native.thumb_id);cJSON_AddNumberToObject(j,"thumbnailRevision",native.thumb_revision);
  cJSON_AddBoolToObject(j,"autoConnect",!native_bluetooth()&&access("/data/rockbox-zx300/network/autoconnect",F_OK)==0);cJSON_AddStringToObject(j,"network",net);cJSON_AddStringToObject(j,"phone",phone);cJSON_AddStringToObject(j,"message",native.message);
  cJSON_AddNumberToObject(j,"revision",native.revision);cJSON_AddStringToObject(j,"kind",native.kind);
  cJSON_AddNumberToObject(j,"statusDelta",1);

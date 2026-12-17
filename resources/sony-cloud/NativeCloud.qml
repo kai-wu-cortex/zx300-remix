@@ -424,9 +424,7 @@ Rectangle {
  property var thumbnailTrialOrder:[]
  property int thumbnailSeen:-1
  property bool thumbnailPending:false
- property int catalogArtCursor:0
  onRowsChanged:{
-  catalogArtCursor=0;
   thumbnailTried=({});thumbnailTrialOrder=[];
   settledFlowIndex=Math.max(0,Math.min(flowIndex,rows.length-1));
  }
@@ -440,8 +438,8 @@ Rectangle {
  function cacheTrack(id){
   var bank=catalogWindow;
   if(!bank)return null;
-  for(var b=0;b<=bank.pages.length;b++){
-   var block=b===bank.pages.length?bank.art:bank.pages[b];
+  for(var b=0;b<bank.pages.length;b++){
+   var block=bank.pages[b];
    if(block)for(var j=0;j<block.items.length;j++)if(block.items[j].id===id)return block.items[j];
   }
   return null;
@@ -463,7 +461,7 @@ Rectangle {
   return true;
  }
  function fetchVisibleArtwork(){
-  if(results.listBank&&!results.coversAllowed)return;
+  if(results.listBank&&(!results.coversAllowed||results.healthStalled))return;
   if(!api||!visible||catalogJob||batchRunning||thumbnailPending||sessionData.thumbnailBusy||!networkConnected||player.waiting||
      (page!=="queue"&&listing==="playlists")||(song.id&&sessionData.artState==="loading"))return;
   var t=Date.now(),start=0,end=0;
@@ -475,6 +473,18 @@ Rectangle {
    var sleeves=wave.visibleArtRows();
    if(!sleeves.length)return;
    for(var j=0;j<sleeves.length;j++)if(fetchThumbnail(sleeves[j],t))return;
+   return;
+  }else if(results.listBank){
+   // Use only the settled slots. An artwork timer must never touch page
+   // recency, issue catalog reads or walk the library behind the viewport.
+   if(results.moving||catalogReading||catalogScroll.running)return;
+   var first=results.firstVisible;
+   for(var i=first;i<first+cachedSlots.count;i++){
+    var slot=cachedSlots.itemAt(i%7);
+    if(!slot||!slot.visible||slot.rowIndex!==i||!slot.item||!slot.item.inViewport)continue;
+    if(fetchThumbnail(slot.item.currentRow,t))return;
+   }
+   return;
   }else if(page==="flow"){
    if(coverFlow.moving)return;
    start=Math.max(0,flowIndex-3);end=Math.min(rows.length,flowIndex+4);
@@ -483,19 +493,7 @@ Rectangle {
    start=Math.max(0,Math.floor((results.contentY-results.originY-(coverList?54:0))/(coverList?132:92)));
    end=Math.min(rows.length,start+6);
   }else return;
-  for(var n=start;n<end;n++)if(fetchThumbnail(catalogRow(n),t))return;
-  // Visible requests win. One private repair slot advances at idle speed
-  // without ever evicting the visible list or populating a library array.
-  if(!repairAllowed)return;
-  var bank=catalogWindow;
-  if(!bank||bank.failed||catalogReading||bank.wanted.length||bank.repair>=0)return;
-  for(var i=0;i<32&&catalogArtCursor<bank.count;i++){
-   var pos=catalogArtCursor,slot=bank.art,track=catalogLookup(bank,pos);
-   if(!track&&slot&&pos>=slot.start)track=slot.items[pos-slot.start];
-   if(!track){bank.repair=pos;catalogDispatch.restart();return;}
-   catalogArtCursor++;
-   if(track.artLocal===false&&fetchThumbnail(track,t))return;
-  }
+  for(var n=start;n<end;n++)if(fetchThumbnail(rows[n],t))return;
  }
  Timer {interval:800;repeat:true;running:app.visible&&!!app.api&&(coverList||page==="flow"||page==="search");onTriggered:fetchVisibleArtwork()}
 
@@ -1400,6 +1398,7 @@ Rectangle {
    readonly property var listBank:!visible?null:budgetQueue?({checking:false}):app.cachedList&&indexed?app.catalogWindow:null
    readonly property var healthBank:app.api?listBank:null
    property int artPressure:2
+   property bool healthStalled:false
    property int nextPixels:96
    property int nextDelay:68
    readonly property bool coversAllowed:artPressure<2
@@ -1415,7 +1414,7 @@ Rectangle {
     trimPending=false;
    }
    property bool trimPending:false
-   onHealthBankChanged:{artPressure=2;checkCoverHealth();}
+   onHealthBankChanged:{healthStalled=false;artPressure=2;checkCoverHealth();}
    function checkCoverHealth(){
     var bank=healthBank;
     if(!bank||bank.checking||bank.failed)return;
@@ -1423,13 +1422,21 @@ Rectangle {
     app.request("GET","analysis-health",null,function(code,text){
      bank.checking=false;
      if(bank!==results.healthBank||bank.failed)return;
+     // A local image transfer can outlast the 850 ms health deadline.
+     // Pause admissions on the first timeout without cycling live textures.
+     // A second timeout, darkness or explicit high pressure unloads them.
+     if(code===0&&!results.healthStalled&&results.coversAllowed){
+      results.healthStalled=true;coverStep.stop();return;
+     }
+     var stalled=results.healthStalled;
+     results.healthStalled=false;
      var budget=app.coverBudget(code,text);
      if((budget?budget.level:2)>results.artPressure){
       if(results.moving)results.trimPending=true;else trimRetired.restart();
      }
      if(budget){results.nextPixels=budget.rowPixels;results.nextDelay=budget.spacingMs;}
      results.artPressure=budget?budget.level:2;
-     if(results.artPressure)bank.repair=-1;
+     if(stalled&&budget)coverStep.restart();
     });
    }
    Timer {interval:1100;running:!!results.healthBank;repeat:true;onTriggered:results.checkCoverHealth()}
@@ -1437,7 +1444,7 @@ Rectangle {
    // The first timer tick follows the text layout. Do no work while moving.
    Timer {id:coverStep;interval:results.nextDelay;onTriggered:results.loadNextCover()}
    function loadNextCover(){
-    if(!listBank||!coversAllowed||moving)return;
+    if(!listBank||!coversAllowed||healthStalled||moving)return;
     var first=null;
     for(var i=0;i<cachedSlots.count;i++){
      var slot=cachedSlots.itemAt(i),d=slot&&slot.item;
@@ -2070,18 +2077,8 @@ Rectangle {
  property bool catalogReading:false
  property bool catalogRefreshTried:false
  property var catalogWindow:visible&&(cachedList||waveActive)&&rows.catalog?
-     ({ticket:rows.catalog,count:rows.length,pages:[],wanted:[],active:-1,art:null,repair:-1,failed:false}):null
+     ({ticket:rows.catalog,count:rows.length,pages:[],stamp:0,wanted:[],active:-1,partial:null,failed:false}):null
  property var retainedWindow:null
- // The background repair slot belongs only to a healthy, visible browser.
- // Retire it even if pressure recovers before its HTTP callback arrives.
- readonly property bool repairAllowed:!!catalogWindow&&(waveActive?
-    !!waveView.item&&waveView.item.artEnabled&&waveView.item.pressure===0:
-    !!results.listBank&&results.artPressure===0)
- property int repairEpoch:0
- onRepairAllowedChanged:if(!repairAllowed){
-  repairEpoch++;
-  if(catalogWindow){catalogWindow.repair=-1;catalogWindow.art=null;}
- }
  onCatalogWindowChanged:{
   // A pending request captures its window until completion or timeout.
   // Let stale callbacks keep only the identity, never the retired blocks.
@@ -2089,7 +2086,7 @@ Rectangle {
   retainedWindow=catalogWindow;
   if(old&&old!==catalogWindow){
    old.failed=true;old.pages.length=0;old.wanted.length=0;
-   old.art=null;old.partial=null;
+   old.partial=null;
   }
   if(!catalogWindow)catalogDispatch.stop();
  }
@@ -2099,9 +2096,12 @@ Rectangle {
  function requestViewport(){
   var bank=catalogWindow;
   if(!bank||!cachedList)return;
-  bank.wanted=[];
-  var first=results.firstVisible;
-  for(var i=first;i<Math.min(bank.count,first+7);i++)catalogRow(i,true);
+  bank.wanted.length=0;
+  // Seven slots intersect at most two eight-row pages.
+  var first=results.firstVisible,last=Math.min(bank.count-1,first+6);
+  if(first>last)return;
+  catalogRow(first,true);
+  if(Math.floor(first/catalogBlock)!==Math.floor(last/catalogBlock))catalogRow(last,true);
  }
  function cancelCatalog(){
   catalogJob=null;
@@ -2142,11 +2142,27 @@ Rectangle {
   for(var i=0;i<bank.pages.length;i++){
    var block=bank.pages[i],local=index-block.start;
    if(local>=0&&local<block.items.length){
-    if(!peek&&i>0){bank.pages.splice(i,1);bank.pages.unshift(block);}
+    if(!peek)block.used=++bank.stamp;
     return block.items[local];
    }
   }
   return null;
+ }
+ // The player's Qt 5 QV4 can reallocate an array on a front insertion.
+ // Keep hot pages in stable slots, including when straddling a page seam.
+ function publishCatalogBlock(bank,block){
+  var pages=bank.pages,cap=waveActive?12:3,oldest=0;
+  block.used=++bank.stamp;
+  for(var i=0;i<pages.length;i++){
+   if(pages[i].start===block.start){pages[i]=block;return;}
+   if(pages[i].used<pages[oldest].used)oldest=i;
+  }
+  pages[pages.length<cap?pages.length:oldest]=block;
+ }
+ function takeCatalogRequest(bank){
+  var q=bank.wanted,start=q[0];
+  for(var n=1;n<q.length;n++)q[n-1]=q[n];
+  q.pop();return start;
  }
  function catalogRow(index,viewport){
   if(index<0||index>=rows.length)return null;
@@ -2160,9 +2176,9 @@ Rectangle {
    return null;
   }
   var start=index-index%catalogBlock;
-  if(bank.active!==start&&bank.wanted.indexOf(start)<0){
+  if(bank.active!==start&&(!bank.partial||bank.partial.start!==start)&&bank.wanted.indexOf(start)<0){
+   if(bank.wanted.length>=(waveActive?12:2))takeCatalogRequest(bank);
    bank.wanted.push(start);
-   if(bank.wanted.length>(waveActive?12:2))bank.wanted.shift();
    catalogDispatch.start();
   }
   return null;
@@ -2181,26 +2197,25 @@ Rectangle {
  function pumpCatalog(){
   var bank=catalogWindow;
   if(catalogReading||!bank||bank.failed)return;
-  var start=-1,limit=catalogBlock,job=null,background=false;
-  while(bank.wanted.length){
-   var candidate=bank.wanted.shift();
-   if(!catalogLookup(bank,candidate)){start=candidate;limit=catalogBlock-start%catalogBlock;break;}
+  var start=-1,limit=catalogBlock,job=null;
+  if(bank.partial){
+   start=bank.partial.start+bank.partial.items.length;
+   limit=catalogBlock-bank.partial.items.length;
+  }
+  while(start<0&&bank.wanted.length){
+   var candidate=takeCatalogRequest(bank);
+   if(!catalogLookup(bank,candidate)){start=candidate;break;}
   }
   if(start<0&&catalogJob){
    job=catalogJob;start=job.next;limit=Math.min(32,job.stop-start);
-  }else if(start<0&&bank.repair>=0){
-   if(repairAllowed){start=bank.repair;background=true;}
-   bank.repair=-1;
   }
   if(start<0||start>=bank.count)return;
-  var epoch=repairEpoch;
-  bank.active=job||background?-1:start;
+  bank.active=job?-1:start-start%catalogBlock;
   catalogReading=true;
   request("GET","catalog/"+bank.ticket+"/"+start+"/"+limit,null,function(code,text){
    catalogReading=false;bank.active=-1;
    // A callback may outlive navigation, deletion or a new generation.
-   if(bank!==catalogWindow||bank.failed||(job&&job!==catalogJob)||
-      (background&&(!repairAllowed||epoch!==repairEpoch))){if(catalogWindow)catalogDispatch.restart();return;}
+   if(bank!==catalogWindow||bank.failed||(job&&job!==catalogJob)){if(catalogWindow)catalogDispatch.restart();return;}
    var items=catalogReply(code,text,start,limit,bank.count);
    if(!items){catalogError(code===409);return;}
    if(job){
@@ -2213,20 +2228,17 @@ Rectangle {
      selectedCacheIds=job.ids;catalogJob=null;
      if(bank.count>500)notice="一次最多选择 500 首";
     }
-   }else if(background){
-    bank.art={start:start,items:items};
    }else{
     // A size-limited response can end early. Publish only a complete slot.
     var block=bank.partial;
-    if(!block||block.start+block.items.length!==start)block={start:start,items:[]};
-    block.items=block.items.concat(items);
+    if(!block)block={start:start,items:items};
+    else for(var k=0;k<items.length;k++)block.items.push(items[k]);
     var end=block.start+block.items.length;
     if(end<Math.min(bank.count,block.start+catalogBlock)){
-     bank.partial=block;bank.wanted.unshift(end);
+     bank.partial=block;
     }else{
      bank.partial=null;
-     bank.pages.unshift(block);
-     if(bank.pages.length>(waveActive?12:3))bank.pages.pop();
+     publishCatalogBlock(bank,block);
      catalogRevision++;
     }
    }

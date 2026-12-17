@@ -55,7 +55,7 @@ static bool native_art_start(void){
  const char*id=nstr(native_song(),"id");
  if(!native.active||!native_id(id)||native.jobs[1].pid||native.art_attempts>=3||native.art_ready)return false;
 #ifdef NETEASE_KEEP_SONGS
- if(native_bluetooth()||media_writing(id,MEDIA_ART)||native_memory_busy())return false;
+ if(native_bluetooth()||media_waiting(id,MEDIA_ART)||native_memory_busy())return false;
  if(native.offline_only){
   char net[64];native_line("/tmp/zx300-pan-r22/status",net,sizeof(net));
   if(strcmp(net,"connected"))return false;
@@ -63,6 +63,11 @@ static bool native_art_start(void){
 #endif
  if(native.art_retry_at && now()<native.art_retry_at)return false;
 #ifdef NETEASE_KEEP_SONGS
+ /* Online requests already wait for the shared worker below. If a cached
+  * track needs a repair, join its existing media queue instead of racing. */
+ if(native.offline&&(media.pid||native.jobs[4].pid)){
+  media_offer(id,MEDIA_PLAY);return false;
+ }
  /* UI retries and the service retry timer must obey the same admission rule. */
  if(!native.offline&&!native_companion_ready()){
   if(!strcmp(id,companion.id)){companion.art=true;native.art_retry_at=0;}

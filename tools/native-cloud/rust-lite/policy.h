@@ -10,6 +10,7 @@
 #define ZX_PRESSURE_WRITE_BUSY 128u
 
 uint32_t zx_rust_pressure(const unsigned char *data, size_t length, uint32_t previous);
+uint32_t zx_thumbnail_delay_ms(const unsigned char *data, size_t length, uint32_t prior);
 struct zx_library_fields { const char *id, *name, *artist, *level, *format; int32_t duration; uint32_t art; };
 size_t zx_library_row(const struct zx_library_fields *fields, unsigned char *dst, size_t cap);
 size_t zx_spectrum_array(char *out, size_t capacity, const int32_t *values, size_t count);

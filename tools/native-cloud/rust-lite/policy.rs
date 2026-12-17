@@ -35,6 +35,7 @@ const LATCHES: u32 = LOW | BACKOFF | WRITE_BUSY;
 struct Mem {
     free: Option<u32>,
     available: Option<u32>,
+    inactive_file: Option<u32>,
     cached: u32,
     reclaim: u32,
     shmem: u32,
@@ -60,6 +61,7 @@ fn parse(data: &[u8]) -> Mem {
         match &line[..colon] {
             b"MemFree" => m.free = Some(n),
             b"MemAvailable" => m.available = Some(n),
+            b"Inactive(file)" => m.inactive_file = Some(n),
             b"Cached" => m.cached = n,
             b"SReclaimable" => m.reclaim = n,
             b"Shmem" => m.shmem = n,
@@ -113,6 +115,28 @@ pub unsafe extern "C" fn zx_rust_pressure(data: *const u8, len: usize, prev: u32
     pressure(&parse(unsafe { core::slice::from_raw_parts(data, len) }), prev)
 }
 
+// UI-only background downloads share RAM with the Sony renderer. Active
+// mappings and slab cache are not spare image buffers on the stock kernel.
+// Return a spacing interval, or MAX to pause new speculative transfers.
+/// # Safety
+/// A non-null input of 1..=4096 bytes must be readable for this call.
+#[no_mangle]
+pub unsafe extern "C" fn zx_thumbnail_delay_ms(data: *const u8, len: usize, prior: u32) -> u32 {
+    if data.is_null() || len == 0 || len > 4096 { return u32::MAX; }
+    let m = parse(unsafe { core::slice::from_raw_parts(data, len) });
+    let Some(free) = m.free else { return u32::MAX };
+    let clean = m.cached.min(m.inactive_file.unwrap_or(0))
+        .saturating_sub(m.shmem).saturating_sub(m.dirty).saturating_sub(m.writeback);
+    let available = m.available.unwrap_or(free.saturating_add(clean.saturating_mul(3) / 4));
+    if free < 10 * MIB || available < (if prior == u32::MAX { 32 } else { 26 }) * MIB {
+        u32::MAX
+    } else if available < (if prior == 0 { 38 } else { 42 }) * MIB {
+        4000
+    } else {
+        0
+    }
+}
+
 // A disk-backed FLAC does not occupy its file size in RAM. Allow one next
 // download at normal ZX300 idle pressure, but respect writeback and backoff.
 // The common C gate also checks producer lifetime and the playable reserve
@@ -144,6 +168,23 @@ pub extern "C" fn zx_rust_prefetch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thumbnail_downloads_have_a_separate_reserve() {
+        let delay = |s: &[u8], prev| unsafe { zx_thumbnail_delay_ms(s.as_ptr(),s.len(),prev) };
+        let recent = b"MemFree: 29792 kB\nCached: 23512 kB\nInactive(file): 9372 kB\nShmem: 180 kB\nDirty: 364 kB\n";
+        assert_eq!(delay(recent, 0), 4000);
+        let earlier = b"MemFree: 18276 kB\nCached: 86596 kB\nSReclaimable: 5904 kB\nInactive(file): 3372 kB\nShmem: 216 kB\nDirty: 304 kB\n";
+        assert_eq!(delay(earlier, 0), u32::MAX);
+        assert_eq!(pressure(&parse(earlier), 0) & BACKOFF, 0);
+        let recovering = b"MemFree: 28000 kB\nMemAvailable: 30000 kB\n";
+        assert_eq!(delay(recovering, u32::MAX), u32::MAX);
+        assert_eq!(delay(recent, u32::MAX), 4000);
+        assert_eq!(delay(b"MemFree: 32000 kB\nMemAvailable: 40000 kB\n", 4000), 4000);
+        assert_eq!(delay(b"MemFree: 32000 kB\nMemAvailable: 45000 kB\n", 4000), 0);
+        assert_eq!(delay(b"MemFree: 9000 kB\nMemAvailable: 45000 kB\n", 0), u32::MAX);
+        assert_eq!(delay(b"Cached: 50000 kB\n", 0), u32::MAX);
+    }
 
     #[test]
     fn old_kernel() {

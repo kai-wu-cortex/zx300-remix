@@ -206,7 +206,7 @@ static bool native_thumbnail(const char*id){
 #ifdef NETEASE_KEEP_SONGS
  if(media_thumbnail_busy())return false;
  if(media_cover(id)){media_notify(id,MEDIA_ART);return true;}
- if(native_bluetooth())return false;
+ if(native_bluetooth()||media_thumbnail_deferred())return false;
 #else
  char file[160];snprintf(file,sizeof(file),NCACHE "/%s.jpg",id);
  struct stat st;

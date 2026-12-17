@@ -5,6 +5,7 @@
  * the recovery threshold before the first read can suppress work forever
  * on devices whose normal free memory stays within the hysteresis band. */
 static uint32_t rust_mem_state = ZX_PRESSURE_UNKNOWN;
+static uint32_t rust_thumb_delay;
 static uint64_t rust_mem_at;
 
 static uint32_t rust_pressure_sample(void) {
@@ -20,6 +21,8 @@ static uint32_t rust_pressure_sample(void) {
     }
     uint32_t prev = rust_mem_state;
     rust_mem_state = zx_rust_pressure(data, n > 0 ? (size_t)n : 0, prev);
+    if (!(rust_mem_state & ZX_PRESSURE_UNKNOWN))
+        rust_thumb_delay = zx_thumbnail_delay_ms(data, (size_t)n, rust_thumb_delay);
     rust_mem_at = tick;
     if (prev != rust_mem_state)
         fprintf(stderr, "RUST_LITE_PRESSURE old=%u new=%u\n", prev, rust_mem_state);

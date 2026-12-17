@@ -45,6 +45,14 @@ checks and separate device verification.
   48/64 MiB thresholds govern periodic copies. The batch keeps its cursor, finishes
   in-flight writes and releases its idle wake lock. Sampling failure blocks
   new work without changing the last valid low-memory latch.
+- Browsing thumbnails have an additional download limit. On older kernels
+  count free RAM plus three quarters of clean inactive file cache. Below
+  38 MiB, space starts at least four seconds apart until 42 MiB is available.
+  Below 26 MiB, pause starts until 32 MiB is available. Existing downloads
+  can finish. This limit does not delay reading a local cover, downloading
+  lyrics or fetching artwork requested by playback or playlist caching.
+  Only one cover downloader runs at a time across these paths. A verified
+  thumbnail also satisfies a queued request for the same track.
 
 ## Application memory
 
@@ -98,8 +106,13 @@ For the default Rust build, build both the launcher and `cloud-music`
 to apply the cover header checks on download and display. The dedicated
 art budget controls QML decoding independently of the audio reserve.
 The cached browser reuses seven complete row components even on the
-firmware's older Qt. Off-screen artwork can be unloaded without retiring
-the row. The fallback C build retains the older file checks and protocol.
+firmware's older Qt. Catalog pages occupy stable slots (three for the list,
+twelve for Wave). A hit updates a numeric recency stamp in place. An idle
+thumbnail poll reads visible rows only and cannot fetch additional catalog
+pages. A single health timeout freezes new admissions, while a second
+timeout, a dark screen or critical pressure unloads the images. Off-screen
+artwork can be unloaded without retiring the row. The fallback C build
+retains the older file checks and protocol.
 
 For FLAC, the player keeps at most 4096 seek points and bounds decoder heap
 allocations to 4 MiB plus 128 KiB. Larger optional tables use frame search

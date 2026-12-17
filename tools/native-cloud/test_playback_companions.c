@@ -4,8 +4,12 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef ZX300_RUST_LITE
+#include "rust-lite/policy.h"
+#endif
 #define NETEASE_KEEP_SONGS 1
 #define MEDIA_ART 1
+#define MEDIA_PLAY 1
 struct job {int pid;char arg[20];};
 static struct {
     bool active,art_ready,offline,offline_only,waiting,buffering,download_recovering;
@@ -25,7 +29,10 @@ static const char *nstr(const char *song,const char *key){assert(!strcmp(key,"id
 static int nint(const char *song,const char *key){assert(song&&!strcmp(key,"duration"));return duration;}
 static bool native_id(const char *id){return *id&&strlen(id)<=18&&strspn(id,"0123456789")==strlen(id);}
 static bool native_bluetooth(void){return false;}
-static bool media_writing(const char *id,int part){(void)id;(void)part;return media.pid!=0;}
+static bool media_waiting(const char *id,int part){(void)id;(void)part;return media.count!=0;}
+static bool media_offer(const char *id,unsigned owner){
+    assert(!strcmp(id,track)&&owner==MEDIA_PLAY);media.count++;return true;
+}
 static void native_line(const char *file,char *s,size_t n){(void)file;snprintf(s,n,"connected");}
 static void native_cancel(int *pid){*pid=0;}
 static bool native_job_start(int slot,const char *kind,const char *verb,const char *id,bool network){
@@ -84,6 +91,10 @@ int main(void){
     native.jobs[1].pid=0;native.art_ready=true;native_companion_tick();
     assert(native.jobs[3].pid&&!native.jobs[2].pid);
     native.jobs[3].pid=0;native_companion_tick();idle();
+    native.offline=true;native.art_ready=false;native.art_attempts=0;native.jobs[4].pid=11;
+    assert(!native_art_start()&&media.count==1&&!native.art_attempts);
+    native.jobs[4].pid=0;assert(!native_art_start()&&media.count==1);idle();
+    media.count=0;assert(native_art_start()&&native.art_attempts==1);
     puts("audio priority, serial metadata, sparse seeks and manual likes passed");
     return 0;
 }

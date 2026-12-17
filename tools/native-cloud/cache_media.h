@@ -13,7 +13,7 @@ static struct {
 static bool media_present(const char *id,unsigned part){
     return part==MEDIA_ART?media_cover(id):media_lyrics(id,NULL,0);
 }
-static bool media_writing(const char *id,unsigned part){
+static inline bool media_writing(const char *id,unsigned part){
     return media.pid&&media.part==part&&!strcmp(media.queue[0].id,id);
 }
 static bool media_waiting(const char *id,unsigned part){
@@ -66,6 +66,10 @@ static void media_stop(unsigned owners){
 static void media_notify(const char *id,unsigned part){
     bool current=media_current(id);
     if(part==MEDIA_ART){
+        /* A thumbnail may finish after the same song joined the playlist.
+         * Its one verified publication satisfies both owners. */
+        for(unsigned i=0;i<media.count;i++)
+            if(!strcmp(media.queue[i].id,id))media.queue[i].missing&=~MEDIA_ART;
         snprintf(native.thumb_id,sizeof(native.thumb_id),"%s",id);native.thumb_revision++;
         if(current&&!native.art_ready){
             native.art_ready=true;native.art_retry_at=0;native.art_revision++;
@@ -75,9 +79,10 @@ static void media_notify(const char *id,unsigned part){
     }
 }
 static bool media_foreground(const char *id,unsigned part){
-    const struct native_job *job=&native.jobs[part==MEDIA_ART?1:2];
-    return (job->pid&&!strcmp(job->arg,id))||
-           (part==MEDIA_ART&&native.jobs[4].pid&&!strcmp(native.jobs[4].arg,id));
+    /* Slot 4 may predate the media offer. Serialize across different IDs,
+     * too, without delaying a lyrics-only request for another song. */
+    if(part==MEDIA_ART)return native.jobs[1].pid||native.jobs[4].pid;
+    return native.jobs[2].pid&&!strcmp(native.jobs[2].arg,id);
 }
 /* One low-priority image transfer, even when a large catalog has no covers
  * yet. Do not let a previously accepted thumbnail stall a later audio read. */
@@ -88,6 +93,16 @@ static bool media_audio_busy(void){
 static bool media_thumbnail_busy(void){
     return native.jobs[4].pid||native.jobs[1].pid||native.jobs[2].pid||media.count||
            native.clearing||media_audio_busy()||native_memory_busy();
+}
+/* Called after media_thumbnail_busy has refreshed the shared sample. A
+ * local hit needs no downloader, and is never subject to this timer. */
+static inline bool media_thumbnail_deferred(void){
+#ifdef ZX300_RUST_LITE
+    return rust_thumb_delay==UINT32_MAX||
+           (native.thumb_started&&now()-native.thumb_started<rust_thumb_delay);
+#else
+    return false;
+#endif
 }
 static void media_tick(void){
     bool yield=media_audio_busy();

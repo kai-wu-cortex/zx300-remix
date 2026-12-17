@@ -197,6 +197,9 @@ Item {
   function drain(ready,limit){
    for(var i=0;i<limit;i++){
     wait(55);
+    var window=app.catalogWindow;
+    if(!reads.length&&window&&(app.catalogJob||window.partial||window.wanted.length))
+     tryVerify(function(){return reads.length>0||(!app.catalogJob&&!window.partial&&!window.wanted.length);},900);
     if(!reads.length)return;
     reply(ready);
    }
@@ -220,7 +223,8 @@ Item {
    begin(100000);var list=find("CloudResults");tryCompare(list,"count",100000);
    next(true,0);drain(true,1);compare(app.catalogRow(0).id,"1000");
    for(var i=1;i<8;i++){
-    list.positionViewAtIndex(i*8000,ListView.Beginning);wait(35);drain(true,3);
+    list.positionViewAtIndex(i*8000,ListView.Beginning);
+    tryVerify(function(){return reads.length>0;},900);drain(true,3);
     compare(app.catalogRow(i*8000).id,String(1000+i*8000));
     compare(list.currentIndex,-1);verify(!find("CloudTrackRow0"));
     verify(app.catalogWindow.pages.length<=3);
@@ -361,7 +365,7 @@ Item {
    compare(rowsAtPlay,0,"drop delegates before the playback worker allocates its buffers");
    verify(!readingAtPlay);verify(!find("CloudRowArt41"));
    compare(oldWindow.pages.length,0);compare(oldWindow.wanted.length,0);
-   compare(oldWindow.art,null);compare(oldWindow.partial,null);
+   compare(oldWindow.partial,null);
    app.consume({active:true,revision:1,queue:[],lyricRevision:42,lyrics:"[00:01][00:03.50]A\n[00:02]B",
       player:{offlineOnly:true,song:tracks(41,1,true)[0],catalog:"41",catalogTotal:211,catalogIndex:41},artState:"ready"});
    wait(250);
@@ -419,7 +423,7 @@ Item {
    next(true);app.requestRemoval(null);verify(!app.cachePrompt);app.exitCacheSelection();drain(true,2);
    compare(app.selectedCacheIds.length,0);verify(!app.catalogJob);
   }
-  function test_only_missing_visible_first_then_background(){
+  function test_only_missing_visible_art(){
    begin(22);tryVerify(function(){return reads.length===1;});
    var partial=tracks(0,8,false);partial[0].artLocal=true;
    reads.shift().finish(200,JSON.stringify({items:partial,offset:0,total:22}));
@@ -462,36 +466,62 @@ Item {
    app.selectingCache=true;app.toggleCacheId("1514");app.toggleCachePage();drain(true,19);compare(app.selectedCacheIds.length,500);verify(app.selectedCacheIds.indexOf("1514")>=0);
    verify(app.selectedPage);app.toggleCachePage();compare(app.selectedCacheIds.length,0);
   }
-  function test_offscreen_missing_cover_idle_repair(){
-   begin(15);next(true,0);
-   app.sessionData={active:true,network:"connected",player:{}};app.api="http://fixture/";
-   app.fetchVisibleArtwork();tryVerify(function(){return reads.length===1;});
-   var last=tracks(8,7,true);last[6].artLocal=false;reads.shift().finish(200,JSON.stringify({items:last,offset:8,total:15}));
-   app.fetchVisibleArtwork();compare(downloads.length,1);compare(downloads[0].arg,"1014");
-   app.fetchVisibleArtwork();compare(downloads.length,1);
-  }
-  function test_pressure_retires_background_art_in_flight(){
-   app.api="http://fixture/";begin(211);next(true,0);
+  function test_stationary_missing_covers_never_walk_the_catalog(){
+   app.api="http://fixture/";begin(211);next(false,0);
    app.sessionData={active:true,network:"connected",player:{}};
-   var list=find("CloudResults"),bank=app.catalogWindow;
-   app.fetchVisibleArtwork();tryVerify(function(){return reads.length===1;});
-   health={pressure:1};list.checkCoverHealth();
-   health={pressure:0};list.checkCoverHealth();
-   next(false,8);compare(bank.art,null,"discard an old response even after recovery");
-   app.fetchVisibleArtwork();next(true,8);verify(!!bank.art);
-   health={pressure:1};list.checkCoverHealth();compare(bank.art,null);
-   compare(app.rows.length,211);verify(find("CloudTrackRow0").enabled);
+   for(var n=0;n<300;n++)app.fetchVisibleArtwork();
+   wait(60);compare(reads.length,0,"idle art must not load another page");
+   verify(downloads.length>0&&downloads.length<=6);
+   for(var i=0;i<downloads.length;i++){
+    var tile=find("CloudRowArt"+(Number(downloads[i].arg)-1000));
+    verify(!!tile&&tile.visible,"off-screen cover requested");
+   }
+   var list=find("CloudResults");
+   app.sessionData={active:true,network:"disconnected",player:{}};
+   list.positionViewAtIndex(41,ListView.Beginning);
+   tryVerify(function(){return reads.length===1;});drain(false,4);
+   tryVerify(function(){return !!app.peekCatalogRow(41)&&find("CloudTrackRow41").enabled;});
+   app.sessionData={active:true,network:"connected",player:{}};
+   downloads=[];app.fetchVisibleArtwork();
+   compare(downloads.length,1,"settled row "+list.firstVisible+", moving="+list.moving+", reading="+app.catalogReading+", pressure="+list.artPressure);
+   compare(downloads[0].arg,"1041");
   }
-  function test_wave_stops_offscreen_repairs_on_pressure(){
+  function test_hot_catalog_hits_never_move_array_elements(){
+   begin(211);next(true,0);
+   app.catalogRow(8);next(true,8);app.catalogRow(16);next(true,16);
+   var bank=app.catalogWindow,pages=bank.pages;
+   var a=pages[0],b=pages[1],c=pages[2];
+   for(var n=0;n<10000;n++){
+    app.catalogRow(7,true);app.catalogRow(8,true);
+   }
+   verify(app.catalogRow(7,true).id==="1007");
+   verify(bank.pages===pages&&pages[0]===a&&pages[1]===b&&pages[2]===c);
+   compare(pages.length,3);compare(reads.length,0);
+   app.catalogRow(24);next(true,24);
+   verify(!!app.peekCatalogRow(7)&&!!app.peekCatalogRow(8));
+   compare(app.peekCatalogRow(16),null,"evict only the least recently used page");
+   compare(pages.length,3);
+  }
+  function test_repeated_viewport_requests_are_bounded(){
+   begin(211);next(true,0);
+   var list=find("CloudResults");list.positionViewAtIndex(39,ListView.Beginning);
+   tryVerify(function(){return reads.length===1;},900);drain(true,4);
+   var bank=app.catalogWindow,wanted=bank.wanted;
+   for(var n=0;n<500;n++)app.requestViewport();
+   verify(wanted===bank.wanted);compare(wanted.length,0);
+   compare(reads.length,0);verify(!!app.peekCatalogRow(41));
+   mouseClick(find("CloudTrackRow41"),230,50);
+   compare(body.index,41);compare(arg,"1041");compare(bank.pages.length,0);
+  }
+  function test_wave_does_not_scan_for_offscreen_repairs(){
    app.api="http://fixture/";begin(211);next(true,0);app.openFlow();drain(true,6);
    app.sessionData={active:true,network:"connected",player:{}};
    var w=find("WaveLibrary"),bank=app.catalogWindow;
    w.pressure=1;app.fetchVisibleArtwork();wait(45);compare(reads.length,0);
-   w.pressure=0;app.fetchVisibleArtwork();tryVerify(function(){return reads.length===1;});
-   w.screenOff=true;
-   reads.shift().finish(500,"");compare(bank.art,null);verify(!bank.failed);
-   w.screenOff=false;app.fetchVisibleArtwork();tryVerify(function(){return reads.length===1;});
-   next(true);verify(!!bank.art);w.pressure=1;compare(bank.art,null);
+   w.pressure=0;drain(true,4);
+   for(var n=0;n<80;n++)app.fetchVisibleArtwork();
+   wait(50);compare(reads.length,0);compare(downloads.length,0);verify(!bank.failed);
+   w.screenOff=true;app.fetchVisibleArtwork();compare(downloads.length,0);
   }
   function test_indexed_flow_limits_jackets_but_keeps_navigation(){
    app.api="http://fixture/";begin(211);next(true,0);app.openFlow();drain(true,6);
@@ -571,6 +601,23 @@ Item {
    verify(!a.cache&&!b.cache);
    app.thumbnailVersions={"1000":42};
    tryVerify(function(){return String(a.source).indexOf("v=42")!==-1;});
+  }
+  function test_timeout_does_not_force_repeated_decoding(){
+   app.api="http://fixture/";begin(211);next(true,0);
+   var list=find("CloudResults"),a=find("CloudRowArt0");
+   tryCompare(a,"status",Image.Ready);
+   holdHealth=true;list.checkCoverHealth();healthReads.shift()(0,"");
+   verify(list.healthStalled);compare(a.status,Image.Ready);
+   list.checkCoverHealth();healthReads.shift()(200,JSON.stringify(health));
+   verify(!list.healthStalled);compare(a.status,Image.Ready);
+   list.checkCoverHealth();healthReads.shift()(0,"");
+   list.checkCoverHealth();healthReads.shift()(0,"");
+   tryCompare(a,"status",Image.Null);
+   list.checkCoverHealth();healthReads.shift()(200,JSON.stringify(health));
+   tryCompare(a,"status",Image.Ready);
+   list.checkCoverHealth();healthReads.shift()(0,"");
+   list.checkCoverHealth();healthReads.shift()(200,JSON.stringify({pressure:0,dark:true}));
+   tryCompare(a,"status",Image.Null);
   }
   function test_indexed_pressure_and_screen_pause_art(){
    health={pressure:2};app.api="http://fixture/";begin(211);next(true,0);
