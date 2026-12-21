@@ -95,6 +95,7 @@ Item {
   id:app
   function poll(){}
   function art(id){return "";}
+  property var playCalls:[]
   property var fileCalls:[]
   property var closeCalls:[]
   property var closePayload:null
@@ -106,6 +107,7 @@ Item {
    notifyReleaseFailure:function(reason){bridge.notifyReleaseFailure(reason);}})
   property var outputCalls:[]
   function request(method,route,body,callback){
+   if(route==="action"&&body.command==="play")playCalls.push(body);
    if(route.indexOf("sony-file/")===0)fileCalls.push(callback);
    if(route.indexOf("sony-release/")===0)releases.push({method:method,path:route,done:callback});
    if(route==="analysis-sony")outputCalls.push(callback);
@@ -598,7 +600,30 @@ Item {
    app.closeCalls.shift()(200,JSON.stringify({active:false,player:{running:false},pcm4Open:false}));
    compare(app.guide,"A.mp3");verify(!app.visible);
   }
+  function test_stock_direct_click_stays_with_pcm4_by_default(){
+   app.fileCalls=[];app.closeCalls=[];app.playCalls=[];app.selection=null;
+   app.sonyHandoff=null;app.sonyDirectOffered=0;app.closing=false;
+   app.page="search";app.listing="search";
+   app.rows=[{id:"123",duration:90000,name:"A",artist:"Test"}];
+   app.playFlow(0);
+   compare(app.playCalls.length,1);compare(app.playCalls[0].queue[0].id,"123");
+   compare(app.playCalls[0].offline,false);compare(app.page,"player");
+   function state(running){return {active:true,network:"disconnected",queue:[],revision:1,
+    sonyWired:true,stockDirect:true,audioOutput:"wired",pcm4Open:running,
+    stockDecoded:running?"flac":"pending",stockRate:running?48000:0,sonyDirectTicket:running?901:0,
+    player:{song:{id:"123",name:"A",duration:90000},waiting:!running,paused:false,running:running}};}
+   app.consume(state(false));compare(app.fileCalls.length,0);
+   app.consume(state(true));app.consume(state(true));
+   compare(app.fileCalls.length,0,"normal selection must not request a Sony file");
+   compare(app.closeCalls.length,0);compare(app.selection,null);compare(app.sonyHandoff,null);
+   verify(app.visible&&!app.closing&&app.player.running&&app.sessionData.pcm4Open);
+   verify(app.outputOptions[0].hint.indexOf("整首")>=0);
+   verify(app.outputOptions[1].hint.indexOf("边下边播")<0);
+  }
   function test_stock_direct_auto_handoff_polls_then_dispatches(){
+   var originalAuto=app.sonyAutomaticHandoff;
+   app.sonyAutomaticHandoff=true;
+   try {
    app.fileCalls=[];app.selection=null;app.sonyHandoff=null;app.sonyDirectOffered=0;
    var state={active:true,network:"connected",queue:[],revision:0,sonyWired:true,stockDirect:true,
     audioOutput:"wired",pcm4Open:true,stockDecoded:"flac",stockRate:48000,sonyDirectTicket:901,
@@ -609,6 +634,7 @@ Item {
    app.fileCalls.shift()(200,JSON.stringify({name:"A.flac",codec:"FLAC",rate:48000}));
    verify(!!app.selection);compare(app.selection.ticket,901);verify(app.locatingSong);
    app.sonyHandoff=null;app.sonyDirectOffered=0;
+   } finally { app.sonyAutomaticHandoff=originalAuto; }
   }
   function test_sony_handoff_waits_for_complete_file_and_rejects_late_reply(){
    app.fileCalls=[];

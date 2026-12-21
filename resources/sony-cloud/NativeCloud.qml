@@ -138,7 +138,7 @@ Rectangle {
     "自带解码 · "+sessionData.stockDecoded.toUpperCase()+(stockRateText?" · "+stockRateText:"")+
     (sessionData.pcm4Open===true?" · PCM4 已打开":""):
     "正在确认原厂解码…"
- property var outputOptions:[{mode:"wired",name:"3.5 mm 有线",hint:stockDirect?"原厂解码 · 边下边播":sonyManaged?"整首缓存 · 返回 Sony 播放":"连接耳机即可播放"},{mode:"balanced",name:"4.4 mm 平衡",hint:stockDirect?"原厂解码 · 边下边播":sonyManaged?"整首缓存 · 返回 Sony 播放":"独立音量 · 支持在线播放"},{mode:"bluetooth",name:"Sony 蓝牙耳机",hint:"原厂配对 · 仅播放缓存"}].concat(sessionData.panAudioAvailable?[{mode:"pan-bluetooth",name:"热点 + 蓝牙耳机",hint:"实验 · 支持在线播放"}]:[])
+ property var outputOptions:[{mode:"wired",name:"3.5 mm 有线",hint:stockDirect?"固件解码 · 整首就绪后播放":sonyManaged?"整首缓存 · 返回 Sony 播放":"连接耳机即可播放"},{mode:"balanced",name:"4.4 mm 平衡",hint:stockDirect?"固件解码 · 整首就绪后播放":sonyManaged?"整首缓存 · 返回 Sony 播放":"独立音量 · 支持在线播放"},{mode:"bluetooth",name:"Sony 蓝牙耳机",hint:"原厂配对 · 仅播放缓存"}].concat(sessionData.panAudioAvailable?[{mode:"pan-bluetooth",name:"热点 + 蓝牙耳机",hint:"实验 · 支持在线播放"}]:[])
  function outputMode(mode){return mode==="bluetooth"?"sony-bluetooth":mode;}
  property string requestedQuality: ""
  function showToast(text){outputToast=text;outputToastTimer.restart();}
@@ -2789,8 +2789,11 @@ Rectangle {
  // is momentarily hidden during a native page animation.
  readonly property string sonyAutoTarget:song.id?String(song.id):""
  onSonyTargetChanged:if(!closing)sonyHandoff=null
+ // Automatic full-file handoff is an opt-in experiment. Ordinary clicks
+ // stay with the owned decoder/PCM4; the explicit menu action is unchanged.
+ property bool sonyAutomaticHandoff:false
  function offerSony(){
-  var automatic=stockDirect&&directWired&&directTicket>0&&sessionData.active&&
+  var automatic=sonyAutomaticHandoff&&stockDirect&&directWired&&directTicket>0&&sessionData.active&&
     sessionData.pcm4Open===true&&(sessionData.audioOutput==="wired"||sessionData.audioOutput==="balanced")&&
     player&&player.running&&!player.waiting&&!player.paused;
   if(automatic){

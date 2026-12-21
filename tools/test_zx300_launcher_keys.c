@@ -46,20 +46,27 @@ static void held(int key){state[key/8]|=1u<<(key%8);}
 int main(void)
 {
     assert(route(true,EV_KEY,28,1)==ZX_KEY_SKIP);
-    assert(route(false,EV_KEY,115,1)==ZX_KEY_SHORTCUT);
+    /* Inactive cloud never intercepts Sony keys or launches a removed app. */
+    assert(route(false,EV_KEY,115,1)==ZX_KEY_SKIP);
+    assert(route(false,EV_KEY,KEY_POWER,1)==ZX_KEY_SKIP);
+    assert(route(true,EV_SYN,SYN_REPORT,0)==ZX_KEY_SKIP);
     queued=2;read_error=EINTR;held(28);held(35);
     assert(launcher_keys_grab(&keys,7,true,&hold,down));
     assert(!queued&&grabbed&&keys.grabbed&&hold&&down[28]&&down[35]);
     assert(route(true,EV_KEY,28,0)==ZX_KEY_CLOUD);
     assert(route(false,EV_KEY,28,1)==ZX_KEY_SKIP);
-    keys.shortcut.pending=true;
-    assert(route(true,EV_SYN,SYN_DROPPED,0)==ZX_KEY_SKIP&&!keys.shortcut.pending);
+    assert(!keys.dropped);
+    assert(route(true,EV_SYN,SYN_DROPPED,0)==ZX_KEY_SKIP&&keys.dropped);
     assert(route(true,EV_KEY,28,1)==ZX_KEY_SKIP);
     assert(route(true,EV_KEY,105,1)==ZX_KEY_SKIP);
     assert(route(true,EV_SYN,SYN_REPORT,0)==ZX_KEY_RESYNC);
     memset(state,0,sizeof(state));held(115);queued=2;
     assert(launcher_keys_sync(&keys,7,&hold,down));
     assert(!queued&&!hold&&!down[28]&&down[115]&&!keys.dropped);
+    assert(route(true,EV_KEY,KEY_POWER,0)==ZX_KEY_SKIP);
+    assert(route(true,EV_KEY,KEY_POWER,2)==ZX_KEY_SKIP);
+    assert(route(false,EV_KEY,115,1)==ZX_KEY_SKIP);
+    assert(route(false,EV_KEY,KEY_POWER,1)==ZX_KEY_SKIP);
     assert(route(true,EV_KEY,KEY_POWER,1)==ZX_KEY_HANDOFF);
     keys.passing_power=true;keys.grabbed=false;grabbed=0;
     assert(route(true,EV_KEY,28,1)==ZX_KEY_SKIP);
@@ -74,7 +81,10 @@ int main(void)
     assert(launcher_keys_sync(&keys,7,&hold,down)&&!keys.passing_power);
     assert(launcher_keys_grab(&keys,7,true,&hold,down));
     assert(launcher_keys_grab(&keys,7,false,&hold,down));
-    assert(!grabbed&&keys.shortcut.up&&!keys.shortcut.step&&!keys.shortcut.pending);
+    assert(!grabbed&&!keys.grabbed&&!keys.passing_power&&!keys.dropped);
+    assert(down[115]&&!hold);
+    assert(route(false,EV_KEY,115,1)==ZX_KEY_SKIP);
+    assert(route(true,EV_KEY,115,1)==ZX_KEY_SKIP);
 
     grab_error=1;assert(!launcher_keys_grab(&keys,7,true,&hold,down)&&!keys.grabbed);
     grab_error=0;state_error=1;
