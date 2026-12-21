@@ -1,5 +1,7 @@
 """Host-only integrity regressions; no device, network or firmware operations."""
 import io
+import difflib
+import hashlib
 import json
 from pathlib import Path
 import tarfile
@@ -27,6 +29,53 @@ class FixedBuildInputs(unittest.TestCase):
             b.apply_exact_patch({name: b'old\n'}, patch)
         with self.assertRaises(ValueError):
             b.apply_exact_patch({}, patch.replace(name.encode(), (b.ARM + '../escape.h').encode()))
+
+    def test_freetype_correction_keeps_archive_and_modified_header_bound(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            name = b.FT_CONFIG_PATH
+            header = root / name
+            header.parent.mkdir(parents=True)
+            original = b'keep\nold\n'
+            corrected = b'keep\nnew\n'
+            patch = ''.join(difflib.unified_diff(original.decode().splitlines(True),
+                corrected.decode().splitlines(True), fromfile='a/' + name, tofile='b/' + name)).encode()
+            patch_file = root / 'fix.patch'
+            patch_file.write_bytes(patch)
+            digest = lambda value: hashlib.sha256(value).hexdigest()
+            spec = dict(path=name, before_sha256=digest(original),
+                        after_sha256=digest(corrected), patch_sha256=digest(patch))
+            key = str(header.resolve())
+            header.write_bytes(original)
+            expected = {key: spec['before_sha256']}
+            self.assertEqual(b.apply_freetype_cc_patch(root, expected, patch_file, spec), spec)
+            self.assertEqual(header.read_bytes(), corrected)
+            self.assertEqual(expected, {key: spec['after_sha256']})
+            # A second application must not normalize or accept modified inputs.
+            with self.assertRaises(ValueError):
+                b.apply_freetype_cc_patch(root, expected, patch_file, spec)
+            for bad in ('provenance', 'header', 'patch', 'after', 'path'):
+                header.write_bytes(original)
+                patch_file.write_bytes(patch)
+                expected = {key: spec['before_sha256']}
+                changed = dict(spec)
+                if bad == 'provenance': expected[key] = '0' * 64
+                if bad == 'header': header.write_bytes(b'changed\n')
+                if bad == 'patch': patch_file.write_bytes(patch + b'extra\n')
+                if bad == 'after': changed['after_sha256'] = '0' * 64
+                if bad == 'path': changed['path'] = '../escape.h'
+                with self.assertRaises(ValueError, msg=bad):
+                    b.apply_freetype_cc_patch(root, expected, patch_file, changed)
+
+    def test_qt_patch_cannot_expand_wampy_default_path_allowlist(self):
+        name = b.FT_CONFIG_PATH
+        patch = ('--- a/' + name + '\n+++ b/' + name + '\n@@ -1 +1 @@\n-old\n+new\n').encode()
+        with self.assertRaises(ValueError):
+            b.apply_exact_patch({name: b'old\n'}, patch)
+        self.assertEqual(b.apply_exact_patch({name: b'old\n'}, patch,
+                         allowed_paths={name}), {name: b'new\n'})
+        with self.assertRaises(ValueError):
+            b.apply_exact_patch({name: b'old\n'}, patch, allowed_paths={b.ARM + 'a.cpp'})
 
     def test_changed_file_fails_pinned_hash(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -132,6 +181,8 @@ class FixedBuildInputs(unittest.TestCase):
     def test_policy_patch_hash_and_input_shapes(self):
         policy = json.loads((b.POLICY_DIR / 'sources.json').read_text())
         self.assertEqual(b.sha(b.POLICY_DIR / 'owner-thread.patch'), policy['patch_sha256'])
+        self.assertEqual(b.sha(b.POLICY_DIR / 'freetype-arm-cc.patch'), policy['qt_freetype_cc']['patch_sha256'])
+        self.assertEqual(policy['qt_freetype_cc']['path'], b.FT_CONFIG_PATH)
         self.assertEqual(len(policy['wampy_commit']), 40)
         self.assertEqual(set(policy['runtime_sha256']), {'libQt5Core.so.5', 'libQt5Gui.so.5',
             'libQt5Quick.so.5', 'libQt5Qml.so.5', 'libQt5Network.so.5', 'libMali_linux.so'})

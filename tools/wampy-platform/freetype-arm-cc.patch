@@ -1,0 +1,12 @@
+--- a/qtbase/src/3rdparty/freetype/include/freetype/config/ftconfig.h
++++ b/qtbase/src/3rdparty/freetype/include/freetype/config/ftconfig.h
+@@ -357,7 +357,8 @@
+       "mov    %0, %1, lsr #16\n\t"  /* %0  = %1 >> 16 */
+       "orr    %0, %2, lsl #16\n\t"  /* %0 |= %2 << 16 */
+       : "=r"(a), "=&r"(t2), "=&r"(t)
+-      : "r"(a), "r"(b) );
++      : "r"(a), "r"(b)
++      : "cc" );
+     return a;
+   }
+ 

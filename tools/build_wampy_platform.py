@@ -60,7 +60,7 @@ def git_blob(data):
     return hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest()
 
 
-def apply_exact_patch(original, patch):
+def apply_exact_patch(original, patch, *, allowed_paths=None):
     """Apply unified text hunks without fuzz, offsets, or filesystem effects."""
     result = dict(original)
     lines = patch.decode('utf-8').splitlines(True)
@@ -72,8 +72,9 @@ def apply_exact_patch(original, patch):
         at += 1
         need(at < len(lines) and lines[at].startswith('+++ b/'), 'Unexpected patch target')
         name = lines[at][6:].rstrip('\r\n')
-        need(name.startswith(ARM) and '/' not in name[len(ARM):] and name not in changed,
-             'Unexpected patch path')
+        allowed = (name.startswith(ARM) and '/' not in name[len(ARM):]
+                   if allowed_paths is None else name in allowed_paths)
+        need(allowed and name not in changed, 'Unexpected patch path')
         changed.add(name)
         need(old == 'a/' + name or (old == '/dev/null' and name not in result), 'Patch source mismatch')
         src = result.get(name, b'').decode('utf-8').splitlines(True)
@@ -109,6 +110,27 @@ def apply_exact_patch(original, patch):
         out.extend(src[pos:])
         result[name] = ''.join(out).encode('utf-8')
     return result
+
+
+FT_CONFIG_PATH = 'qtbase/src/3rdparty/freetype/include/freetype/config/ftconfig.h'
+
+
+def apply_freetype_cc_patch(qt, expected, patch_file, spec):
+    """One reviewed source correction; preserve the pinned upstream archive."""
+    need(set(spec) == {'path', 'before_sha256', 'after_sha256', 'patch_sha256'} and
+         spec['path'] == FT_CONFIG_PATH, 'Unexpected FreeType patch policy')
+    path = plain(qt / FT_CONFIG_PATH)
+    need(expected.get(str(path)) == spec['before_sha256'], 'FreeType archive provenance differs')
+    verify(path, spec['before_sha256'])
+    verify(patch_file, spec['patch_sha256'])
+    corrected = apply_exact_patch({FT_CONFIG_PATH: path.read_bytes()},
+                                  patch_file.read_bytes(), allowed_paths={FT_CONFIG_PATH})
+    need(set(corrected) == {FT_CONFIG_PATH}, 'Unexpected FreeType patch output')
+    data = corrected[FT_CONFIG_PATH]
+    need(hashlib.sha256(data).hexdigest() == spec['after_sha256'], 'FreeType correction differs')
+    path.write_bytes(data)
+    expected[str(path)] = spec['after_sha256']
+    return dict(spec)
 
 
 def extract_sources(archive_path, output, kind):
@@ -375,13 +397,14 @@ def build(args):
     policy = json.loads(policy_file.read_text(encoding='utf-8'))
     need(policy['schema'] == 'WAMPY-PLATFORM-SOURCES1', 'Unknown fixed source policy')
     patch_file = verify(POLICY_DIR / 'owner-thread.patch', policy['patch_sha256'])
+    ft_patch = verify(POLICY_DIR / 'freetype-arm-cc.patch', policy['qt_freetype_cc']['patch_sha256'])
     repo = args.source_repository.resolve()
     def git(*words):
         return subprocess.check_output(['git', '-C', str(repo), *words]).decode().strip()
     commit, source_tree = git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
     need(re.fullmatch('[0-9a-f]{40}', commit) and re.fullmatch('[0-9a-f]{40}', source_tree), 'Unknown source identity')
     lifecycle = plain(POLICY_DIR / 'dso_lifecycle.c')
-    source_files = [Path(__file__).resolve(), policy_file, patch_file, lifecycle]
+    source_files = [Path(__file__).resolve(), policy_file, patch_file, ft_patch, lifecycle]
     for p in source_files:
         rel = p.relative_to(repo).as_posix()
         published = subprocess.check_output(['git', '-C', str(repo), 'show', commit + ':' + rel])
@@ -418,6 +441,8 @@ def build(args):
     qt = out / 'qt-source'
     pb = out / 'protobuf-source'
     qt_expected = extract_sources(qt_archive, qt, 'qt')
+    ft_correction = apply_freetype_cc_patch(qt, qt_expected, ft_patch, policy['qt_freetype_cc'])
+    write_json(out / 'qt-patches.json', {'freetype_arm_cc': ft_correction})
     pb_expected = extract_sources(pb_archive, pb, 'protobuf')
     pb_units = protobuf_units(pb)
     qtbase, qtdecl = qt / 'qtbase', qt / 'qtdeclarative'

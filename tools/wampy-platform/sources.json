@@ -55,5 +55,11 @@
     "libMali_linux.so": "cbef162e52586057674bcaf1048e09912a7be023ee40826fa7a1fcf25fe33722",
     "libQt5Network.so.5": "c4317be8e6fff20dd73035d7b697ecb38f1a631e3ec82a874903f2d6f5bc1d59"
   },
-  "zig_archive_sha256": "554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c"
+  "zig_archive_sha256": "554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c",
+  "qt_freetype_cc": {
+    "path": "qtbase/src/3rdparty/freetype/include/freetype/config/ftconfig.h",
+    "before_sha256": "576a8bb53ee470977056321c9b2551903329defffa8971cf2a67dea6c1c426a0",
+    "after_sha256": "3afb78c134d491c812e09fa451e0840b8bc990cda47000a9440af575fbf7b93d",
+    "patch_sha256": "60ce1445f802907e70e799b247cfa9686945fb29018c75e741dd13d9756401cd"
+  }
 }
