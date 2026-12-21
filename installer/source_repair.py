@@ -110,6 +110,13 @@ def _first_records(raw):
     return [line.split('|') for line in first.splitlines() if line.startswith(('FILE|','BACKUP|','TRANSACTION|'))]
 
 
+def _observed_hash_guard(u,path,digest):
+    """Only for authenticated late-boot evidence; allow literal package '+'."""
+    observation.safe_path(path)
+    observation.need('..' not in path,'Unsafe observed hash path')
+    return 'test "$($B sha256sum '+path+' | $B cut -d " " -f1)" = '+u.token(digest)
+
+
 def live_guards(u,work,previous,meta):
     """Extra read-only checks inserted inside the existing engine's locks."""
     validate(u,work,previous,meta)
@@ -124,7 +131,7 @@ def live_guards(u,work,previous,meta):
         observation.safe_path(path);u.token(digest)
         observation.need(re.fullmatch(r'[0-9]+:[0-7]+:0:[0-9]+:1',stat),'Invalid bound repair metadata')
         lines += ['test -f '+path,'test ! -L '+path,
-            'test "$($B stat -c %s:%a:%u:%g:%h '+path+')" = '+stat,u.hash_guard(path,digest),
+            'test "$($B stat -c %s:%a:%u:%g:%h '+path+')" = '+stat,_observed_hash_guard(u,path,digest),
             'test "$($B stat -c %s:%a:%u:%g:%h '+path+')" = '+stat]
     return '\n'.join(lines)
 
