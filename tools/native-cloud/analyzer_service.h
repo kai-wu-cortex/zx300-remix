@@ -180,23 +180,31 @@ static int az_cpu(void){
 }
 /* Small authenticated health response is also usable in Sony-only mode.
  * Older kernels lack MemAvailable. Exclude shared pages from file cache. */
-static long az_available(FILE *fp){
-    char line[144];long avail=-1,free_k=-1,file=0,shared=0,inactive=-1,dirty=0,writeback=0;
+static long az_memory(FILE *fp,long *swap_total,long *swap_used){
+    char line[144];long avail=-1,free_k=-1,file=0,shared=0,inactive=-1,dirty=0,writeback=0,total=-1,left=-1;
     while(fgets(line,sizeof(line),fp)){
-        if(sscanf(line,"MemAvailable: %ld",&avail)==1)break;
+        if(sscanf(line,"MemAvailable: %ld",&avail)==1)continue;
         if(sscanf(line,"MemFree: %ld",&free_k)==1)continue;
         if(sscanf(line,"Cached: %ld",&file)==1)continue;
         if(sscanf(line,"Inactive(file): %ld",&inactive)==1)continue;
         if(sscanf(line,"Dirty: %ld",&dirty)==1)continue;
         if(sscanf(line,"Writeback: %ld",&writeback)==1)continue;
+        if(sscanf(line,"SwapTotal: %ld",&total)==1)continue;
+        if(sscanf(line,"SwapFree: %ld",&left)==1)continue;
         (void)sscanf(line,"Shmem: %ld",&shared);
     }
+    /* Report only observed swap, never reserved capacity or an activation
+     * request. Swap is not added to the physical-memory admission budget. */
+    bool valid=total>=0&&left>=0&&left<=total;
+    if(swap_total)*swap_total=valid?total:-1;
+    if(swap_used)*swap_used=valid?total-left:-1;
     if(avail>=0||free_k<0)return avail;
     /* MT8590: don't count active mappings or dirty pages as spare RAM. */
     if(inactive>=0&&inactive<file)file=inactive;
     long clean=file-shared-dirty-writeback;
     return free_k+(clean>0?clean*3/4:0);
 }
+static inline long az_available(FILE *fp){return az_memory(fp,NULL,NULL);}
 static int az_pressure(int prior,long kb){
     if(kb<0)return prior;
     if(kb<(prior==2?32:22)*1024)return 2;
@@ -204,15 +212,45 @@ static int az_pressure(int prior,long kb){
 }
 static char *az_health(void){
     static int mode;
+    long available=-1,swap_total=-1,swap_used=-1;
     FILE *fp=fopen("/proc/meminfo","r");
-    if(fp){mode=az_pressure(mode,az_available(fp));fclose(fp);}
+    if(fp){available=az_memory(fp,&swap_total,&swap_used);fclose(fp);mode=az_pressure(mode,available);}
     az_dark=az_screen_off();az_critical=mode==2;
-    char reply[80];
-    snprintf(reply,sizeof(reply),"{\"pressure\":%d,\"cpu\":%d%s}",mode,az_cpu(),az_dark?",\"dark\":true":"");
+#if defined(ZX300_RUST_LITE) && defined(ZX_SONY_UI_PID)
+    static uint32_t prior;
+    unsigned rss=0;
+    if(ZX_SONY_UI_PID>1){
+        char path[64],line[96];
+        snprintf(path,sizeof(path),"/proc/%d/status",(int)ZX_SONY_UI_PID);
+        FILE *s=fopen(path,"r");
+        if(s){
+            while(fgets(line,sizeof(line),s))if(sscanf(line,"VmRSS: %u",&rss)==1)break;
+            fclose(s);
+        }
+    }
+    struct zx_cover_budget b=zx_cover_budget(available,rss,prior);
+    prior=b.level;
+    char reply[320];
+    snprintf(reply,sizeof(reply),"{\"pressure\":%d,\"cpu\":%d%s,\"artPressure\":%u,\"flowRadius\":%u,"
+             "\"rowPixels\":%u,\"playerPixels\":%u,\"spacingMs\":%u,"
+             "\"memKiB\":%ld,\"swapKiB\":%ld,\"usedKiB\":%ld}",
+             mode,az_cpu(),az_dark?",\"dark\":true":"",b.level,b.radius,b.row_px,b.player_px,b.spacing_ms,
+             available,swap_total,swap_used);
+#else
+    char reply[192];
+    snprintf(reply,sizeof(reply),"{\"pressure\":%d,\"cpu\":%d%s,\"memKiB\":%ld,\"swapKiB\":%ld,\"usedKiB\":%ld}",
+             mode,az_cpu(),az_dark?",\"dark\":true":"",available,swap_total,swap_used);
+#endif
     return strdup(reply);
 }
 /* No per-bin cJSON nodes. Only bounded internally generated integers. */
 static void az_array(cJSON *j,const char *key,const int *values,unsigned count){
+#ifdef ZX300_RUST_LITE
+    /* One call per complete row. Both endpoints use signed 32-bit samples;
+     * a missing or invalid row must never publish the partially written JSON. */
+    char raw[AZ_TRACE*2*5+2]={0};
+    if(!zx_spectrum_array(raw,sizeof(raw),values,count))return;
+#else
     char raw[AZ_TRACE*2*6+2];size_t used=1;raw[0]='[';
     for(unsigned i=0;i<count;i++){
         int n=snprintf(raw+used,sizeof(raw)-used,"%s%d",i?",":"",values[i]);
@@ -220,15 +258,25 @@ static void az_array(cJSON *j,const char *key,const int *values,unsigned count){
         used+=(size_t)n;
     }
     raw[used++]=']';raw[used]=0;
+#endif
     cJSON_AddRawToObject(j,key,raw);
 }
 enum az_view {AZ_ALL,AZ_SPECTRUM,AZ_STEREO,AZ_SIGNAL};
+static char *az_idle_report(const char *reason,bool gap){
+    char text[96];
+    snprintf(text,sizeof(text),"{\"live\":false,\"reason\":\"%s\"%s}",reason,gap?",\"gap\":true":"");
+    return strdup(text);
+}
 static char *az_view_report(enum az_view page){
+    if(native.active&&native.paused){az_expire();return az_idle_report("paused",true);}
     if(!native.active||az_fd<0||native.player<=0||native.waiting||
-       (native.session.pending&(1u<<PB_SEEK))){az_expire();return strdup("{\"live\":false}");}
+       (native.session.pending&(1u<<PB_SEEK))){
+        az_expire();return az_idle_report(!native.active?"inactive":native.waiting?"buffering":
+            (native.session.pending&(1u<<PB_SEEK))?"seeking":"source",false);
+    }
     bool lite=az_dark||az_critical;
-    if(native.paused||native.buffering){az_expire();return strdup("{\"live\":false,\"gap\":true}");}
-    if(lite&&page!=AZ_SPECTRUM)return strdup("{\"live\":false,\"gap\":true}");
+    if(native.buffering){az_expire();return az_idle_report("buffering",true);}
+    if(lite&&page!=AZ_SPECTRUM)return az_idle_report(az_dark?"screen-off":"memory",true);
     az_drain();uint64_t t=now();
     if(!az_until){
         /* Discard datagrams left at lease expiry before requesting a fresh window. */
@@ -238,7 +286,7 @@ static char *az_view_report(enum az_view page){
     }
     az_until=t+550;
     (void)send(az_fd,&az_until,sizeof(az_until),MSG_DONTWAIT|MSG_NOSIGNAL);
-    if(!az_seen||az_seen>t||t-az_seen>az_window()||az.filled<AZ_N)return strdup("{\"live\":false,\"gap\":true}");
+    if(!az_seen||az_seen>t||t-az_seen>az_window()||az.filled<AZ_N)return az_idle_report("signal",true);
     if(az_q.dirty&&(!az_render||t-az_render>=(lite?100u:40u))){
         if(lite){az_fft(&az,0,1);az_fft(&az,1,1);}
         else az_snapshot(&az);
@@ -259,9 +307,25 @@ static char *az_view_report(enum az_view page){
     if(az_last.kbps)cJSON_AddNumberToObject(j,"kbps",az_last.kbps);
     if(page==AZ_ALL||page==AZ_SIGNAL){
         int cpu=az_cpu();if(cpu>=0&&cpu<=100)cJSON_AddNumberToObject(j,"cpu",cpu);
+        cJSON_AddBoolToObject(j,"offline",native.offline);
+        cJSON_AddBoolToObject(j,"pcm4",native.pcm4_open&&!native.pcm4_stalled&&!native.jack_lost);
+        const char *decoder="software";
+#ifdef ZX_STOCK_DIRECT
+        if(native.stock_wired){
+            const char *codec=native_stock_label(native_output(),nstr(native_song(),"id"));
+            decoder=(!strcmp(codec,az_last.flac?"flac":"mp3")&&native.stock_rate==az.rate)
+                    ?"sony-library":"unknown";
+        }
+#endif
+        cJSON_AddStringToObject(j,"decoder",decoder);
+        if(!native.offline&&native.lead_at&&t>=native.lead_at&&t-native.lead_at<=1000&&
+           native.total&&native.lead_bytes<=native.total){
+            cJSON_AddNumberToObject(j,"leadBytes",native.lead_bytes);
+            if(az_last.kbps)cJSON_AddNumberToObject(j,"buffer",native.lead_bytes*0.008/az_last.kbps);
+        }
     }
     if(!native_wireless_audio())cJSON_AddNumberToObject(j,"drops",az_last.drops);
-    if(!native.offline&&native.total&&native.received<=native.total){
+    if(page!=AZ_SIGNAL&&!cJSON_GetObjectItem(j,"buffer")&&!native.offline&&native.total&&native.received<=native.total){
         int duration=nint(native_song(),"duration");
         if(duration>0){
             double ahead=(double)duration*native.received/native.total-native.elapsed;
@@ -269,9 +333,11 @@ static char *az_view_report(enum az_view page){
         }
     }
     for(int c=0;c<2;c++){
-        int bars[AZ_BANDS];
-        for(int i=0;i<AZ_BANDS;i++)bars[i]=(int)roundf(az.bands[c][i]);
-        if(page==AZ_ALL||page==AZ_SPECTRUM)az_array(j,c?"right":"left",bars,AZ_BANDS);
+        if(page==AZ_ALL||page==AZ_SPECTRUM){
+            int bars[AZ_BANDS];
+            for(int i=0;i<AZ_BANDS;i++)bars[i]=(int)roundf(az.bands[c][i]);
+            az_array(j,c?"right":"left",bars,AZ_BANDS);
+        }
         cJSON_AddNumberToObject(j,c?"rdb":"ldb",az.level[c]);
     }
     if(page==AZ_ALL||page==AZ_STEREO){

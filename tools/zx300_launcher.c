@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * Local volume-key launcher. Loopback-only, per-boot capability for a fixed Sony desktop action. Own icx_key only while the cloud UI is active.
+ * Sony UI and streaming launcher. Loopback-only, per-boot capability for a fixed Sony desktop action. Own icx_key only while the cloud UI is active.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -22,7 +22,7 @@
 #include "zx300_launcher_keys.h"
 #include "zx300_model.h"
 /* Lab probes only. Sony 2.02 has faulted inside zram_slot_free_notify
- * during normal UI startup. Do not initialize swap in production builds. */
+ * during normal UI startup. Never start zram in production builds. */
 #ifdef ZX300_LAB_ZRAM
 #include "native-cloud/zram_boot.h"
 #endif
@@ -50,22 +50,6 @@ static int keyboard(void)
     }
     return -1;
 }
-static bool return_to_sony(void)
-{
-    /* The supervisor validates this launch's PIDs before resuming Sony. */
-    FILE *f = fopen("/tmp/zx300-launch-supervisor.pid", "r");
-    long pid = 0;
-    if (f) { if (fscanf(f, "%ld", &pid) != 1) pid = 0; fclose(f); }
-    if (pid > 1) {
-        char path[64], cmd[256] = {0};
-        snprintf(path, sizeof(path), "/proc/%ld/cmdline", pid);
-        int fd = open(path, O_RDONLY);
-        if (fd >= 0) { ssize_t n = read(fd, cmd, sizeof(cmd)-1); if (n < 0) cmd[0] = 0; close(fd); }
-        if (!strcmp(cmd, BASE "/supervisor")) return kill((pid_t)pid, SIGTERM) == 0;
-    }
-    return false;
-}
-
 static char cloud_prefix[80];
 static int cloud_listener(void)
 {
@@ -100,7 +84,7 @@ static pid_t sony_pid(void)
     }
     closedir(d);return result;
 }
-static bool audio_idle(void)
+static bool audio_idle_checked(bool require_wired_ports)
 {
     /* Native A2DP bypasses ALSA. A connected PCM socket means Sony is busy. */
     FILE *bt=fopen("/proc/net/unix","r");if(!bt)return false;
@@ -113,19 +97,135 @@ static bool audio_idle(void)
     bool found=false;
     for(int i=0;i<8;i++) {
         char path[96],line[48];snprintf(path,sizeof(path),"/proc/asound/card0/pcm%dp/sub0/status",i);
-        FILE *f=fopen(path,"r");if(!f)continue;
+        FILE *f=fopen(path,"r");if(!f){
+            if(require_wired_ports&&i<6)return false;
+            continue;
+        }
         found=true;bool closed=fgets(line,sizeof(line),f)&&!strcmp(line,"closed\n");fclose(f);
         if(!closed)return false;
     }
     return found;
 }
+static bool audio_idle(void){return audio_idle_checked(false);}
 #define ZX_ANALYZER
+#ifdef ZX300_RUST_LITE
+/* Reuse the existing UI identity check. Never enumerate /proc on an art request. */
+static pid_t sony_ui_pid;
+#define ZX_SONY_UI_PID sony_ui_pid
+static bool sony_keys_released;
+#define ZX_SONY_KEYS_RELEASED sony_keys_released
+#endif
 #include "native-cloud/analyzer_link.h"
+#ifdef ZX_SONY_CATALOG_LAB
+static bool online_busy(void);
+static bool online_begin(int progress);
+static void online_tick(void);
+static bool online_cancel(void);
+static bool online_grant_safe(void);
+static bool online_cacheable(void);
+static bool online_prefetch_position(unsigned *position,int *duration);
+#endif
+static bool cloud_owns_keys(bool active){
+#ifdef ZX_SONY_CATALOG_LAB
+    return active&&!online_busy();
+#else
+    return active;
+#endif
+}
 #include "native-cloud/service.h"
+#ifdef ZX_STOCK_DIRECT
+#include <sound/asound.h>
+#include "native-cloud/output_policy.h"
+/* The saved routing preference survives unplugging. Only read the mixer,
+ * before closing the player and again after release. Sony owns its volume. */
+static int sony_jack_enum(int fd,const char *name){
+    struct snd_ctl_elem_value v={0};
+    v.id.iface=SNDRV_CTL_ELEM_IFACE_MIXER;
+    snprintf((char *)v.id.name,sizeof(v.id.name),"%s",name);
+    if(ioctl(fd,SNDRV_CTL_IOCTL_ELEM_READ,&v)<0)return -1;
+    return (int)v.value.enumerated.item[0];
+}
+static int sony_jack_snapshot(bool *balanced){
+    int fd=open("/dev/snd/controlC0",O_RDONLY|O_NONBLOCK|O_CLOEXEC);
+    if(fd<0)return 0;
+    int se=sony_jack_enum(fd,"jack status se"),btl=sony_jack_enum(fd,"jack status btl");
+    close(fd);
+    if(output_jack_ok(false,se,btl)){*balanced=false;return se;}
+    if(output_jack_ok(true,se,btl)){*balanced=true;return btl;}
+    return 0;
+}
+static int sony_jack_kind(bool balanced){
+    bool actual=false;
+    int kind=sony_jack_snapshot(&actual);
+    return actual==balanced?kind:0;
+}
+#define ZX_ANALYZER_JACK 1
+#endif
+#ifdef ZX_SONY_CATALOG_LAB
+#include "native-cloud/sony_online_lab.h"
+#endif
 #include "native-cloud/analyzer_service.h"
 #define ZX_WAVE
 #include "native-cloud/wave_stats.h"
 #include "native-cloud/http.h"
+#include "native-cloud/var_swap_config.h"
+#if ZX300_VAR_SWAP
+#ifndef ZX300_RUST_LITE
+#error "File swap requires the Rust pressure policy"
+#endif
+#include <sys/prctl.h>
+#include "native-cloud/var_swap.h"
+/* Never provision storage or wait for disk I/O in the event loop. */
+static void var_swap_tick(bool eligible) {
+    static pid_t worker;
+    static enum zxvs_task task;
+    static struct zxvs_schedule schedule;
+    if (worker>0) {
+        int status;
+        pid_t done=waitpid(worker,&status,WNOHANG);
+        if (!done || (done<0 && errno==EINTR)) return;
+        worker=0;
+        int rc=done<0||!WIFEXITED(status)?ZXVS_UNCONFIRMED:-WEXITSTATUS(status);
+        zxvs_completed(&schedule,task,rc);
+        return;
+    }
+    if (schedule.settled||stopping) return;
+    bool active=eligible&&native.active;
+    bool idle=eligible&&!native.active&&!native.player&&!apple.id&&!batch.running&&
+              !native.stream.pid&&!native.prefetch.pid&&!cache_saves[0].pid&&!cache_saves[1].pid;
+    if(active)rust_pressure_sample();
+    task=zxvs_next(&schedule,now(),idle,active,active&&rust_take_swap_request());
+    if(task==ZXVS_WAIT)return;
+    pid_t owner=getpid();
+    worker=fork();
+    if(worker<0){worker=0;return;}
+    if(!worker){
+        if(prctl(PR_SET_PDEATHSIG,SIGKILL)||getppid()!=owner)_exit(1);
+        alarm(90);
+        /* Drop every inherited descriptor except stderr, including the
+         * keyboard grab, playback pipes and local listener. */
+        DIR *table=opendir("/proc/self/fd");
+        if(!table)_exit(1);
+        struct dirent *entry;
+        while((entry=readdir(table))){
+            if(entry->d_name[0]=='.')continue;
+            int n=atoi(entry->d_name);
+            if(n!=dirfd(table)&&n!=STDERR_FILENO)close(n);
+        }
+        closedir(table);
+        if(stopping||getppid()!=owner)_exit(1);
+        if(task==ZXVS_PREPARE){
+            /* Even an incomplete directory belongs to a previous attempt.
+             * Activation always checks the entire file independently. */
+            if(!zxvs_missing(AT_FDCWD,ZXVS_ROOT "/" ZXVS_DIR))_exit(-ZXVS_INCOMPLETE);
+            if(!audio_idle_checked(true))_exit(-ZXVS_DENIED);
+        }
+        int rc=task==ZXVS_PREPARE?zx_var_swap_prepare():zx_var_swap_activate();
+        fprintf(stderr,"VAR_SWAP %s=%d\n",task==ZXVS_PREPARE?"prepare":"activation",rc);
+        _exit(rc<0?-rc:0);
+    }
+}
+#endif
 
 static void keyboard_lost(int *fd,struct launcher_keys *keys)
 {
@@ -167,12 +267,15 @@ int main(void)
 #else
     fprintf(stderr,"ZRAM_BOOT disabled-by-build\n");
 #endif
+#if ZX300_VAR_SWAP
+    fprintf(stderr,"VAR_SWAP policy=pressure size=16MiB\n");
+#endif
     mkdir(NROOT,0700); chmod(NROOT,0700);
     native_load_volume();
     int listener=cloud_listener();
     pid_t injected=0,inject_child=0,inject_target=0;uint64_t inject_after=now();
-    int fd = -1; struct launcher_keys keys={0}; pid_t child = 0;
-    puts("ZX300 launcher ready: tap volume + - + - within 4 seconds; repeat to return");
+    int fd = -1; struct launcher_keys keys={0};
+    puts("ZX300 launcher ready");
     while (!stopping) {
 #ifdef ZX300_LAB_ZRAM
         if(swap_child>0){
@@ -184,8 +287,11 @@ int main(void)
             int status;pid_t p=waitpid(inject_child,&status,WNOHANG);
             if(p==inject_child){if(WIFEXITED(status)&&!WEXITSTATUS(status))injected=inject_target;inject_child=0;}
         }
-        if(listener>=0 && !child && !inject_child && !native.active && !native.player && now()>=inject_after && access("/tmp/zx300-launch-session",F_OK)!=0) {
+        if(listener>=0 && !inject_child && !native.active && !native.player && now()>=inject_after && access("/tmp/zx300-launch-session",F_OK)!=0) {
             pid_t sony=sony_pid();inject_after=now()+10000;
+#ifdef ZX300_RUST_LITE
+            sony_ui_pid=sony;
+#endif
             if(sony && sony!=injected) {
                 inject_target=sony;inject_child=fork();
                 if(!inject_child){execl("/system/xbin/busybox","busybox","sh",BASE "/sony-cloud-entry.sh",NULL);_exit(127);}
@@ -193,24 +299,25 @@ int main(void)
             }
         }
         native_prefetch_tick();native_tick();
-        az_drain();wave_tick();
+#if ZX300_VAR_SWAP
+        var_swap_tick(!inject_child);
+#endif
+        az_drain();wave_tick();apple_tick();
         /* Do not allow /open to race an existing UI reload. */
-        if(listener>=0)cloud_accept(listener,child||inject_child||fd<0);
+#ifdef ZX_SONY_KEYS_RELEASED
+        sony_keys_released=fd>=0&&!keys.grabbed&&!keys.passing_power;
+#endif
+        if(listener>=0)cloud_accept(listener,inject_child||fd<0);
         if(!native.active)keys.passing_power=false;
-        if(fd>=0 && keys.grabbed!=(native.active&&!keys.passing_power)) {
-            if(!launcher_keys_grab(&keys,fd,native.active,&native.hold,native.key_down)){
+        bool take_keys=cloud_owns_keys(native.active);
+        if(fd>=0 && keys.grabbed!=(take_keys&&!keys.passing_power)) {
+            if(!launcher_keys_grab(&keys,fd,take_keys,&native.hold,native.key_down)){
                 keyboard_lost(&fd,&keys);
                 continue;
             }
             /* Close the gap between /open's first idle check and the grab.
              * An already playing decoder may own PCM during power handoff. */
-            if(native.active&&!native.player&&!audio_idle()){native_close();continue;}
-        }
-        if (child) {
-            int status;
-            if (waitpid(child, &status, WNOHANG) == child) {
-                printf("session exited: %d\n", status); child = 0;
-            }
+            if(take_keys&&!native.player&&!audio_idle()){native_close();continue;}
         }
         if (fd < 0) {
             fd = keyboard();
@@ -224,13 +331,13 @@ int main(void)
          * request instead of charging 50 ms per image. Still accept only one
          * per pass, so playback, input and the analyzer keep their turn. */
         struct pollfd wake[2]={{fd,POLLIN,0},{listener,POLLIN,0}};
-        if (poll(wake, (native.active || az_until>now())?2:1, 50) < 0 && errno != EINTR) {perror("keyboard poll");break;}
+        if (poll(wake, (native.active || apple.id || az_until>now())?2:1, 50) < 0 && errno != EINTR) {perror("keyboard poll");break;}
         struct pollfd p=wake[0];
         if (p.revents & (POLLERR | POLLHUP | POLLNVAL)) {keyboard_lost(&fd,&keys);continue;}
         struct input_event e;
         int rc;
         while ((rc=launcher_key_read(fd,&e))>0) {
-            enum launcher_key_action action=launcher_key_route(&keys,native.active,&e);
+            enum launcher_key_action action=launcher_key_route(&keys,cloud_owns_keys(native.active),&e);
             if(action==ZX_KEY_RESYNC){
                 if(!launcher_keys_sync(&keys,fd,&native.hold,native.key_down))rc=-1;
                 break;
@@ -248,29 +355,11 @@ int main(void)
                 continue;
             }
             if(action==ZX_KEY_CLOUD)native_key(e.code,e.value);
-            if(action==ZX_KEY_SHORTCUT)hotkey_event(&keys.shortcut,e.code,e.value,now());
         }
         if(rc<0){keyboard_lost(&fd,&keys);continue;}
-        if (!native.active&&!keys.dropped&&hotkey_tick(&keys.shortcut, now())) {
-            if (return_to_sony()) puts("return requested by keys");
-            else if (child) puts("launch is still preparing");
-            else if (access("/contents/ROCKBOX_DISABLE", F_OK) == 0)
-                puts("launch disabled by /contents/ROCKBOX_DISABLE");
-            else {
-                puts("launch requested by keys");
-                child = fork();
-                if (!child) {
-                    close(fd);
-                    execl("/system/xbin/busybox", "busybox", "sh", BASE "/run.sh", NULL);
-                    _exit(127);
-                }
-                if (child < 0) { perror("fork"); child = 0; }
-            }
-        }
     }
     printf("launcher exit signal=%d sender=%d\n",(int)stopping,(int)stop_sender);
-    native_close();for(int i=0;i<2;i++)native_cancel(&cache_saves[i].pid); cJSON_Delete(native.queue);
-    if (child) return_to_sony();
+    apple_clear();native_close();for(int i=0;i<2;i++)native_cancel(&cache_saves[i].pid); cJSON_Delete(native.queue);
     launcher_keys_reset(&keys,fd);
     if (fd >= 0) close(fd);
     if(listener>=0)close(listener);

@@ -31,6 +31,65 @@ Item {
   function test_old_server_keeps_full_route(){
    app.visible=true;reply("status",status());reply("status",status());
   }
+  function seedQueue(){
+   app.visible=true;app.firstStatus=true;
+   var s=frame(2,3);s.result="first";s.lyrics="[00:01]old";
+   s.queueRevision=8;s.queue=[s.player.song,{id:"14",name:"second"}];
+   s.player.index=0;s.queueCount=2;reply("status",s);
+  }
+  function pulse(gen,slot,id){
+   var s=frame(2,3);delete s.player.song;delete s.queue;
+   s.queueRevision=gen;s.queueCount=2;s.pulseSong=id;s.player.index=slot;
+   return s;
+  }
+  function test_pulse_reuses_queue_on_progress_and_track_change(){
+   seedQueue();var q=app.sessionData.queue;
+   var s=pulse(8,0,"12");s.player.elapsed=1700;reply("pulse/2/3/8",s);
+   verify(q===app.sessionData.queue);compare(app.player.elapsed,1700);
+   reply("pulse/2/3/8",pulse(8,1,"14"));compare(app.song.name,"second");
+   verify(q===app.sessionData.queue);compare(app.sessionData.lyrics,"[00:01]old");
+   s=pulse(9,1,"16");s.queue=[{id:"14"},{id:"16",name:"new"}];
+   reply("pulse/2/3/8",s);compare(app.song.name,"new");verify(q!==app.sessionData.queue);
+   s=pulse(10,0,"");s.queueCount=0;reply("pulse/2/3/9",s);
+   compare(app.sessionData.queue.length,0);verify(!app.song.id);
+  }
+  function test_indexed_lyrics_match_unicode_and_release_hidden_rows(){
+   app.visible=true;app.page="player";app.firstStatus=true;
+   var s=frame(2,3);s.result="";s.lyrics="[00:03.25][00:01]🌊夜\n[00:02]风";
+   var k=s.lyrics.length+1,b=s.lyrics.indexOf("[00:02]");
+   s.lyricCues=[1000*k,2000*k+b,3250*k];
+   reply("status",s);
+   var line=findChild(app,"CloudPlayerLyric"),original=line.cues;
+   compare(line.text,"🌊夜");compare(app.lyrics.length,0);
+   var next=frame(2,3);next.player.elapsed=2000;reply("status/2/3",next);
+   verify(line.cues===original);compare(line.text,"风");
+   app.openLyrics();tryCompare(app,"lyricEntering",false);
+   compare(app.lyrics.length,3);compare(app.lyrics[2].at,3250);compare(app.lyrics[2].text,"🌊夜");
+   app.back();compare(app.lyrics.length,0);
+   next=frame(2,4);next.lyrics="[00:01]new";next.lyricCues=[4];
+   reply("status/2/3",next);verify(!app.indexedLyrics);compare(line.text,"new");
+   app.page="home";
+  }
+  function test_pulse_rejects_missing_generation_or_conflicting_song(){
+   seedQueue();reply("pulse/2/3/8",pulse(9,0,"12"));
+   verify(app.resyncStatus);compare(app.sessionData.queueRevision,8);
+   seedQueue();reply("pulse/2/3/8",pulse(8,1,"12"));
+   verify(app.resyncStatus);compare(app.song.id,"12");
+   seedQueue();app.poll();app.expireRequests(Date.now()+3100);
+   verify(!app.polling);verify(app.resyncStatus);
+  }
+  function test_pulse_queue_edits_while_dragging(){
+   seedQueue();app.page="queue";app.rows=app.sessionData.queue;app.lyricTransitionPending=true;
+   try{
+    var s=pulse(9,0,"22");s.queue=[{id:"22"},{id:"23"}];
+    reply("pulse/2/3/8",s);reply("pulse/2/3/9",pulse(9,1,"23"));
+    compare(app.song.id,"12");
+   }finally{app.lyricTransitionPending=false;}
+   compare(app.song.id,"23");compare(app.rows[1].id,"23");
+   var previous=app.rows;
+   reply("pulse/2/3/9",pulse(9,1,"23"));verify(app.rows===previous);
+   app.page="home";
+  }
   function test_revision_data_and_track_changes(){
    seedStatus();
    var s=frame(2,3);s.player.paused=true;s.queue=[{id:"13"}];reply("status/2/3",s);

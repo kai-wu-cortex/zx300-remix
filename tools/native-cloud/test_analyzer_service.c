@@ -12,7 +12,11 @@
 #include "analyzer_packet.h"
 enum { MSG_DONTWAIT=1, MSG_NOSIGNAL=2, PB_SEEK=0 };
 static struct {
-    int active,player,paused,buffering,waiting,offline,total,received,elapsed;
+    int active,player,paused,buffering,waiting,offline;
+    unsigned total,received,elapsed;
+    unsigned lead_bytes;
+    uint64_t lead_at;
+    int pcm4_open,pcm4_stalled,jack_lost;
     struct {unsigned pending;} session;
 } native;
 static unsigned az_generation;
@@ -40,10 +44,43 @@ static int test_recv(int fd,void *p,size_t capacity,int flags){
 #define send test_send
 #define recv test_recv
 #include "analyzer_service.h"
+/* Both the diagnostic C build and the Rust launcher must send the same
+ * compact signed decimals. Check all three wire shapes, including the
+ * longest possible row, without depending on the DSP or sample clock. */
+static void test_wire_arrays(void){
+    static const unsigned sizes[]={AZ_BANDS,218,2*AZ_TRACE};
+    for(size_t k=0;k<sizeof(sizes)/sizeof(sizes[0]);k++){
+        for(int constant=0;constant<2;constant++){
+            unsigned count=sizes[k];int values[AZ_TRACE*2];
+            char expected[AZ_TRACE*2*5+2];size_t cursor=0;
+            for(unsigned i=0;i<count;i++){
+                values[i]=constant?-120:(int)((i*73)%256)-128;
+                int n=snprintf(expected+cursor,sizeof(expected)-cursor,"%c%d",i?',':'[',values[i]);
+                assert(n>0&&n<=5);cursor+=(size_t)n;
+            }
+            expected[cursor++]=']';expected[cursor]=0;
+            cJSON *obj=cJSON_CreateObject();assert(obj);
+            az_array(obj,"bins",values,count);
+            cJSON *field=cJSON_GetObjectItem(obj,"bins");
+            assert(cJSON_IsRaw(field)&&!strcmp(field->valuestring,expected));
+            cJSON_Delete(obj);
+        }
+    }
+}
 static cJSON *report(int live){
     char *s=az_report();assert(s);cJSON *j=cJSON_Parse(s);free(s);assert(j);
     assert(cJSON_IsTrue(cJSON_GetObjectItem(j,"live"))==live);
     return j;
+}
+static void check_water(const cJSON *j){
+    const cJSON *water=cJSON_GetObjectItem(j,"water");
+    assert(cJSON_GetArraySize(water)==218);
+    unsigned i=0;
+    const cJSON *value;
+    cJSON_ArrayForEach(value,water){
+        assert(cJSON_IsNumber(value)&&value->valuedouble==az.water[i]);
+        i++;
+    }
 }
 static void restart(void){
     az_generation++;
@@ -157,7 +194,7 @@ static void test_pacing(void){
         uint64_t tick=clock_value;
         char *s=az_view_report(AZ_SPECTRUM);cJSON *row=cJSON_Parse(s);free(s);
         assert(cJSON_IsTrue(cJSON_GetObjectItem(row,"live")));
-        assert(cJSON_GetArraySize(cJSON_GetObjectItem(row,"water"))==218);
+        check_water(row);
         assert(az_until==tick+550&&az_display_stamp==tick);
         cJSON_Delete(row);
         clock_value+=50;az_drain();clock_value+=50;az_drain();
@@ -165,6 +202,7 @@ static void test_pacing(void){
     }
 }
 int main(void){
+    test_wire_arrays();
     native.active=native.player=1;native.total=100;native.received=50;native.elapsed=10000;
     queued.frames=480;queued.rate=48000;queued.channels=2;queued.bits=24;queued.flac=1;
     for(unsigned i=0;i<480;i++)
@@ -179,7 +217,7 @@ int main(void){
     }
     cJSON *j=report(1);
     assert(cJSON_GetArraySize(cJSON_GetObjectItem(j,"left"))==64);
-    assert(cJSON_GetArraySize(cJSON_GetObjectItem(j,"water"))==218);
+    check_water(j);
     assert(cJSON_GetArraySize(cJSON_GetObjectItem(j,"trace"))==320);
     assert(cJSON_GetObjectItem(j,"buffer")->valueint==110);
     assert(fabs(cJSON_GetObjectItem(j,"lufs")->valuedouble+6)<.2);
@@ -189,8 +227,20 @@ int main(void){
         j=cJSON_Parse(json);free(json);assert(j);
         assert(!!cJSON_GetObjectItem(j,"water")== (i==AZ_SPECTRUM));
         assert(!!cJSON_GetObjectItem(j,"trace")== (i==AZ_STEREO));
+        if(i==AZ_SIGNAL)assert(!cJSON_GetObjectItem(j,"buffer"));
         cJSON_Delete(j);
     }
+    native.pcm4_open=1;native.lead_at=clock_value;native.lead_bytes=64;az_last.kbps=128;
+    char *signal=az_view_report(AZ_SIGNAL);j=cJSON_Parse(signal);free(signal);
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(j,"pcm4")));
+    assert(!strcmp(cJSON_GetObjectItem(j,"decoder")->valuestring,"software"));
+    assert(cJSON_GetObjectItem(j,"leadBytes")->valueint==64);
+    assert(fabs(cJSON_GetObjectItem(j,"buffer")->valuedouble-.004)<.00001);
+    cJSON_Delete(j);
+    native.lead_at=clock_value-1001;native.pcm4_stalled=1;
+    signal=az_view_report(AZ_SIGNAL);j=cJSON_Parse(signal);free(signal);
+    assert(!cJSON_GetObjectItem(j,"leadBytes")&&!cJSON_GetObjectItem(j,"buffer"));
+    assert(cJSON_IsFalse(cJSON_GetObjectItem(j,"pcm4")));cJSON_Delete(j);
     assert(az_pressure(0,19000)==2&&az_pressure(2,30000)==2);
     assert(az_pressure(2,40000)==1&&az_pressure(1,45000)==1&&az_pressure(1,60000)==0);
     FILE *mem=tmpfile();assert(mem);
@@ -199,7 +249,13 @@ int main(void){
     fseek(mem,0,SEEK_END);fputs("Inactive(file): 16000 kB\nDirty: 3000 kB\n",mem);rewind(mem);
     assert(az_available(mem)==29000);
     fseek(mem,0,SEEK_END);fputs("MemAvailable: 18000 kB\n",mem);rewind(mem);
-    assert(az_available(mem)==18000);fclose(mem);
+    assert(az_available(mem)==18000);
+    long swap_total=99,swap_used=99;rewind(mem);
+    assert(az_memory(mem,&swap_total,&swap_used)==18000&&swap_total==-1&&swap_used==-1);
+    fseek(mem,0,SEEK_END);fputs("SwapTotal: 16380 kB\nSwapFree: 12284 kB\n",mem);rewind(mem);
+    assert(az_memory(mem,&swap_total,&swap_used)==18000&&swap_total==16380&&swap_used==4096);
+    fseek(mem,0,SEEK_END);fputs("SwapFree: 16381 kB\n",mem);rewind(mem);
+    assert(az_memory(mem,&swap_total,&swap_used)==18000&&swap_total==-1&&swap_used==-1);fclose(mem);
     char *health=az_health();assert(health&&strstr(health,"pressure"));free(health);
     az_dark=az_critical=false; /* Do not depend on the test host's spare RAM. */
     unsigned series=az_series;
@@ -217,7 +273,7 @@ int main(void){
         clock_value+=125;queued.sent_ms=clock_value;remaining=12;
         lite=az_view_report(AZ_SPECTRUM);j=cJSON_Parse(lite);free(lite);assert(j);
         assert(cJSON_IsTrue(cJSON_GetObjectItem(j,"live"))&&az_series==series);
-        assert(cJSON_GetArraySize(cJSON_GetObjectItem(j,"water"))==218);
+        check_water(j);
         /* Compare the same sample window, not a different phase of the tone. */
         struct az_meter full=az;az_fft(&full,0,0);az_fft(&full,1,0);
         assert(!memcmp(az.water,full.water,sizeof(az.water)));
@@ -226,11 +282,17 @@ int main(void){
         cJSON_Delete(j);az_dark=false;az_critical=true;
     }
     az_critical=false;
-    cJSON_Delete(report(0));remaining=5;cJSON_Delete(report(1));assert(az_series==series);
+    cJSON_Delete(report(0));remaining=5;j=report(1);assert(az_series==series);
+    check_water(j);
+    assert(cJSON_GetArraySize(cJSON_GetObjectItem(j,"right"))==AZ_BANDS);
+    assert(cJSON_GetArraySize(cJSON_GetObjectItem(j,"trace"))==AZ_TRACE*2);
+    cJSON_Delete(j);
     queued.epoch++;remaining=5;j=report(1);
     assert(az_series!=series&&!cJSON_GetObjectItem(j,"lufs"));cJSON_Delete(j);
     series=az_series;
-    native.paused=1;cJSON_Delete(report(0));native.paused=0;
+    native.paused=1;j=report(0);assert(!strcmp(cJSON_GetObjectItem(j,"reason")->valuestring,"paused"));cJSON_Delete(j);native.paused=0;
+    native.paused=1;native.waiting=1;j=report(0);assert(!strcmp(cJSON_GetObjectItem(j,"reason")->valuestring,"paused"));cJSON_Delete(j);native.paused=native.waiting=0;
+    native.buffering=1;j=report(0);assert(!strcmp(cJSON_GetObjectItem(j,"reason")->valuestring,"buffering"));cJSON_Delete(j);native.buffering=0;
     clock_value+=600;az_drain();assert(!az.rate&&!az_until);
     cJSON_Delete(report(0));
     queued.sent_ms=clock_value;remaining=5;cJSON_Delete(report(1));

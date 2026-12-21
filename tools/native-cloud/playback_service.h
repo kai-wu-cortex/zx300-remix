@@ -2,6 +2,11 @@
  * Each app supplies its own storage roots and like lookup before use. */
 #include "cache.h"
 #include "playback_state.h"
+#ifdef NETEASE_KEEP_SONGS
+#include "play_order.h"
+#else
+#define order_prefetch() cJSON_GetArrayItem(native.queue,native.index+1)
+#endif
 #ifdef ZX300_RUST_LITE
 #include "rust-lite/pressure.h"
 #endif
@@ -93,17 +98,31 @@ static void native_remove_stream(char *path){
 /* Read producer-published bytes, including the period before the first playable
  * 64 KiB. File size is sparse reservation, never download progress. */
 static int native_stream_progress(const char*path,unsigned*received,unsigned*total){
+#ifdef ZX300_RUST_LITE
+ /* All producers atomically rename the complete state record. A single
+  * unbuffered read covers even a 512 MiB prefix and failure status. */
+ char p[540];size_t len=strlen(path);
+ if(!len||len>sizeof(p)-sizeof(".state"))return -2;
+ memcpy(p,path,len);memcpy(p+len,".state",sizeof(".state"));
+ int fd=open(p,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+ if(fd<0)return -2;
+ unsigned char line[32];ssize_t n;
+ do {n=read(fd,line,sizeof(line));}while(n<0&&errno==EINTR);
+ close(fd);
+ return n>0?zx_stream_parse(line,(size_t)n,received,total):-2;
+#else
  if(!*path)return -2;char p[540];snprintf(p,sizeof(p),"%s.state",path);FILE*f=fopen(p,"r");if(!f)return -2;
  unsigned long a=0,t=0;int status=-1;int count=fscanf(f,"%lu %lu %d",&a,&t,&status);fclose(f);
  if(count!=3||!t||t>CLOUD_AUDIO_MAX||a>t||(status==1&&a!=t)||status < -1||status>1)return -2;
  *received=a;*total=t;return status;
+#endif
 }
 static cJSON*native_song(void);
 #ifdef NETEASE_KEEP_SONGS
 #include "cache_media_files.h"
 #include "cache_media.h"
 #endif
-static struct {pid_t pid;char path[512],id[20];} cache_saves[2];
+static struct {pid_t pid;char path[512],id[20];bool committed;} cache_saves[2];
 static void native_save_audio(const char*path,const cJSON*song,int slot){
  if(native.clearing||!song||!*path||cache_saves[slot].pid||!strcmp(cache_saves[slot].path,path)||strncmp(path,NCACHE "/stream-",strlen(NCACHE "/stream-")))return;
  /* A handoff promotes the producer, not its cache writer. The writer keeps
@@ -126,6 +145,7 @@ static void native_save_audio(const char*path,const cJSON*song,int slot){
  }
  cJSON_Delete(q);close(fd);
  if(p>0){
+  cache_saves[slot].committed=false;
   cache_saves[slot].pid=p;snprintf(cache_saves[slot].path,sizeof(cache_saves[slot].path),"%s",path);
   snprintf(cache_saves[slot].id,sizeof(cache_saves[slot].id),"%s",nstr(song,"id"));
  }
@@ -135,7 +155,8 @@ static void native_save_tick(void){
   int s;pid_t p=native_poll_child(cache_saves[i].pid,&s);
   if(!p)continue;
   cache_saves[i].pid=0;
-  if(p<0||!WIFEXITED(s)||WEXITSTATUS(s))snprintf(native.message,sizeof(native.message),"离线缓存未保存，请检查存储空间");
+  cache_saves[i].committed=p>0&&WIFEXITED(s)&&WEXITSTATUS(s)==0;
+  if(!cache_saves[i].committed)snprintf(native.message,sizeof(native.message),"%s",cache_to_card?"未保存，请检查 SD 卡和剩余空间":"离线缓存未保存，请检查存储空间");
 #ifdef NETEASE_KEEP_SONGS
   else media_offer(cache_saves[i].id,MEDIA_PLAY);
 #endif
@@ -143,18 +164,34 @@ static void native_save_tick(void){
 #ifdef ZX300_RUST_LITE
  /* Reap first. Only periodic copies yield to downloads and other copies.
   * Explicit stop and track changes still get their last chance to save. */
- if((!*native.stream_path&&!*native.prefetch_path)||native.stream.pid||native.prefetch.pid||
-    native.waiting||native.buffering||native.download_recovering||native.output_resume||
+ bool stream_complete=false;
+ if(native.stream.pid&&*native.stream_path){
+  unsigned received=0,total=0;
+  /* A producer can remain alive briefly after publishing its final sidecar.
+   * Once that sidecar reports the exact file complete, take our own
+   * descriptor and begin the RX2 copy in parallel. The Sony gate below still
+   * requires producer==0 before it can arm playback. */
+  stream_complete=native_stream_progress(native.stream_path,&received,&total)==1&&
+                 total>0&&received==total;
+ }
+ if((!*native.stream_path&&!*native.prefetch_path)||
+    (native.stream.pid&&!stream_complete)||native.prefetch.pid||
+#ifdef ZX_SONY_CATALOG_LAB
+    (native.waiting&&!online_cacheable())||
+#else
+    native.waiting||
+#endif
+    native.buffering||native.download_recovering||native.output_resume||
     cache_saves[0].pid||cache_saves[1].pid||rust_pressure_sample())return;
 #endif
  native_save_audio(native.stream_path,native_song(),0);
 #ifdef ZX300_RUST_LITE
  if(cache_saves[0].pid)return;
 #endif
- cJSON*next=cJSON_GetArrayItem(native.queue,native.index+1);if(!strcmp(nstr(next,"id"),native.prefetch_id))native_save_audio(native.prefetch_path,next,1);
+ cJSON*next=order_prefetch();if(next&&!strcmp(nstr(next,"id"),native.prefetch_id))native_save_audio(native.prefetch_path,next,1);
 }
 static void native_drop_prefetch(void){
- cJSON*next=cJSON_GetArrayItem(native.queue,native.index+1);if(!strcmp(nstr(next,"id"),native.prefetch_id))native_save_audio(native.prefetch_path,next,1);
+ cJSON*next=order_prefetch();if(next&&!strcmp(nstr(next,"id"),native.prefetch_id))native_save_audio(native.prefetch_path,next,1);
  native_cancel(&native.prefetch.pid);native_remove_stream(native.prefetch_path);
  native.prefetch_id[0]=native.prefetch_cached_id[0]=0;native.prefetch_received=native.prefetch_total=0;native.prefetch_status=-2;native.prefetch_failed=false;
  native.prefetch_retries=0;native.prefetch_retry_at=0;
@@ -170,7 +207,11 @@ static bool native_start_stream(struct native_job*j,char*path,size_t size,const 
  if(j==&native.stream){native.announced=false;native.start=(struct stream_start){0};}
  j->pid=native_spawn(BASE "/network/worker.sh","ui-stream",id,j->out,j->err);
  if(j->pid<=0){j->pid=0;*path=0;return false;}
- snprintf(path,size,NCACHE "/stream-%s-%ld.mp3",id,(long)j->pid);return true;
+ snprintf(path,size,NCACHE "/stream-%s-%ld.mp3",id,(long)j->pid);
+ /* After PID reuse a previous writer's result is not this stream's receipt. */
+ for(int i=0;i<2;i++)if(!cache_saves[i].pid&&!strcmp(cache_saves[i].path,path))
+  memset(&cache_saves[i],0,sizeof(cache_saves[i]));
+ return true;
 }
 static bool power_write(bool hold,const char *key){
  int fd=open(hold?"/sys/power/wake_lock":"/sys/power/wake_unlock",O_WRONLY|O_CLOEXEC);
@@ -192,7 +233,7 @@ static bool native_thumbnail(const char*id){
 #ifdef NETEASE_KEEP_SONGS
  if(media_thumbnail_busy())return false;
  if(media_cover(id)){media_notify(id,MEDIA_ART);return true;}
- if(native_bluetooth())return false;
+ if(native_bluetooth()||media_thumbnail_deferred())return false;
 #else
  char file[160];snprintf(file,sizeof(file),NCACHE "/%s.jpg",id);
  struct stat st;
@@ -208,10 +249,30 @@ static bool native_thumbnail(const char*id){
 static bool native_forgetting_phone(void){
  return native.jobs[0].pid&&!strcmp(native.jobs[0].kind,"forget-phone");
 }
+/* Commit the selected row independently of decoder admission. Stop/save the
+ * previous audio before calling this; a later power/output gate may refuse
+ * playback, but must not leave the old index, jacket or lyric on the new row.
+ * Signal optional work without waiting here, retaining PIDs for the normal
+ * reaper (or the existing successful-start cancellation path). */
+static inline void native_selection_changed(int index){
+ for(int i=1;i<5;i++){
+  if(native.jobs[i].pid>1)kill(native.jobs[i].pid,SIGTERM);
+  /* Invalidate publication even on a same-ID reselection. Keep only the
+   * process handle: cancellation may race its successful file publication. */
+  native.jobs[i].arg[0]=0;
+ }
+#ifdef NETEASE_KEEP_SONGS
+ native_companion_reset();
+#endif
+ native.index=index;native.elapsed=native.received=native.total=0;
+ native.source_rate=native.source_bits=native.source_channels=native.output_bits=0;
+ native.liked=false;native.lrc[0]=0;native.lyric_revision++;
+ native.art_ready=false;native.art_attempts=0;native.art_retry_at=native.art_last_attempt=0;native.art_revision++;
+}
 #ifdef NETEASE_KEEP_SONGS
 #include "cache_catalog.h"
 #endif
-static void native_play(int index){
+static void native_play_target(int index,bool absolute){
  if(native_forgetting_phone())return;
  if(!native.player&&!decoder_power_retry())return;
  if(native.output_resume||(native.jobs[0].pid&&!strcmp(native.jobs[0].kind,"audio-output"))||(native_bluetooth()&&native_pan_owned())){snprintf(native.message,sizeof(native.message),"正在交还蓝牙控制器，请稍后播放");return;}
@@ -219,6 +280,14 @@ static void native_play(int index){
   char state[80];native_line("/tmp/zx300-pan-r22/audio-status",state,sizeof(state));state[strcspn(state," ")]=0;
   if(!native_pan_owned()||(strcmp(state,"ready")&&strcmp(state,"streaming"))){snprintf(native.message,sizeof(native.message),"蓝牙耳机尚未就绪，请在音频输出中连接实验耳机");return;}
  }
+#ifdef NETEASE_KEEP_SONGS
+ if(absolute){
+  if(!catalog_jump(index)){snprintf(native.message,sizeof(native.message),"缓存列表已更新，请重新打开");return;}
+  index-=catalog.base;
+ }
+#else
+ (void)absolute;
+#endif
  int n=cJSON_GetArraySize(native.queue);if(index<0||index>=n)return;
  const char*id=nstr(cJSON_GetArrayItem(native.queue,index),"id");
  int prefetched=native_stream_progress(native.prefetch_path,&native.prefetch_received,&native.prefetch_total);
@@ -229,8 +298,15 @@ static void native_play(int index){
  native_companion_reset();
 #endif
  for(int i=1;i<=3;i++)native_cancel(&native.jobs[i].pid);
- native_stop_audio();native.index=index;native.elapsed=native.received=native.total=0;native.source_rate=native.source_bits=native.source_channels=native.output_bits=0;native.ended=false;native.liked=false;native.lrc[0]=0;native.lyric_revision++;
+ native_stop_audio();
+ if(!reuse&&*native.prefetch_id)native_drop_prefetch();
+ native.index=index;native.elapsed=native.received=native.total=0;native.source_rate=native.source_bits=native.source_channels=native.output_bits=0;native.ended=false;native.liked=false;native.lrc[0]=0;native.lyric_revision++;
  native.message[0]=0;
+#ifdef ZX_STOCK_DIRECT
+ native.stock_wired=!native_wireless_audio();
+#elif defined(ZX_SONY_WIRED)
+ native.sony_wired=!native_wireless_audio();
+#endif
  char cached[512];native.offline=(native.offline_only||native_bluetooth()||cache_matches(id,native_quality()))&&cache_ready(id,cached,sizeof(cached));
  if(native.offline){native_drop_prefetch();snprintf(native.stream_path,sizeof(native.stream_path),"%s",cached);native.waiting=true;native_stream_progress(cached,&native.received,&native.total);}
  else if(native.offline_only||native_bluetooth()){native_drop_prefetch();native.waiting=false;}
@@ -265,6 +341,14 @@ static void native_play(int index){
 static void cache_prune_queue(void);
 #endif
 static void native_close(void){
+#ifdef ZX_SONY_CATALOG_LAB
+ /* Lost keys or an idle timeout must also respect the reader's open fd. */
+ if(online_cancel())return;
+#endif
+#ifdef ZX300_RUST_LITE
+ native.dsp_requested=0;
+#endif
+ native.art_retry_at=0;
 #ifdef NETEASE_KEEP_SONGS
  native_companion_reset();
  batch_stop();
@@ -277,8 +361,31 @@ static void native_close(void){
  }
  native.active=false;native.clearing=false;native.hold=false;native.qr_size=0;memset(native.key_down,0,sizeof(native.key_down));
 }
+static void native_play(int index){native_play_target(index,false);}
+static void native_step(int direction){
+#ifdef NETEASE_KEEP_SONGS
+ bool full=catalog.file.count!=0;
+ int from=full?catalog.base+native.index:native.index;
+ int count=full?(int)catalog.file.count:cJSON_GetArraySize(native.queue);
+ int to=order_target(from,count,direction);
+ if(to<0)return;
+ native_play_target(to,full);
+ if(play_order==ORDER_RANDOM&&to!=from&&catalog.base+native.index==to){
+  shuffle.previous=from;shuffle.has_previous=true;shuffle.planned=false;
+ }
+#else
+ native_play(direction<0?(native.index>0?native.index-1:0):native.index+1);
+#endif
+}
 static void native_toggle(void){
  if(native_forgetting_phone())return;
+#ifdef ZX_SONY_WIRED
+ if(native.sony_ready&&native.sony_wired&&!native_wireless_audio()){
+  native.paused=false;
+  if(!++native.sony_sequence)native.sony_sequence++;
+  native.sony_ready=native.sony_sequence;return;
+ }
+#endif
  if(!native.player&&!decoder_power_retry())return;
  if(native.download_recovering){native.paused=!native.paused;if(!native.paused)native.download_deadline=now()+180000;return;}
  if(native.output_resume){native.paused=!native.paused;return;}
@@ -286,6 +393,9 @@ static void native_toggle(void){
  native.paused=!native.paused;decoder_control(PB_PAUSE,native.paused);
 }
 static void native_volume(int v){
+#if defined(ZX_SONY_WIRED) && !defined(ZX_STOCK_DIRECT)
+ if(!native_wireless_audio())return; /* The real volume belongs to Sony. */
+#endif
  if(v<0)v=0;if(v>120)v=120;native.volume=v;native.volume_revision++;decoder_control(PB_VOLUME,(unsigned)v);
  const char*path=native_volume_path();
  char temp[128];snprintf(temp,sizeof(temp),"%s.new",path);FILE*f=fopen(temp,"w");if(f){fprintf(f,"%d\n",v);if(!fclose(f))rename(temp,path);}
@@ -300,7 +410,7 @@ static void native_key(unsigned code,int value){
  bool was_down=native.key_down[code],pressed=value!=0&&value!=2&&!was_down;
  native.key_down[code]=value!=0;if(native.hold)return;
  if(pressed||(value==2&&was_down)){if(code==115)native_volume(native.volume+1);if(code==114)native_volume(native.volume-1);}
- if(pressed){if(code==105)native_play(native.index>0?native.index-1:0);if(code==106)native_play(native.index+1);if(code==28)native_toggle();}
+ if(pressed){if(code==105)native_step(-1);if(code==106)native_step(1);if(code==28)native_toggle();}
 }
 static int native_qr_encode(const char*text,char*out,size_t capacity){
  uint8_t temp[qrcodegen_BUFFER_LEN_FOR_VERSION(10)],bits[qrcodegen_BUFFER_LEN_FOR_VERSION(10)];
@@ -382,6 +492,10 @@ static void native_tick(void){
  for(int i=0;i<5;i++){
   struct native_job*j=&native.jobs[i];if(!j->pid)continue;int status;pid_t p=native_poll_child(j->pid,&status);if(!p)continue;j->pid=0;
   bool ok=p>0&&WIFEXITED(status)&&WEXITSTATUS(status)==0;
+  /* The play action can replace the queue before a power/output gate
+   * rejects the start. Reap the old child, but never publish its metadata
+   * into the newly selected track or a closed/clearing session. */
+  if((i==2||i==3)&&(!native.active||native.clearing||strcmp(j->arg,nstr(native_song(),"id"))))continue;
   if(i==4){
 #ifdef NETEASE_KEEP_SONGS
    if(ok&&media_cover(j->arg))media_notify(j->arg,MEDIA_ART);
@@ -391,7 +505,17 @@ static void native_tick(void){
    continue;
   }
   if(i==3){char liked[32];native_line(j->out,liked,sizeof(liked));native.liked=ok&&!strcmp(liked,"liked");continue;}
-  if(i==1){native.art_ready=ok;if(ok)native.art_revision++;else native.art_retry_at=native.art_attempts<3?now()+(native.art_attempts==1?1500:5000):0;continue;}
+  if(i==1){
+   /* A queue replacement can retire this track before the child is reaped.
+    * Never undo a newer publication by the background media worker. */
+   if(!native.active||native.clearing||native.art_ready||strcmp(j->arg,nstr(native_song(),"id")))continue;
+#ifdef NETEASE_KEEP_SONGS
+   ok=ok&&media_cover(j->arg);
+#endif
+   if(ok){native.art_ready=true;native.art_revision++;native.art_retry_at=0;}
+   else native.art_retry_at=native_art_retry_at(false);
+   continue;
+  }
   if(i==2){native_read(j->out,native.lrc,sizeof(native.lrc));if(!ok)native.lrc[0]=0;native.lyric_revision++;continue;}
   native.revision++;snprintf(native.kind,sizeof(native.kind),"%s",j->kind);
   if(ok){native_read(j->out,native.result,sizeof(native.result));native.message[0]=0;if(!strcmp(j->kind,"clear-cache"))native.clearing=false;
@@ -425,7 +549,12 @@ static void native_tick(void){
    snprintf(native.message,sizeof(native.message),"%s",native_job_error(j->kind,err));
   }
  }
- if(native.art_retry_at&&now()>=native.art_retry_at)native_art_start();
+ /* Consume a due timer once. A cancelled or stale request must not retry on
+  * every launcher tick, including after returning to a different queue. */
+ if(native.art_retry_at&&now()>=native.art_retry_at){
+  native.art_retry_at=0;
+  if(!native.clearing&&!strcmp(native.jobs[1].arg,nstr(native_song(),"id")))native_art_start();
+ }
  native_playback_tick();
 #ifdef NETEASE_KEEP_SONGS
  native_companion_tick();
@@ -436,7 +565,16 @@ static void native_tick(void){
 }
 static void native_prefetch_tick(void){
  bool stalled=native.buffering||native.download_recovering||native.stream_failed;
- cJSON*next=cJSON_GetArrayItem(native.queue,native.index+1);const char*id=nstr(next,"id");
+ unsigned elapsed=native.elapsed;
+ int observed_duration=0;
+ bool running=native.player&&!native.waiting;
+#ifdef ZX_SONY_CATALOG_LAB
+ if(online_busy()){
+  running=online_prefetch_position(&elapsed,&observed_duration);
+  if(!running&&native.stream.pid)stalled=true;
+ }
+#endif
+ cJSON*next=order_prefetch();const char*id=nstr(next,"id");
  if(*native.prefetch_id && strcmp(native.prefetch_id,id))native_drop_prefetch();
  if(native.prefetch_retry_at&&now()<native.prefetch_retry_at)return;
  if(native.prefetch_failed&&!native.prefetch.pid){
@@ -449,7 +587,8 @@ static void native_prefetch_tick(void){
   /* Yield bandwidth immediately, but keep verified audio for Next. Dropping
    * it would start a cache copy during a stall and lose the direct handoff. */
   bool low_reserve=native.stream.pid&&!native.tail_ready&&native.received<native.total&&
-      !native_prefix_reserve(native.received,native.total,native.elapsed,nint(native_song(),"duration"),4000,96u*1024u);
+      !native_prefix_reserve(native.received,native.total,elapsed,
+         observed_duration?observed_duration:nint(native_song(),"duration"),4000,96u*1024u);
   if((stalled||low_reserve)&&native.prefetch_status!=1){native_drop_prefetch();return;}
 #ifdef ZX300_RUST_LITE
   /* A completed sidecar can precede producer exit. Preserve it for handoff. */
@@ -472,11 +611,11 @@ static void native_prefetch_tick(void){
   }}return;
  }
  if(stalled||native.offline_only||native_bluetooth()||(*native.prefetch_cached_id&&!strcmp(id,native.prefetch_cached_id)))return;
- if(!native.active||!native.player||native.paused||native.waiting||native.output_resume||native.clearing||!native_id(id))return;
- int duration=nint(native_song(),"duration");
+ if(!native.active||!running||native.paused||native.output_resume||native.clearing||!native_id(id))return;
+ int duration=observed_duration?observed_duration:nint(native_song(),"duration");
  /* A live producer outside the tail cannot qualify yet. Avoid opening its
   * sidecar at the launcher polling rate for the entire track. */
- if(native.stream.pid&&!native_prefetch_due(native.elapsed,duration))return;
+ if(native.stream.pid&&!native_prefetch_due(elapsed,duration))return;
  for(int i=0;i<5;i++)if(native.jobs[i].pid)return;
 #ifdef NETEASE_KEEP_SONGS
  if(batch.job.pid||media.pid)return;
@@ -485,10 +624,10 @@ static void native_prefetch_tick(void){
  bool saving=cache_saves[0].pid||cache_saves[1].pid;
  if(saving)return;
  int stream_status=native_stream_progress(native.stream_path,&native.received,&native.total);
- if(!native_prefetch_ready(stream_status,native.received,native.total,native.elapsed,duration,
+ if(!native_prefetch_ready(stream_status,native.received,native.total,elapsed,duration,
                            native.stream.pid>0,native.tail_ready))return;
 #ifdef ZX300_RUST_LITE
- if(zx_rust_prefetch(rust_pressure_sample(),native.total,native.received,stream_status,native.elapsed,duration,saving))return;
+ if(zx_rust_prefetch(rust_pressure_sample(),native.total,native.received,stream_status,elapsed,duration,saving))return;
 #endif
  /* The launcher calls this before native_save_tick(). If the last block
   * arrived in the prefetch window, commit it first. Otherwise a slow next
@@ -522,11 +661,18 @@ static bool native_select_output(const char *arg){
    if(native_stream_progress(native.stream_path,&received,&total)!=1||received!=total){snprintf(native.message,sizeof(native.message),"请等当前歌曲缓存完成，或选择热点 + 蓝牙耳机继续在线播放");return true;}
   }
   native_suspend_output();
+  native.art_retry_at=0;
+#ifdef NETEASE_KEEP_SONGS
+  companion.art=false;
+#endif
   for(int i=1;i<5;i++)native_cancel(&native.jobs[i].pid);
   bool started=native_job_start(0,"audio-output","audio",arg,true);if(!started){native.output_resume=false;native.paused=true;native.decoder_error=true;}return started;
 }
 
 static bool native_player_value(cJSON *request,bool seek){
+#if defined(ZX_SONY_WIRED) && !defined(ZX_STOCK_DIRECT)
+ if(native.sony_wired||(!seek&&!native_wireless_audio()))return false;
+#endif
  cJSON *item=cJSON_GetObjectItemCaseSensitive(request,"value");
  if(!cJSON_IsNumber(item)||item->valuedouble!=item->valueint||
     item->valueint<0||item->valueint>(seek?86400000:120))return false;

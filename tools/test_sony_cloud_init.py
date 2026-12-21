@@ -2,7 +2,7 @@
 """Replay the generated UI bundle in an offscreen Qt scene, without a device.
 
 Run with Python 3 and qmltestrunner or PySide6. Node, when available, also
-exercises failure injection and the optional Wili entry. No network is used.
+exercises failure injection and a changed bundle. No network is used.
 """
 import argparse
 import hashlib
@@ -63,7 +63,7 @@ def qt_trials(folder, body):
                             env=env, timeout=45)
     text = report.read_text(encoding="utf-8") if report.exists() else ""
     entries = re.findall(r"INIT_CASE ([a-z-]+) (\d+)", text)
-    if result.returncode or len(entries) != 8 or not re.search(r"PASS.*::test_repeat\(\)", text):
+    if result.returncode or len(entries) != 10 or not re.search(r"PASS.*::test_repeat\(\)", text):
         raise RuntimeError("Qt shell replay incomplete\n" + text[-2400:])
     version = re.search(r"QtTest library ([0-9.]+)", text)
     return {"version": version[1] if version else "unknown",
@@ -78,11 +78,13 @@ def node_trials(folder, body, required):
             raise RuntimeError("Node requested but unavailable")
         print("SKIP Node fault injection (node not found)")
         return []
-    alternate = folder / "alternate.qml"
-    wili = ROOT / "resources/astrapod/SonyWiliEntry.qml"
-    alternate.write_bytes(wili.read_bytes() + b"\n// different helper fixture\n")
+    raw = body.read_bytes()
+    if any(s in raw for s in (b"ZX300SonyWiliEntry.qml", b"wiliUrl", b"shellWithWili")):
+        raise RuntimeError("Removed app is still reachable")
     changed = folder / "changed.js"
-    build(changed, "--wili-entry", alternate)
+    # Exercise fingerprint replacement with an otherwise identical shell.
+    changed.write_bytes(re.sub(rb'var fingerprint="[a-f0-9]{64}"',
+                               b'var fingerprint="' + b'0' * 64 + b'"', raw, count=1))
     return json.loads(subprocess.check_output([node, STUB, body, changed], timeout=30))
 
 

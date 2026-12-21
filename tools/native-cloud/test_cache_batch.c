@@ -42,6 +42,7 @@ static struct {
     bool art_ready;
     char lrc[128],thumb_id[24];
     unsigned art_revision,lyric_revision,thumb_revision,art_retry_at;
+    uint64_t thumb_started;
 } native;
 static char verb[32],argument[64],reply[12288],err[128];
 static int failures,cancelled,downloads;
@@ -89,7 +90,12 @@ static bool media_lyrics(const char *id,char *out,size_t size){
 }
 static bool low_memory;
 static bool native_memory_busy(void){return low_memory;}
+#ifdef ZX300_RUST_LITE
+static uint32_t rust_thumb_delay;
+#endif
 #include "cache_media.h"
+static bool cache_to_card;
+static bool cache_card_ready(void){return false;}
 #include "cache_batch.h"
 static void check_memory_pause(void){
     low_memory=true;
@@ -113,6 +119,29 @@ static void check_memory_pause(void){
     low_memory=false;downloads=0;native.thumb_revision=0;
 }
 static void check_companions(void){
+    art=false;
+    assert(media_offer("77",MEDIA_PLAY)&&media_offer("77",MEDIA_BATCH)&&media.count==1);
+    native.jobs[4].pid=12;strcpy(native.jobs[4].arg,"78");
+    media_tick();assert(!media.pid&&media_waiting("77",MEDIA_ART));
+    native.jobs[4].pid=0;native.jobs[1].pid=42;
+    media_tick();assert(!media.pid&&media_waiting("77",MEDIA_ART));
+    native.jobs[1].pid=0;
+    art=true;media_notify("77",MEDIA_ART);media_tick();
+    assert(!media.pid&&!media.count&&native.thumb_revision==1);
+    native.thumb_revision=0;
+#ifdef ZX300_RUST_LITE
+    rust_thumb_delay=4000;native.thumb_started=clock_ms;
+    clock_ms+=3999;assert(media_thumbnail_deferred());
+    clock_ms++;assert(!media_thumbnail_deferred());
+    rust_thumb_delay=UINT32_MAX;assert(media_thumbnail_deferred());
+    /* A real playlist entry still makes progress in the thumbnail pause. */
+    art=false;assert(media_offer("77",MEDIA_BATCH));media_tick();
+    assert(media_writing("77",MEDIA_ART));
+    art=true;media_tick();assert(!media.count);
+    native.thumb_revision=0;rust_thumb_delay=0;
+#else
+    assert(!media_thumbnail_deferred());
+#endif
     /* A cover requested while the radio was idle must give the radio back
      * when buffering, streaming or next-track prefetch starts. */
     native.jobs[4].pid=42;native.buffering=true;media_tick();
@@ -188,6 +217,11 @@ static void check_companions(void){
 int main(void){
     native.active=true;
     check_memory_pause();
+    assert(batch_start(""));batch_tick();
+    cache_to_card=true;
+    strcpy(reply,"page\t0\t1\n5\t90\tFive\tArtist\n");batch_tick();
+    assert(!batch.running&&!downloads&&!held&&!strcmp(batch.status,"storage"));
+    cache_to_card=false;
     assert(!batch_start("../a"));assert(batch_start("91234"));assert(!batch_start("5"));
     batch_tick();assert(held&&!strcmp(verb,"ui-playlist")&&!strcmp(argument,"91234:0"));
     strcpy(reply,"page\t0\t22\n");

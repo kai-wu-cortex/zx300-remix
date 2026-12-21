@@ -13,3 +13,7 @@ core
 .env
 *.tlv
 *.log
+*.p8
+*.jwt
+apple-developer-token
+developer-token

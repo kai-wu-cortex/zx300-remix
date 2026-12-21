@@ -1,4 +1,20 @@
 /* SPDX-License-Identifier: MIT. minimp3 header helpers must be included first. */
+/* A seek index predicts a byte position, not a frame boundary. Validate
+ * consecutive headers once after each reset, then trust only the exact
+ * frame length consumed by the system codec. */
+static inline int stock_mp3_frame(const unsigned char *data,int length,int synced,int *skip){
+ int frame=0,free_bytes=0;
+ *skip=0;
+ if(length<4)return 0;
+ if(synced){
+  if(!hdr_valid(data)||!hdr_bitrate_kbps(data))return 0;
+  frame=hdr_frame_bytes(data,0)+hdr_padding(data);
+ }else *skip=mp3d_find_frame(data,length,&free_bytes,&frame);
+ if(frame<=4||free_bytes||*skip<0||*skip>length-frame)return 0;
+ const unsigned char *header=data+*skip;
+ if(HDR_GET_LAYER(header)!=1)return 0;
+ return frame;
+}
 struct mp3_seek_index {uint64_t start,bytes,frames;unsigned rate,kbps,frame_samples;int toc_valid;unsigned char toc[100];};
 static uint32_t mp3_be32(const unsigned char*p){return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];}
 static int mp3_seek_index(struct mp3_seek_index*i,const unsigned char*data,size_t size,uint64_t start,uint64_t total){

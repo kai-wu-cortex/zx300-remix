@@ -12,7 +12,8 @@ import sys
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1] / "tools")]
 import standalone_transaction as transaction
-from source_verify import BASE, PATHS, PAN_PATHS, PAN_CLIENTS, row_paths
+from source_verify import (BASE, PATHS, PAN_PATHS, PAN_CLIENTS, ENTRY, ENTRY_PAN_PATHS,
+                           CATALOG_HELPERS, ENTRY_CATALOG_PATHS, absent_backup, row_paths)
 
 BUSYBOX = "/system/xbin/busybox"
 FIELDS = {"path", "before", "before_mode", "before_size", "after", "mode", "size"}
@@ -26,6 +27,13 @@ for pan_name in client client-audio; do
  test "$pan_rc" = 1 && test -z "$pan_pids" || exit 48
 done'''
 
+CATALOG_IDLE = r'''for helper_name in sony-stream-catalog-reader sony-catalog-indexer; do
+ helper_rc=0
+ helper_pids=$($B pidof "$helper_name") || helper_rc=$?
+ test "$helper_rc" = 1 && test -z "$helper_pids" || exit 49
+done
+$B awk '$1=="zx-sony-stream"{busy=1} END{exit busy ? 1 : 0}' /proc/mounts'''
+
 
 def generate(ident, rows, guards, pending_hash, rollback=False):
     """guards is trusted, host-generated shell, never text from a device."""
@@ -36,11 +44,17 @@ def generate(ident, rows, guards, pending_hash, rollback=False):
         raise ValueError("Invalid source transaction admission")
     paths = row_paths(rows)
     for row, path in zip(rows, paths):
+        missing = row.get('before') is None
+        before_ok = (paths == ENTRY_CATALOG_PATHS and path in CATALOG_HELPERS
+                     and type(row.get('before_mode')) is int and row['before_mode'] == 0
+                     and type(row.get('before_size')) is int and row['before_size'] == 0) if missing else (
+                     isinstance(row.get('before'), str) and type(row.get('before_mode')) is int
+                     and row['before_mode'] in (0o644, 0o755)
+                     and type(row.get('before_size')) is int and 0 < row['before_size'] <= 128 * 1024**2)
         if (not isinstance(row, dict) or set(row) != FIELDS or row["path"] != path
-                or not isinstance(row["before"], str)
-                or type(row["before_mode"]) is not int or row["before_mode"] not in (0o644, 0o755)
-                or (path in PAN_CLIENTS and (row["mode"] != 0o755 or row["before_mode"] != 0o755))
-                or type(row["before_size"]) is not int or not 0 < row["before_size"] <= 128 * 1024**2
+                or not before_ok
+                or (path in (*PAN_CLIENTS, ENTRY, *CATALOG_HELPERS) and
+                    (row["mode"] != 0o755 or (not missing and row["before_mode"] != 0o755)))
                 or type(row["size"]) is not int or row["size"] <= 0):
             raise ValueError("Invalid existing file or delta order")
     transaction.validate(rows)
@@ -190,27 +204,40 @@ restore_enabled() {
  marker "$EN"
  check "$EN" "$enabled_hash"
 }
-""".replace("@PAN_IDLE@", PAN_IDLE + "\n" if paths == PAN_PATHS else "")]
+""".replace("@PAN_IDLE@", (PAN_IDLE + "\n" + CATALOG_IDLE + "\n") if paths == ENTRY_CATALOG_PATHS
+            else PAN_IDLE + "\n" if paths in (PAN_PATHS, ENTRY_PAN_PATHS) else "")]
     for side in ("before", "after", "mixed", "backups", "staging", "copy_new"):
         script.append(side + "() {")
         for i, row in enumerate(rows):
             path = row["path"]
             before = f"{row['before']} {row['before_size']} {row['before_mode']:o}"
             after = f"{row['after']} {row['size']} {row['mode']:o}"
+            missing = row['before'] is None
             if side == "before":
-                line = f"item /{path} {before}"
+                line = f"absent /{path}" if missing else f"item /{path} {before}"
             elif side == "after":
                 line = f"item /{path} {after}"
             elif side == "mixed":
-                line = f"item /{path} {before} || item /{path} {after}"
+                line = (f"absent /{path} || item /{path} {after}" if missing else
+                        f"item /{path} {before} || item /{path} {after}")
             elif side == "backups":
-                line = f'item "$TX/backup/{i}" {before}'
+                if missing:
+                    marker = absent_backup(ident,i,path)
+                    line = (f'item "$TX/backup/{i}.absent" {hashlib.sha256(marker).hexdigest()} {len(marker)} 600\n'
+                            f' absent "$TX/backup/{i}"')
+                else:
+                    line = f'item "$TX/backup/{i}" {before}'
             elif side == "staging":
                 line = (f'check "$STAGE/new/{path}" {row["after"]}\n'
                         f' test "$($B stat -c %s "$STAGE/new/{path}")" = {row["size"]}')
             else:
                 line = (f'$B cp "$STAGE/new/{path}" "$TX/new/{path}"\n'
                         f' check "$TX/new/{path}" {row["after"]}')
+                if missing:
+                    marker = absent_backup(ident,i,path).decode('ascii')
+                    line += (f'\n absent "$TX/backup/{i}.absent"\n'
+                             f' (set -C; $B printf %s \'{marker}\' > "$TX/backup/{i}.absent")\n'
+                             f' $B chmod 600 "$TX/backup/{i}.absent"')
             script.append(" " + line)
         script.append("}")
 
@@ -351,4 +378,7 @@ restore_enabled
 armed=0
 echo SOURCE_COMMITTED
 """])
-    return ("\n".join(script) + "\n").encode("utf-8")
+    code = "\n".join(script) + "\n"
+    if paths == ENTRY_CATALOG_PATHS and not rollback:
+        code = code.replace('$B mkdir "$TX"\n', '$B mkdir "$TX"\n$B mkdir "$TX/backup"\n')
+    return code.encode("utf-8")

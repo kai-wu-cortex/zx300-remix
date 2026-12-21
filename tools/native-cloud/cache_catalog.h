@@ -38,14 +38,29 @@ static bool catalog_write_row(FILE *out,const char *json){
     return fputs(json,out)>=0&&fputc('\n',out)!=EOF;
 }
 static bool catalog_compact(cJSON *song,const char *id,FILE *out){
-    cJSON *row=cJSON_CreateObject();
     const cJSON *q=cJSON_GetObjectItemCaseSensitive(song,"quality");
     const char *name=nstr(song,"name"),*artist=nstr(song,"artist");
+    int duration=nint(song,"duration");
+    bool has_art=media_cover(id);
+#ifdef ZX300_RUST_LITE
+    /* The validated metadata already owns these strings. Avoid allocating
+     * and then serializing a second DOM for every row in the library. */
+    struct zx_library_fields fields={
+        .id=id,.name=name,.artist=artist,
+        .level=q?nstr(q,"level"):NULL,.format=q?nstr(q,"format"):NULL,
+        .duration=duration,.art=has_art
+    };
+    unsigned char scratch[CATALOG_ROW_LIMIT+1];
+    if(zx_library_row(&fields,scratch,sizeof(scratch)))
+        return catalog_write_row(out,(const char *)scratch);
+#endif
+    /* Keep complete long names and escaped metadata above the fast limit. */
+    cJSON *row=cJSON_CreateObject();
     bool ok=row&&cJSON_AddStringToObject(row,"id",id)&&
         cJSON_AddStringToObject(row,"name",*name?name:id)&&
         cJSON_AddStringToObject(row,"artist",artist)&&
-        cJSON_AddNumberToObject(row,"duration",nint(song,"duration"))&&
-        cJSON_AddBoolToObject(row,"artLocal",media_cover(id));
+        cJSON_AddNumberToObject(row,"duration",duration)&&
+        cJSON_AddBoolToObject(row,"artLocal",has_art);
     if(ok&&q){
         cJSON *quality=cJSON_AddObjectToObject(row,"quality");
         ok=quality&&cJSON_AddStringToObject(quality,"level",nstr(q,"level"))&&
@@ -408,8 +423,25 @@ static bool catalog_window(FILE *f,const struct catalog_header *h,int index,cons
     }
     if(restart){native_stop_audio();native_drop_prefetch();}
     cJSON_Delete(native.queue);native.queue=rows;native.index=index-start;
+    if(restart)native_selection_changed(native.index);
+#if defined(ZX300_RUST_LITE) && defined(NETEASE_KEEP_SONGS)
+    native.queue_revision++;
+#endif
     catalog.file=*h;catalog.base=start;
     return true;
+}
+/* For internal shuffle only. External requests must still provide both
+ * their ticket and song ID to catalog_bind. Never replace a newer list. */
+static inline bool catalog_jump(int index){
+    if(index<0||index>=(int)catalog.file.count)return false;
+    if(index>=catalog.base&&index<catalog.base+cJSON_GetArraySize(native.queue))return true;
+    struct catalog_header h;
+    FILE *f=catalog_open(catalog.file.ticket,&h);
+    if(!f)return false;
+    cJSON *row=catalog_rows(f,&h,index,1);
+    bool ok=row&&catalog_window(f,&h,index,nstr(cJSON_GetArrayItem(row,0),"id"),true);
+    cJSON_Delete(row);fclose(f);
+    return ok;
 }
 static bool catalog_bind(const char *ticket,int index,const char *id){
     struct catalog_header h;

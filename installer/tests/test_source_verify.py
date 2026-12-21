@@ -88,6 +88,25 @@ class BootVerification(unittest.TestCase):
             u.link_proof(d,self.previous,dict(id=ID,sources=[link]))
         d.raw.assert_not_called()
 
+    def test_interruption_guard_fits_legacy_adb_and_runs_under_locks(self):
+        import source_upgrade as u
+        stale=dict(id='8'*16,pending='6'*64)
+        meta=dict(id=ID,boot=AFTER,interrupted=stale)
+        prior=dict(self.previous['prior'],boot=self.previous['profile']['normal']['/emmc@bootimg'])
+        d=Mock()
+        d.serial_digest=self.previous['profile']['device_sha256']
+        with patch.object(u,'basic',return_value=dict(model='0x23000004')), \
+             patch.object(u,'audit_rx',return_value=(prior,21)), \
+             patch.object(u,'link_proof',return_value='9'*64):
+            u.check_prior(d,self.previous,ID,meta)
+            guards=u.apply_guards(d,self.previous,meta,False)
+        probes=[c.args[0] for c in d.shell.call_args_list]
+        self.assertEqual(probes[-1],u.interrupted_guard(stale))
+        self.assertTrue(all(len(s.encode('ascii'))+128 < 4096 for s in probes))
+        self.assertIn(u.interrupted_guard(stale),guards)
+        self.assertIn(u.source_engine.PAN_IDLE,guards)
+        self.assertIn(AFTER,guards)
+
     def test_pan_requires_explicit_verified_source_and_idle(self):
         import source_upgrade as u
         self.pan_inventory()
@@ -106,8 +125,10 @@ class BootVerification(unittest.TestCase):
 
     def test_recursive_pan_upgrade_and_later_app_only_build(self):
         import source_upgrade as u
+        self.previous['files'][sv.ENTRY]['mode'] = 0o755
         self.pan_inventory()
         installed = dict(self.old)
+        script = (ROOT/'tools/zx300_sony_cloud_entry.sh').read_bytes().replace(b'\r\n', b'\n')
         arm = bytearray(64)
         arm[:6] = b'\x7fELF\x01\x01'
         arm[18] = 40
@@ -121,7 +142,7 @@ class BootVerification(unittest.TestCase):
         device.shell.side_effect = lambda cmd,*_: ('idle' if 'pan_name' in cmd else '32768 4096 500000')
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(u,'original',return_value=self.previous), \
-             patch.object(u,'source_head',return_value=COMMIT), \
+             patch.object(u,'source_head',return_value=COMMIT), patch.object(u,'source_entry',return_value=script), \
              patch.object(u,'source_folders'), patch.object(u,'link_proof',return_value='8'*64), \
              patch.object(u,'admit_before',return_value=dict(boot=BEFORE,transactions=21)):
             root = Path(tmp).resolve()
@@ -139,16 +160,19 @@ class BootVerification(unittest.TestCase):
                 (build/'build.json').write_bytes(canonical(proof))
                 u.prepare(device,work,build,COMMIT,verified=parent,with_pan=pan)
                 _,meta = u.load_plan(device,work)
-                names = sv.PAN_PATHS if pan else sv.PATHS
+                names = sv.ENTRY_PAN_PATHS if pan else sv.ENTRY_PATHS
                 self.assertEqual(sv.row_paths(meta['rows']), names)
                 for i,name in enumerate(names):
                     self.assertEqual((work/'originals'/str(i)).read_bytes(),installed[name])
                     installed[name] = (work/'new'/str(i)).read_bytes()
                 self.assertEqual(installed[sv.PATHS[-1]],checks(installed))
+                self.assertEqual(installed[sv.ENTRY],script)
+                selected = [installed[path] for path in names[:-2]]
+                with self.assertRaisesRegex(ValueError, 'music-only'):
+                    u.payload(self.previous,meta,selected[:-1]+[script+b'wiliwili-controller'])
                 if pan:
-                    selected = [(work/'new'/str(i)).read_bytes() for i in range(6)]
-                    for bad in [selected[:-1],selected[:4]+selected[4:][::-1],
-                                selected[:4]+[b'ZX300_PAN_KEYS',selected[5]]]:
+                    for bad in [selected[:-1],selected[:4]+selected[4:6][::-1]+[script],
+                                selected[:4]+[b'ZX300_PAN_KEYS',selected[5],script]]:
                         with self.assertRaises(ValueError):
                             u.payload(self.previous,meta,bad)
                 plan = sha((work/'plan.json').read_bytes())
@@ -162,7 +186,7 @@ class BootVerification(unittest.TestCase):
                                    'apply-verified.json':canonical(verified)}.items():
                     (work/name).write_bytes(data)
                 parent = work
-            for name in ('originals/4','new/5','new/6','new/7','build.json'):
+            for name in ('originals/4','originals/6','new/5','new/6','new/7','new/8','build.json'):
                 path = root/'upgrade1'/name
                 good = path.read_bytes()
                 path.write_bytes(good+b'x')
@@ -385,7 +409,8 @@ class BootVerification(unittest.TestCase):
         self.pan_inventory()
         installed = dict(self.old)
         records, sources, damaged = {}, [], []
-        for ident, names in [('6'*16, sv.PATHS), ('8'*16, sv.PAN_PATHS)]:
+        for ident, names in [('6'*16, sv.PATHS), ('8'*16, sv.PAN_PATHS),
+                             ('7'*16, sv.ENTRY_PATHS)]:
             tx = sv.BASE+'source-'+ident+'/'
             state = 'data/zx300-remix-source-'+ident+'/'
             records[tx+'state'] = b'committed\n'
@@ -399,8 +424,8 @@ class BootVerification(unittest.TestCase):
             records[tx+'engine-id'] = (sha(canonical(rows))+'\n').encode()
             sources.append(dict(id=ident, rows=rows, pending=sha(records[state+'pending']),
                                 result=sha(records[state+'result']),engine=sha(records[tx+'engine-id'])))
-            damaged.append(tx+'backup/5')  # old table vs. audio client
-        self._check_boot_receipt(sources, installed, records, damaged, sv.PAN_PATHS)
+            damaged.append(tx+'backup/'+str(names.index(sv.ENTRY) if sv.ENTRY in names else 5))
+        self._check_boot_receipt(sources, installed, records, damaged, sv.ENTRY_PAN_PATHS)
 
     def _check_boot_receipt(self, sources=(), installed=None, records=None, damaged=(), names=sv.PATHS):
         if installed is None:
@@ -451,8 +476,8 @@ class BootVerification(unittest.TestCase):
             run(False)
             self.assertFalse(result.exists())
             put(boot, AFTER.encode()+b'\n')
-            if names == sv.PAN_PATHS:
-                for i in (4, 5, 7):
+            if names in (sv.PAN_PATHS, sv.ENTRY_PAN_PATHS):
+                for i in (4, 5, len(names)-1) + ((6,) if sv.ENTRY in names else ()):
                     put(TX+'backup/'+str(i), b'bad')
                     run(False)
                     self.assertFalse(result.exists())

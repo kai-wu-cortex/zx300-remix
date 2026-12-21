@@ -1,6 +1,12 @@
 /* SPDX-License-Identifier: MIT. Recovery preserves the current song and its
  * playback position. Only a full stop discards the stream and retry budget. */
 static void native_stop_audio(void){
+#ifdef ZX_STOCK_DIRECT
+ native.stock_wired=false;
+#endif
+#ifdef ZX_SONY_WIRED
+ native.sony_ready=0;native.sony_wired=false;
+#endif
  native.start=(struct stream_start){0};
  native.download_recovering=false;native.download_retry_at=native.download_deadline=0;native.download_attempt=0;
  native.output_resume=false;native.start_seek=0;native.transport_lost=false;native.reconnect_deadline=native.reconnect_after=0;native.reconnect_attempt=0;
@@ -11,6 +17,12 @@ static void native_stop_audio(void){
  if(native.offline)native.stream_path[0]=0;else native_remove_stream(native.stream_path);native.offline=false;
 }
 static void native_suspend_output(void){
+#ifdef ZX_STOCK_DIRECT
+ native.stock_wired=false;
+#endif
+#ifdef ZX_SONY_WIRED
+ native.sony_ready=0;native.sony_wired=false;
+#endif
  native.output_resume=native.active&&native_song()&&native_playback_pending();
  native.download_recovering=false;native.download_retry_at=native.download_deadline=0;native.download_attempt=0;
  native.transport_lost=false;native.reconnect_deadline=native.reconnect_after=0;native.reconnect_attempt=0;
@@ -41,6 +53,11 @@ static void native_resume_output(void){
   if(!native_start_stream(&native.stream,native.stream_path,sizeof(native.stream_path),nstr(native_song(),"id"),"stream"))return;
   native.stream_failed=false;
  }
+#ifdef ZX_STOCK_DIRECT
+ native.stock_wired=!native_wireless_audio();
+#elif defined(ZX_SONY_WIRED)
+ native.sony_wired=!native_wireless_audio();
+#endif
  native.output_resume=false;native.waiting=true;native.message[0]=0;
 }
 static void native_reconnect_audio(void){

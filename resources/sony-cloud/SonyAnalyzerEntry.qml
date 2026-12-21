@@ -23,6 +23,208 @@ Item {
  property real nextLookup:0
  function resetMeter(){meter=null;meterPage=null;lastTime=-1;changed=0;track="";nextLookup=0;}
  property bool stopped:false
+ // When the audio service has already stopped, NetEase is hidden before
+ // its own toast can be read. Keep cancellation visible on the Sony page.
+ property string releaseNotice:""
+ function notifyReleaseFailure(reason){
+  if(stopped)return;
+  releaseNotice=reason;
+  noticeTimeout.restart();
+ }
+ Timer {id:noticeTimeout;interval:3600;onTriggered:bridge.releaseNotice=""}
+ Loader {
+  objectName:"SonyReleaseNotice";parent:bridge.rootItem||bridge
+  active:!!bridge.releaseNotice&&!bridge.stopped&&!!bridge.nativeApp&&!bridge.nativeApp.visible
+  x:20;y:575;z:185;width:440;height:100
+  sourceComponent:Component {
+   Rectangle {
+    color:"#eb222326";radius:16
+    Text {anchors.fill:parent;anchors.margins:12;horizontalAlignment:Text.AlignHCenter
+     verticalAlignment:Text.AlignVCenter;wrapMode:Text.Wrap;maximumLineCount:2;elide:Text.ElideRight
+     textFormat:Text.PlainText;color:"white";font.pixelSize:21;text:bridge.releaseNotice}
+   }
+  }
+ }
+ // Keep folder navigation dormant until an explicit, wired confirmation.
+ Loader {
+  id:songPicker;active:false;visible:false
+  property var hostBridge:bridge
+  sourceComponent:Component {
+   SonyStartSong {
+    bridge:songPicker.hostBridge
+    onDispatched:{
+     var host=bridge&&bridge.nativeApp;
+     if(host&&accepted&&accepted.stream){
+      if(host.sonyCatalogFile===accepted&&accepted.name===name)host.catalogDispatched(accepted);
+      return;
+     }
+     if(host&&host.closing&&host.sonyHandoff&&host.sonyHandoff===accepted&&accepted.direct&&
+        host.sonyHandoff.name===name)bridge.observeSelection(host.sonyHandoff);
+    }
+    onFailed:{var o=bridge&&bridge.nativeApp;if(o&&typeof o.sonySelectionFailed==="function")o.sonySelectionFailed(reason);}
+   }
+  }
+ }
+ function beginSong(file){
+  if(!file||!file.direct||!nativeApp||file!==nativeApp.sonyHandoff||stopped)return false;
+  stopObservation();releaseNotice="";endGuide();
+  songPicker.active=true;
+  return !!songPicker.item&&songPicker.item.start(file.name,file);
+ }
+ function beginCatalog(file){
+  if(stopped||!catalogControls.sourceComponent||!file||file.stream!==true||!nativeApp||nativeApp.sonyCatalogFile!==file||
+     nativeApp.sonyHandoff||observation||typeof nativeApp.catalogCurrent!=="function"||
+     !nativeApp.catalogCurrent(file)||typeof nativeApp.catalogDispatched!=="function"||
+     (songPicker.item&&songPicker.item.busy))return false;
+  releaseNotice="";endGuide();songPicker.active=true;
+  return !!songPicker.item&&songPicker.item.start(file.name,file);
+ }
+ // A click only starts an observation. The file reader, PCM owner and
+ // original player clock must agree before reporting a Sony session.
+ property var observation:null
+ function stopObservation(){sessionPoll.stop();observation=null;}
+ function observeSelection(file){
+  stopObservation();
+  if(!file||!file.direct||!(file.ticket>0)||!(file.rate>0)||stopped)return;
+  observation={ticket:file.ticket,rate:file.rate,start:Date.now(),prior:null,inflight:false,
+               selectHx:nativeApp&&nativeApp.sonySelectHx===true};
+  sessionPoll.start();
+ }
+ function playbackSample(includeEnd,wiredJack){
+  var p=player();
+  if(!p||!p.enabled||currentDialog())return null;
+  var output=p.output_device_connect;
+  // 2.02 omits the route on the ordinary cover page. Never substitute
+  // the jack for an explicit USB, Bluetooth or unknown firmware route.
+  if(output===undefined&&p.objectName==="MusicPlayerDefault"&&(wiredJack===35||wiredJack===44)&&
+     p.update_db_counter!==undefined&&p.meta_data&&typeof p.onNotifySeekError==="function"&&
+     typeof p.pressed==="function"&&typeof p.released==="function"&&typeof p.playEnded==="function"){
+   output=wiredJack;
+  }else if([0,1,2].indexOf(output)<0)return null;
+  var at=p.currently_playing_time,duration=p.total_playback_time,id=p.entry_id;
+  if(typeof at!=="number"||typeof duration!=="number"||!isFinite(at)||!isFinite(duration)||
+     !(duration>0&&at>=0&&(at<duration||(includeEnd===true&&at===duration)))||
+     !(p.currentry_playtrack_num>=1&&p.currentry_playtrack_num<=p.total_playtrack_num)||
+     !((typeof id==="number"&&id>0)||(typeof id==="string"&&id&&id!=="0")))return null;
+  return {page:p,id:id,pos:at,duration:duration,track:p.currentry_playtrack_num,tracks:p.total_playtrack_num,output:output};
+ }
+ // Compiled into the explicit catalog lab only. The normal bundle has
+ // no stock transport component and cannot synthesize a player gesture.
+ Loader {
+  id:catalogControls;visible:false;active:false
+  sourceComponent:Component { SonyOnlineControls {} }
+ }
+ readonly property var catalogControl:catalogControls.item
+ function bindCatalogControls(f,v){
+  if(stopped||!nativeApp||!catalogControls.sourceComponent||!v||v.confirmed!==true)return;
+  catalogControls.active=true;
+  if(catalogControl&&!catalogControl.selection)catalogControl.bind(bridge,f,v);
+ }
+ function retireCatalogControls(){
+  if(catalogControl)catalogControl.retire();
+  catalogControls.active=false;
+ }
+ onStoppedChanged:if(stopped)retireCatalogControls()
+ function receiveSession(o,code,text,t){
+  if(!o||o!==observation)return;
+  o.inflight=false;
+  if(stopped||!nativeApp||nativeApp.visible||t<o.start||t-o.start>(o.confirmed?45000:24000)){stopObservation();return;}
+  var sample=playbackSample(),prev=o.prior,v=null;
+  if(code===200&&typeof text==="string"&&text.length<=256)try{v=JSON.parse(text);}catch(e){}
+  // File metadata describes the decoder input. Sony can output 4x PCM
+  // with HX enabled. Never infer the effect itself from that ratio.
+  var sameFamily=v&&(v.rate===o.rate||
+      ((o.rate===44100||o.rate===48000)&&v.rate===4*o.rate&&v.bits===32));
+  if(!v||v.ticket!==o.ticket||v.match!==true||!sameFamily||typeof v.stream!=="string"||
+     !/^[1-9][0-9]{0,19}$/.test(v.stream)||[16,24,32].indexOf(v.bits)<0){
+   if(o.confirmed&&v&&v.ticket&&v.ticket!==o.ticket)stopObservation();
+   o.prior=null;o.stable=null;return;
+  }
+  if(o.confirmed){considerHx(o,v,t);return;}
+  if(!sample){o.prior=null;return;}
+  sample.t=t;sample.rate=v.rate;sample.bits=v.bits;sample.hint=v.hint;sample.stream=v.stream;o.prior=sample;
+  if(!prev||sample.page!==prev.page||sample.track!==prev.track||sample.id!==prev.id||
+     sample.duration!==prev.duration||sample.output!==prev.output||prev.rate!==sample.rate||prev.bits!==sample.bits||prev.stream!==sample.stream||
+     t<=prev.t||t-prev.t>2200||sample.pos<=prev.pos||sample.pos-prev.pos>t-prev.t+1200)return;
+  var hint=prev.hint===v.hint&&typeof nativeApp.hxLabel==="function"?nativeApp.hxLabel(v.hint):"";
+  releaseNotice="Sony 原厂播放已确认 · 输出 "+(v.rate/1000)+" kHz"+(hint?"\n"+hint:"");
+  if(o.selectHx&&hint&&(o.rate===44100||o.rate===48000)){
+   observation={confirmed:sample,selectHx:true,start:t,ticket:o.ticket,rate:o.rate,inflight:false};
+   releaseNotice+=" · 请打开 HX 页";
+  }else stopObservation();
+  noticeTimeout.restart();
+ }
+ Timer {id:sessionPoll;repeat:true;interval:650;onTriggered:{
+  var o=bridge.observation,t=Date.now(),host=bridge.nativeApp;
+  if(!o||!host||host.visible||bridge.stopped||typeof host.request!=="function"){bridge.stopObservation();return;}
+  if(t<o.start||t-o.start>(o.confirmed?45000:24000)){
+   bridge.stopObservation();bridge.notifyReleaseFailure(o.confirmed?"未确认 HX 预设，已结束本次选型":"未确认 Sony 播放进度，请查看原厂播放页");return;
+  }
+  if(o.inflight||host.analysisOpen)return;
+  if(o.confirmed&&(!bridge.settingPage||bridge.settingPage.objectName!=="DseeHx")){o.stable=null;return;}
+  o.inflight=true;o.sent=t;
+  host.request("GET","analysis-sony",null,function(code,text){bridge.receiveSession(o,code,text,Date.now());});
+ }}
+ // Read the actual, localized radio rows. Never guess a firmware index.
+ Loader {
+  id:hxRows;visible:false
+  active:!!bridge.observation&&!!bridge.observation.confirmed&&!!bridge.settingPage&&
+         bridge.settingPage.objectName==="DseeHx"&&bridge.settingPage.is_available_dseehx_custom===true
+  sourceComponent:Component {
+   Item {
+    property alias options:choices
+    Repeater {
+     id:choices;model:bridge.settingPage?bridge.settingPage.dsee_hx_type_list:null
+     delegate:Item {
+      readonly property string title:typeof model.label==="string"?model.label:""
+      readonly property bool selected:model.check===true
+     }
+    }
+   }
+  }
+ }
+ function hxIndex(rows,mode,current){
+  if(!rows||rows.count!==5||typeof mode!=="number"||mode%1||mode<1||mode>5)return -1;
+  var names=[["标准","標準","standard"],["女声","女聲","female vocal"],
+             ["男声","男聲","male vocal"],["打击乐","打擊樂","percussion"],["弦乐","弦樂","strings"]];
+  var seen=0,checked=0,idx=-1;
+  for(var i=0;i<5;i++){
+   var row=rows.itemAt(i);
+   if(!row||!row.title)return -1;
+   var label=row.title.trim().toLowerCase(),which=-1;
+   for(var j=0;j<5;j++)if(names[j].indexOf(label)>=0)which=j;
+   if(which<0||(seen&(1<<which)))return -1;
+   seen|=1<<which;
+   if(row.selected){if(row.title!==current)return -1;checked++;}
+   if(which===mode-1)idx=i;
+  }
+  return checked===1&&seen===31?idx:-1;
+ }
+ function considerHx(o,v,t){
+  var p=settingPage,c=o.confirmed;
+  if(v.stream!==c.stream||v.rate!==c.rate||v.bits!==c.bits||v.hint!==c.hint||!o.selectHx){stopObservation();return;}
+  if(!p||p!==centerPage(true)||p.objectName!=="DseeHx"||currentDialog()||nativeApp.analysisOpen||
+     p.dsee_hx!==true||p.usb_connect!==false||p.is_source_direct!==false||p.is_clear_audio_plus!==false||
+     !p.enabled||p.is_activated===false||p.is_available_dseehx_custom!==true||
+     typeof p.dseeHxTypeNameChange!=="function"||!hxRows.item||!lastSetting||
+     t<o.sent||t-o.sent>1200||(gesture&&gesture.pressed)){o.stable=null;return;}
+  var rows=hxRows.item.options,current=p.dsee_hx_type_name,idx=hxIndex(rows,v.hint,current);
+  if(idx<0){o.stable=null;return;}
+  var expected=rows.itemAt(idx).title;
+  if(o.sentName){
+   if(current===o.sentName&&expected===current&&lastSetting==="DSEE HX · "+current){
+    stopObservation();notifyReleaseFailure("Sony HX 预设已读回 · "+current);
+   }
+   return;
+  }
+  var old=o.stable;
+  o.stable={page:p,from:current,to:expected,index:idx,t:t};
+  if(!old||old.page!==p||old.from!==current||old.to!==expected||old.index!==idx||
+     t-old.t<150||t-old.t>2200||lastSetting!=="DSEE HX · "+current)return;
+  if(current===expected){stopObservation();notifyReleaseFailure("Sony HX 已匹配 · "+current);return;}
+  o.sentName=expected; // One shot. Only a subsequent readback can confirm it.
+  try{p.dseeHxTypeNameChange(idx);}catch(e){stopObservation();notifyReleaseFailure("未确认 HX 设置，已停止选型");}
+ }
  function child(p,i){return p&&p.children&&p.children.length>i?p.children[i]:null;}
  function currentDialog(){
   var loader=child(child(child(rootItem,6),0),2);
@@ -213,6 +415,7 @@ Item {
  }
  Connections {
   target:bridge.nativeApp
+  onVisibleChanged:if(bridge.nativeApp&&bridge.nativeApp.visible&&bridge.guideName)bridge.endGuide()
   onAnalysisOpenChanged:if(bridge.nativeApp&&!bridge.nativeApp.analysisOpen&&bridge.nativeApp.analysisSony===bridge){
    bridge.resetMeter();
    bridge.scheduleSync();
@@ -234,9 +437,195 @@ Item {
   scan(child(d,0),null,0);
   return (title||other)?choice:null;
  }
+ // A menu reports the switch the user selected, never DSP execution.
+ // Read only the registered centre page. The model initializes after the
+ // first frame, so require two settled observations of this same object.
+ property Item settingPage:null
+ property string settingCandidate:""
+ property string lastSetting:""
+ property double lastSettingAt:0
+ function recentSetting(t){
+  return !stopped&&lastSetting&&t>=lastSettingAt&&t-lastSettingAt<forgetSetting.interval?lastSetting:"";
+ }
+ property double settingAt:0
+ Timer {id:forgetSetting;interval:180000;onTriggered:bridge.lastSetting=""}
+ function readSetting(t){
+  var p=centerPage(true);
+  var hx=p&&p.objectName==="DseeHx";
+  if(!p||(!hx&&p.objectName!=="SoundEnhancementSetting")){
+   settingPage=null;settingCandidate="";settingAt=0;
+   if(p&&(p.objectName==="DseeAi"||p.objectName==="DseeHx"))lastSetting="";
+   return;
+  }
+  var ai=hx?false:p.has_feature_dsee_ai,value=hx?p.dsee_hx:ai?p.is_dsee_ai_on:p.dsee_hx_enabled;
+  if(typeof ai!=="boolean"||typeof value!=="boolean"||p.usb_connect!==false||
+     p.is_source_direct===true||p.is_clear_audio_plus===true||
+     !p.enabled||p.is_activated===false||typeof p[hx?"dseeHxChange":ai?"selectDseeAi":"goToDseeHx"]!=="function"||
+     (hx&&(p.is_source_direct!==false||p.is_clear_audio_plus!==false))){
+   settingPage=null;settingCandidate="";lastSetting="";return;
+  }
+  var label=(ai?"DSEE AI":"DSEE HX")+(value?" · 开":" · 关");
+  var preset=hx?p.dsee_hx_type_name:p.dsee_hx_type;
+  if(!ai&&value&&typeof preset==="string"&&preset.length>0&&
+     preset.length<=32&&!/[\x00-\x1f]/.test(preset))
+    label="DSEE HX · "+preset;
+  if(p!==settingPage||label!==settingCandidate||t<settingAt||t-settingAt>1000){
+   settingPage=p;settingCandidate=label;settingAt=t;lastSetting="";
+  }else if(t-settingAt>=150){
+   lastSettingAt=t;lastSetting=label;settingAt=t;forgetSetting.restart();
+  }
+ }
+ // A Sony row number belongs to one live folder model, never to a cloud
+ // song ID. Keep the filename as a manual guide if any evidence is missing.
+ property string guideName:""
+ property double guideUntil:0
+ property Item guidePage:null
+ property int guideDepth:0
+ property int guideNext:0
+ property double guideTapAt:0
+ property var guideSeen:null
+ property var guideReady:null
+ readonly property string memoryIcon:"qrc:/common/ic_music_library_list_storage_internal_memory.png"
+ function endGuide(){
+  selectHit.pending=null;
+  guideExpiry.stop();guideName="";guideUntil=0;guidePage=null;
+  guideDepth=0;guideNext=0;guideTapAt=0;guideSeen=null;guideReady=null;
+ }
+ function guideSonyFile(fileName){
+  endGuide();
+  if(stopped||typeof fileName!=="string"||fileName.length>=240||
+     !/^.+\.(mp3|flac)$/.test(fileName)||/^[. ]|[\\/:*?"<>|\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/.test(fileName))return false;
+  guideName=fileName;guideUntil=Date.now()+180000;guideExpiry.start();return true;
+ }
+ Timer {id:guideExpiry;interval:180000;onTriggered:bridge.endGuide()}
+ function currentFolder(){
+  if(stopped||!nativeApp||nativeApp.visible||nativeApp.analysisOpen||currentDialog()||
+     handoffGrid||settlingGrid||(gesture&&(gesture.pressed||gesture.swipeDirection)))return null;
+  var p=centerPage(true);
+  if(!p||!p.enabled||p.is_activated===false||p.rotation!==0||p.scale!==1||
+     p.width!==480||p.height<200||p.state!=="DataExists"||!p.list||
+     !/^(First|Second|Third|Fourth|Fifth|Sixth|Seventh|Eighth)LayerFolderList$/.test(p.objectName)||
+     typeof p.touchListAt!=="function"||typeof p.createContextMenu!=="function"||
+     typeof p.setScrollPositionResume!=="function"||p.storage_icon_path!==memoryIcon)return null;
+  return p;
+ }
+ // Observe the user's own taps. An unrelated folder named NetEase on a
+ // card, a resumed page or a skipped level cannot establish this path.
+ Connections {
+  target:bridge.guidePage
+  onTouchListAt:{
+   var p=bridge.guidePage;
+   bridge.guideNext=0;
+   if(!p||p.storage_icon_path!==bridge.memoryIcon)return;
+   if(bridge.guideDepth===1&&item_text==="MUSIC")bridge.guideNext=2;
+   if(bridge.guideDepth===2&&p.title==="MUSIC"&&item_text==="NetEase")bridge.guideNext=3;
+   bridge.guideTapAt=Date.now();
+   if(bridge.guideDepth===3)bridge.endGuide();
+  }
+ }
+ function findGuideRow(p,t){
+  if(!p||p!==guidePage||guideDepth!==3||p.title!=="NetEase"||
+     p.objectName!=="ThirdLayerFolderList"||p.storage_icon_path!==memoryIcon||
+     p.update_db_counter===undefined||p.update_db_counter===null)return null;
+  var view=null;
+  for(var i=0;i<p.children.length;i++){
+   var v=p.children[i];
+   if(v.model!==p.list||typeof v.indexAt!=="function"||typeof v.itemAt!=="function")continue;
+   if(view)return null;
+   view=v;
+  }
+  if(!view||!view.visible||!view.enabled||view.opacity!==1||view.moving||view.dragging||
+     view.flicking||view.count<1||view.count>16||view.y<88)return null;
+  // Only inspect already instantiated 85px rows. Never scroll, populate
+  // delegates, or infer uniqueness from the visible portion of a big list.
+  var match=null;
+  for(i=0;i<view.count;i++){
+   var y=view.originY+85*i+42,row=view.itemAt(8,y),label=child(row,1);
+   if(!row||!row.enabled||row.height!==85||view.indexAt(8,y)!==i||
+      !label||label.is_show!==true||label.is_exist_contents_cache!==true||
+      label.is_pressed!==false||typeof label.item_text!=="string"||!label.item_text)return null;
+   if(label.item_text!==guideName)continue;
+   if(match||!row.visible||row.opacity!==1||!label.visible||!label.enabled||label.opacity!==1||
+      row.y<view.contentY||row.y+row.height>view.contentY+view.height)return null;
+   match={page:p,view:view,model:p.list,count:view.count,row:row,index:i,offset:view.contentY,
+          name:guideName,revision:p.update_db_counter,at:t};
+  }
+  return match;
+ }
+ function sameGuide(a,b){
+  return !!a&&!!b&&a.page===b.page&&a.view===b.view&&a.model===b.model&&a.count===b.count&&
+         a.row===b.row&&a.index===b.index&&a.offset===b.offset&&a.name===b.name&&a.revision===b.revision;
+ }
+ function refreshGuide(t){
+  if(!guideName)return;
+  if(t>=guideUntil||t<guideUntil-180000){endGuide();return;}
+  var p=currentFolder();
+  if(p!==guidePage){
+   guideDepth=0;guideSeen=null;guideReady=null;guidePage=p;
+   if(p){
+    if(p.objectName==="FirstLayerFolderList")guideDepth=1;
+    else if(t>=guideTapAt&&t-guideTapAt<2500){
+     if(guideNext===2&&p.objectName==="SecondLayerFolderList"&&p.title==="MUSIC")guideDepth=2;
+     if(guideNext===3&&p.objectName==="ThirdLayerFolderList"&&p.title==="NetEase")guideDepth=3;
+    }
+    guideNext=0;
+   }
+  }
+  var item=findGuideRow(p,t);
+  if(!sameGuide(item,guideSeen)||t<guideSeen.at||t-guideSeen.at>1000){
+   guideReady=null;guideSeen=item;
+  }else if(t-guideSeen.at>=150){
+   guideReady=guideSeen;guideSeen.at=t;
+  }
+ }
+ Rectangle {
+  id:guide;objectName:"SonyFolderGuide";z:10;width:480;height:88
+  parent:bridge.guidePage||bridge
+  visible:!!bridge.guidePage&&!!bridge.guideName&&!!bridge.nativeApp&&!bridge.nativeApp.visible&&
+          !bridge.nativeApp.analysisOpen&&bridge.guidePage.state==="DataExists"&&
+          bridge.guidePage.storage_icon_path===bridge.memoryIcon&&
+          (bridge.guideDepth===1||bridge.guidePage.title==="MUSIC"||bridge.guidePage.title==="NetEase")
+  color:"#202225"
+  Text {
+   x:14;y:10;color:"#ffaf75";font.pixelSize:18
+   text:bridge.guideReady?"NetEase · 已匹配完整文件名":
+        bridge.guideDepth===1?"内部存储器 · 请进入 MUSIC":
+        bridge.guideDepth===2?"MUSIC · 请进入 NetEase":"请在 MUSIC / NetEase 选择同名文件"
+  }
+  Text {
+   x:14;y:41;width:choose.visible?296:386;color:"white";font.pixelSize:22
+   textFormat:Text.PlainText;text:bridge.guideName;elide:Text.ElideMiddle
+  }
+  Rectangle {
+   id:choose;x:320;y:12;width:90;height:64;radius:10
+   visible:!!bridge.guideReady;color:selectHit.pressed?"#a54c11":"#ef792c"
+   Text {anchors.centerIn:parent;text:"选歌";color:"white";font.pixelSize:22}
+   MouseArea {
+    id:selectHit;objectName:"SonySelectFile";anchors.fill:parent
+    property var pending:null
+    onPressed:pending=bridge.guideReady
+    onCanceled:pending=null
+    onClicked:{
+     var before=pending,t=Date.now();pending=null;
+     if(!before||before!==bridge.guideReady||t<before.at||t-before.at>750||t>=bridge.guideUntil||
+        !bridge.sameGuide(before,bridge.findGuideRow(bridge.currentFolder(),t))){
+      bridge.refreshGuide(t);return;
+     }
+     bridge.endGuide();
+     before.page.touchListAt(before.index,before.name);
+    }
+   }
+  }
+  MouseArea {
+   objectName:"SonyGuideClose";x:412;width:68;height:88;onClicked:bridge.endGuide()
+   Text {anchors.centerIn:parent;color:"white";text:"×";font.pixelSize:34}
+  }
+ }
  function refresh(){
+  if(guideName)refreshGuide(Date.now());
   if(stopped||!nativeApp||nativeApp.visible){panel=null;deadline=0;return;}
   var d=currentDialog();
+  if(!d&&!nativeApp.analysisOpen&&!deadline)readSetting(Date.now());
   if(deadline){
    panel=null;
    if(Date.now()>deadline){deadline=0;return;}
@@ -301,7 +690,7 @@ Item {
   d.hint=d.title?(d.title+(d.artist?"  /  "+d.artist:"")):"Sony 原生频谱 · 31 级";
   return d;
  }
- function uninstall(){cancelSync();resetMeter();stopped=true;panel=null;deadline=0;if(nativeApp&&nativeApp.analysisSony===bridge)nativeApp.closeAnalyzer();}
+ function uninstall(){stopObservation();if(songPicker.item)songPicker.item.cancel();songPicker.active=false;endGuide();cancelSync();resetMeter();stopped=true;panel=null;deadline=0;if(nativeApp&&nativeApp.analysisSony===bridge)nativeApp.closeAnalyzer();}
  Timer {interval:250;repeat:true;running:!bridge.stopped&&!!bridge.rootItem&&!!bridge.nativeApp&&!bridge.nativeApp.visible;onTriggered:bridge.refresh()}
  Rectangle {
   id:entry;objectName:"SonyAnalysisAction"

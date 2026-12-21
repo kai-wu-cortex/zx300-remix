@@ -4,9 +4,17 @@
 #include <sys/statvfs.h>
 #define OFFLINE NCACHE "/offline"
 #include "quality.h"
+static bool cache_to_card;
 #ifdef NETEASE_MUSIC_ROOT
 #include "music_publish.h"
 #endif
+static inline bool cache_card_ready(void){
+#ifdef NETEASE_MUSIC_ROOT
+ int fd=library_card(true);
+ if(fd>=0){close(fd);return true;}
+#endif
+ return false;
+}
 #define CACHE_AUDIO_MAX CLOUD_AUDIO_MAX
 static bool cache_id(const char*s){size_t n=strlen(s);return n&&n<=18&&strspn(s,"0123456789")==n;}
 static bool cache_filename(const char*name,const char*suffix,char*id){size_t n=strlen(name),z=strlen(suffix);if(n<=z||n-z>18||strcmp(name+n-z,suffix))return false;memcpy(id,name,n-z);id[n-z]=0;return cache_id(id);}
@@ -57,11 +65,23 @@ static bool cache_commit_unlocked(int source,const cJSON*song,unsigned bytes){
  const cJSON*v=cJSON_GetObjectItemCaseSensitive(song,"id");const char*id=cJSON_IsString(v)?v->valuestring:"";
  if(!cache_id(id)||!bytes||bytes>CACHE_AUDIO_MAX||!cache_directory())return false;
  if(cache_matches(id,cache_requested(song)))return true;
- struct stat st;struct statvfs space;if(fstat(source,&st)||!S_ISREG(st.st_mode)||(unsigned long)st.st_size!=bytes||statvfs(OFFLINE,&space)||(double)space.f_bavail*space.f_frsize<bytes+1048576)return false;
+ struct stat st;struct statvfs space;if(fstat(source,&st)||!S_ISREG(st.st_mode)||(unsigned long)st.st_size!=bytes||statvfs(OFFLINE,&space)||(double)space.f_bavail*space.f_frsize<(cache_to_card?0:bytes)+1048576)return false;
  char part[512],audio[512],state[540],meta[512],metapart[540];
  snprintf(part,sizeof(part),OFFLINE "/%s.part.%ld",id,(long)getpid());snprintf(audio,sizeof(audio),OFFLINE "/%s.mp3",id);
  snprintf(state,sizeof(state),"%s.state",audio);snprintf(meta,sizeof(meta),OFFLINE "/%s.json",id);snprintf(metapart,sizeof(metapart),"%s.part.%ld",meta,(long)getpid());
- int out=open(part,O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);if(out<0)return false;
+ int card=-1;
+#ifdef NETEASE_MUSIC_ROOT
+ char directory[64];
+ if(cache_to_card){
+  card=library_card_dir(true);
+  if(card<0)return false;
+  if(fstatvfs(card,&space)||(double)space.f_bavail*space.f_frsize<bytes+1048576){close(card);return false;}
+  /* The staging file and final rename must be on the same filesystem. */
+  snprintf(directory,sizeof(directory),"/proc/self/fd/%d",card);
+  snprintf(part,sizeof(part),"%s/.zx-%s.part.%ld",directory,id,(long)getpid());
+ }
+#endif
+ int out=open(part,O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);if(out<0){if(card>=0)close(card);return false;}
 #ifdef NETEASE_MUSIC_ROOT
  struct song_tags tags;cache_song_tags(&tags,id,song);
  bool ok=tag_audio(source,out,bytes,&tags)&&!fstat(out,&st)&&st.st_size>0&&
@@ -93,19 +113,24 @@ static bool cache_commit_unlocked(int source,const cJSON*song,unsigned bytes){
  char name[LIBRARY_NAME_SIZE],record[320],statepart[540];
  snprintf(statepart,sizeof(statepart),OFFLINE "/%s.state.part.%ld",id,(long)getpid());
  if(ok)ok=json&&strlen(json)<4095&&cache_write(metapart,json)&&
-   library_publish(out,part,id,cache_requested(song),
+   library_publish(out,part,card>=0?directory:NULL,id,cache_requested(song),
                    cJSON_GetStringValue(cJSON_GetObjectItem(j,"artist")),
                    cJSON_GetStringValue(cJSON_GetObjectItem(j,"name")),bytes,name);
  if(close(out))ok=false;
  if(ok){
-   snprintf(record,sizeof(record),"%s%s\nRX2\n",progress,name);
-   ok=cache_write(statepart,record)&&!rename(statepart,state)&&!rename(metapart,meta);
+   snprintf(record,sizeof(record),"%s%s\n%s\n",progress,name,card>=0?"RX2-SD":"RX2");
+   if(card>=0){
+    int live=library_card_dir(false);struct stat a,b;
+    ok=live>=0&&!fstat(card,&a)&&!fstat(live,&b)&&a.st_dev==b.st_dev&&a.st_ino==b.st_ino;
+    if(live>=0)close(live);
+   }
+   ok=ok&&cache_write(statepart,record)&&!rename(statepart,state)&&!rename(metapart,meta);
  }
  unlink(statepart);
 #else
  if(ok)ok=json&&cache_write(metapart,json)&&!rename(part,audio)&&cache_write(state,progress)&&!rename(metapart,meta);
 #endif
- free(json);cJSON_Delete(j);unlink(part);unlink(metapart);return ok;
+ free(json);cJSON_Delete(j);unlink(part);if(card>=0)close(card);unlink(metapart);return ok;
 }
 static bool cache_commit(int source,const cJSON*song,unsigned bytes){
  if(!cache_directory())return false;int lock=open(OFFLINE "/.write.lock",O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC,0600);if(lock<0)return false;

@@ -31,6 +31,13 @@ class Generation(unittest.TestCase):
 
     def test_client_pair_cannot_be_partial_reordered_or_nonexecutable(self):
         self.assertIn(b"network/client-audio", eng.generate(IDENT, PAN_ROWS, "true", SHA(b"pending")))
+        entry = dict(PAN_ROWS[4], path=eng.ENTRY)
+        for legacy in (ROWS, PAN_ROWS):
+            updated = legacy[:-2]+[entry]+legacy[-2:]
+            for rollback in (True, False):
+                self.assertIn(b"sony-cloud-entry.sh", eng.generate(IDENT,updated,"true",SHA(b"pending"),rollback))
+            with self.assertRaises(ValueError):
+                eng.generate(IDENT,legacy[:-2]+[dict(entry,mode=0o644)]+legacy[-2:],"true",SHA(b"pending"))
         for bad in (PAN_ROWS[:5]+PAN_ROWS[6:], PAN_ROWS[:4]+PAN_ROWS[4:6][::-1]+PAN_ROWS[6:],
                     PAN_ROWS[:4]+[dict(PAN_ROWS[4], before_mode=0o644)]+PAN_ROWS[5:],
                     PAN_ROWS[:5]+[dict(PAN_ROWS[5], mode=0o644)]+PAN_ROWS[6:]):

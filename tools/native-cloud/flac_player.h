@@ -55,6 +55,60 @@ static drflac *flac_open_stream(struct flac_input *i,struct flac_heap *heap){
  i->metadata_header=0;
  return f;
 }
+/* Match rust-lite/stock_flac.rs. Both sources deliver the same interleaved
+ * left-justified S32 and share the existing controls and output loop. */
+#include "stock_flac.h"
+#ifdef ZX300_RUST_LITE
+static size_t flac_read_at(void *opaque,uint64_t at,void *buf,size_t n){
+ struct flac_input *i=opaque;
+ if(at>i->size||n>i->size-at){i->failed=true;return 0;}
+ i->pos=at;
+ return flac_read(i,buf,n);
+}
+#endif
+struct flac_source {
+ struct zx_sf_info info;
+ drflac *software;
+#ifdef ZX300_RUST_LITE
+ void *factory;
+ bool reported;
+#endif
+};
+static bool flac_source_open(struct flac_source *s,struct flac_input *i,struct flac_heap *heap){
+#ifdef ZX300_RUST_LITE
+ if(stock_codec){
+  if(bluetooth)return false;
+  s->factory=zx_sf_open(i,i->size,flac_read_at,&s->info);
+  if(!s->factory)return false; /* Never silently switch decoders. */
+  if(i->pos<s->info.firstFLACFramePosInBytes)i->pos=s->info.firstFLACFramePosInBytes;
+  return true;
+ }
+#endif
+ drflac *d=flac_open_stream(i,heap);
+ if(!d)return false;
+ s->software=d;
+ s->info=(struct zx_sf_info){d->totalPCMFrameCount,d->firstFLACFramePosInBytes,
+                             d->sampleRate,d->channels,d->bitsPerSample};
+ return true;
+}
+static void flac_source_close(struct flac_source *s){
+#ifdef ZX300_RUST_LITE
+ if(s->factory){zx_sf_close(s->factory);s->factory=NULL;}
+#endif
+ if(s->software){drflac_close(s->software);s->software=NULL;}
+}
+static bool flac_source_seek(struct flac_source *s,uint64_t at){
+#ifdef ZX300_RUST_LITE
+ if(s->factory)return zx_sf_seek(s->factory,at)==1;
+#endif
+ return drflac_seek_to_pcm_frame(s->software,at)!=0;
+}
+static int flac_source_read(struct flac_source *s,int32_t *decoded){
+#ifdef ZX300_RUST_LITE
+ if(s->factory)return zx_sf_read(s->factory,decoded,FLAC_PCM_BLOCK);
+#endif
+ return (int)drflac_read_pcm_frames_s32(s->software,FLAC_PCM_BLOCK,decoded);
+}
 /* Resampler phase carries across blocks. The largest output occurs at
  * phase zero, at most six output pairs per input frame (8 kHz). */
 static unsigned flac_bt_frames(unsigned rate){
@@ -86,6 +140,7 @@ static void flac_filter_frame(struct flac_filter*f,int32_t*stereo){
  for(int ch=0;ch<2;ch++){f->samples[ch][f->at]=stereo[ch];double v=0;for(unsigned j=0;j<32;j++)v+=f->coeff[j]*f->samples[ch][(f->at+32-j)%32];stereo[ch]=flac_clip(v);}f->at=(f->at+1)%32;
 }
 struct flac_controls {bool paused,seek_pending,opening,resume_pending;uint64_t submitted,resume_frame;unsigned rate;long seek_ms;char line[256];size_t used;};
+#include "remix_dsp.h"
 static int flac_commands(void*opaque){
  struct flac_controls*c=opaque;char ch;
  while(read(0,&ch,1)==1){
@@ -103,6 +158,7 @@ static int flac_commands(void*opaque){
      c->seek_pending=true;c->resume_pending=false;
     }
    }
+   else if(remix_command(c->line)){}
    else if(player_pause_confirm(c->line,c->paused)){}
    else if(sscanf(c->line,"volume %ld",&n)==1&&n>=0&&n<=120)player_volume((int)n);
    else if(sscanf(c->line,"seek %ld",&n)==1&&n>=0&&n<=86400000){c->resume_pending=false;c->seek_ms=n;c->seek_pending=true;wired_drop();if(bluetooth)bt_close();}
@@ -129,13 +185,15 @@ static int play_flac(int fd,const char*path){
  /* Initial pause/seek commands must not interrupt metadata opening. */
  flac_commands(&controls);long initial_seek=controls.seek_pending?controls.seek_ms:0;controls.seek_pending=false;
  struct flac_heap heap={0};
- controls.opening=true;drflac*f=flac_open_stream(&input,&heap);controls.opening=false;
- if(input.failed||!f||f->channels<1||f->channels>8||f->sampleRate<8000||f->sampleRate>192000||f->bitsPerSample>32){if(f)drflac_close(f);flac_error(&input,true);return 1;}
+ struct flac_source source={0};
+ struct zx_sf_info *f=&source.info;
+ controls.opening=true;bool opened=flac_source_open(&source,&input,&heap);controls.opening=false;
+ if(input.failed||!opened||f->channels<1||f->channels>8||f->sampleRate<8000||f->sampleRate>192000||f->bitsPerSample>32){flac_source_close(&source);flac_error(&input,true);return !stopping;}
  unsigned rate=f->sampleRate,channels=f->channels,bits=f->bitsPerSample;uint64_t samples=0,last=0,seek_frame=(uint64_t)initial_seek*f->sampleRate/1000;int failed=0;
  flac_set_lead(&input,f->firstFLACFramePosInBytes,rate,f->totalPCMFrameCount);
  uint64_t lead=input.refill;
  if(!initial_seek&&!flac_prime(&input)){
-  if(!controls.seek_pending){flac_error(&input,false);drflac_close(f);return !stopping;}
+  if(!controls.seek_pending){flac_error(&input,false);flac_source_close(&source);return !stopping;}
  }
  if(initial_seek&&!controls.seek_pending){controls.seek_ms=initial_seek;controls.seek_pending=true;}
  bool ranged_seek=false;controls.rate=rate;
@@ -149,17 +207,20 @@ static int play_flac(int fd,const char*path){
   controls.submitted=samples;
   flac_commands(&controls);
   if(controls.seek_pending){
+   remix_discontinuity();
    az_epoch++;
    seek_frame=(uint64_t)controls.seek_ms*rate/1000;if(f->totalPCMFrameCount&&seek_frame>f->totalPCMFrameCount)seek_frame=f->totalPCMFrameCount;
    controls.seek_pending=false;input.interrupted=false;input.failed=input.timed_out=false;
-   /* Reopening discards buffered old-position bytes. Range-aware callbacks
-    * let dr_flac use its seek table/binary search while the download is live. */
+   /* Reopening discards buffered old-position bytes. The range reader
+    * waits for binary-search probes while the download is live. */
    unsigned long got=0,expected=0;int complete=available(path,&got,&expected)==1;
    struct stream_ranges map;int mapped=ranges_load(path,total,&map);if(mapped<0){failed=1;break;}
-   drflac_close(f);input.pos=0;input.refill=0;controls.opening=true;f=flac_open_stream(&input,&heap);controls.opening=false;samples=0;
-   if(input.failed||!f||f->sampleRate!=rate||f->channels!=channels||f->bitsPerSample!=bits){failed=!stopping;flac_error(&input,true);break;}
+   uint64_t old_total=f->totalPCMFrameCount,old_first=f->firstFLACFramePosInBytes;
+   flac_source_close(&source);input.pos=0;input.refill=0;controls.opening=true;opened=flac_source_open(&source,&input,&heap);controls.opening=false;samples=0;
+   if(input.failed||!opened||f->sampleRate!=rate||f->channels!=channels||f->bitsPerSample!=bits||
+      f->totalPCMFrameCount!=old_total||f->firstFLACFramePosInBytes!=old_first){failed=!stopping;flac_error(&input,true);break;}
    if(complete||mapped){
-    if(drflac_seek_to_pcm_frame(f,seek_frame)&&!input.failed&&!input.interrupted){samples=seek_frame;seek_frame=0;ranged_seek=mapped!=0;}
+    if(flac_source_seek(&source,seek_frame)&&!input.failed&&!input.interrupted){samples=seek_frame;seek_frame=0;ranged_seek=mapped!=0;}
     else if(input.interrupted&&controls.seek_pending)continue;
     else {failed=!stopping;flac_error(&input,false);break;}
    }
@@ -172,20 +233,37 @@ static int play_flac(int fd,const char*path){
   }
   if(stopping)break;uint64_t t=clock_ms();
   if(t-last>=250){uint64_t played=controls.resume_pending?controls.resume_frame:wired_played(samples);
+   remix_report();
    printf("{\"elapsed\":%llu,\"paused\":%s,\"volume\":%d,\"rate\":%u,\"sourceRate\":%u,\"sourceBits\":%u,\"sourceChannels\":%u,\"outputBits\":%u}\n",(unsigned long long)((seek_frame>played?seek_frame:played)*1000/rate),controls.paused?"true":"false",volume,bluetooth?48000:rate,rate,bits,channels,bluetooth?16:32);
-   struct stream_ranges map;bool tail=ranges_load(path,total,&map)==1&&ranges_end(&map,input.pos)==total;printf("{\"tailReady\":%s}\n",tail?"true":"false");last=t;}
+   struct stream_ranges map;
+   if(ranges_load(path,total,&map)==1&&input.pos<=total){
+    uint64_t end=ranges_end(&map,input.pos);
+    printf("{\"tailReady\":%s,\"leadBytes\":%llu}\n",end==total?"true":"false",
+           (unsigned long long)(end-input.pos));
+   }else puts("{\"tailReady\":false,\"leadBytes\":null}");
+   last=t;}
   if(controls.paused){usleep(10000);continue;}
-  unsigned frames=(unsigned)drflac_read_pcm_frames_s32(f,FLAC_PCM_BLOCK,decoded);
+  int count=flac_source_read(&source,decoded);
   if(heap.denied){failed=1;flac_error(&input,true);break;}
   if(input.interrupted&&controls.seek_pending)continue;
   if(input.failed){failed=1;flac_error(&input,false);break;}
+  if(count<0||count>FLAC_PCM_BLOCK){failed=!stopping;flac_error(&input,true);break;}
+  unsigned frames=(unsigned)count;
   if(!frames){if(!stopping&&samples<f->totalPCMFrameCount){failed=1;puts("{\"formatError\":true}");}else if(!stopping&&!ranged_seek&&!flac_wait(&input,input.size,true)){if(controls.seek_pending)continue;failed=!stopping;flac_error(&input,false);}break;}
+#ifdef ZX300_RUST_LITE
+  /* zx_sf_read checks decoded frame rate against STREAMINFO. Publish only
+   * after the read and any asynchronous input errors have been checked. */
+  if(source.factory&&!source.reported){
+   printf("{\"stockFlac\":true,\"stockRate\":%u}\n",rate);source.reported=true;
+  }
+#endif
   if(seek_frame>samples){unsigned skip=seek_frame-samples<frames?(unsigned)(seek_frame-samples):frames;samples+=skip;frames-=skip;if(!frames)continue;memmove(decoded,decoded+skip*channels,frames*channels*sizeof(*decoded));}
   seek_frame=0;
   while(controls.paused&&!stopping&&!controls.seek_pending){flac_commands(&controls);usleep(10000);}
   if(stopping)break;if(controls.seek_pending)continue;
   flac_mix_in_place(decoded,frames,channels);
   int32_t *stereo=decoded;
+  remix_block(stereo,frames,rate,32,channels,bluetooth);
   az_submit(stereo,frames,rate,channels,bits,1,
             f->totalPCMFrameCount?(unsigned)((uint64_t)total*8*rate/f->totalPCMFrameCount/1000):0);
   if(bluetooth){
@@ -199,5 +277,5 @@ static int play_flac(int fd,const char*path){
   samples+=frames;
  }
  if(!stopping&&!failed&&wired_finish()<0)failed=1;
- flac_buffering(&input,false);drflac_close(f);return failed;
+ flac_buffering(&input,false);flac_source_close(&source);return failed;
 }

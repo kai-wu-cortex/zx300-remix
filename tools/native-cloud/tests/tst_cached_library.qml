@@ -197,6 +197,9 @@ Item {
   function drain(ready,limit){
    for(var i=0;i<limit;i++){
     wait(55);
+    var window=app.catalogWindow;
+    if(!reads.length&&window&&(app.catalogJob||window.partial||window.wanted.length))
+     tryVerify(function(){return reads.length>0||(!app.catalogJob&&!window.partial&&!window.wanted.length);},900);
     if(!reads.length)return;
     reply(ready);
    }
@@ -220,7 +223,8 @@ Item {
    begin(100000);var list=find("CloudResults");tryCompare(list,"count",100000);
    next(true,0);drain(true,1);compare(app.catalogRow(0).id,"1000");
    for(var i=1;i<8;i++){
-    list.positionViewAtIndex(i*8000,ListView.Beginning);wait(35);drain(true,3);
+    list.positionViewAtIndex(i*8000,ListView.Beginning);
+    tryVerify(function(){return reads.length>0;},900);drain(true,3);
     compare(app.catalogRow(i*8000).id,String(1000+i*8000));
     compare(list.currentIndex,-1);verify(!find("CloudTrackRow0"));
     verify(app.catalogWindow.pages.length<=3);
@@ -270,6 +274,160 @@ Item {
    compare(Object.keys(versions).length,128);compare(app.thumbnailOrder.length,128);
    compare(app.artVersion("1001"),0);compare(app.artVersion("1211"),211);
   }
+  function test_slots_survive_scroll_and_release_on_selection(){
+   app.api="http://fixture/";
+   health={pressure:0,artPressure:1,rowPixels:96,playerPixels:240,spacingMs:120};
+   begin(211);next(true,0);
+   var list=find("CloudResults"),pool=[];
+   for(var i=0;i<7;i++)pool.push(find("CachedSlot"+i).item);
+   verify(!find("CachedSlot7"));
+   tryCompare(find("CloudRowArt0"),"status",Image.Ready);
+   compare(find("CloudRowArt0").sourceSize.width,96);
+   list.positionViewAtIndex(5,ListView.Beginning);wait(1);
+   verify(find("CachedSlot0").z>find("CachedSlot6").z);
+   var oldHit=find("CloudTrackRow6");
+   mousePress(oldHit,240,52);
+   list.positionViewAtIndex(12,ListView.Beginning);wait(1);
+   verify(!oldHit.parent.samePress);
+   mouseRelease(oldHit,240,52);
+   verify(command!=="play");
+   for(var j=0;j<88;j++){
+    list.positionViewAtIndex((j*7)%200,ListView.Beginning);
+    wait(1);
+   }
+   list.positionViewAtIndex(140,ListView.Beginning);
+   wait(80);drain(true,5);
+   for(i=0;i<7;i++)compare(find("CachedSlot"+i).item,pool[i]);
+   verify(!find("CloudRowArt0"));
+   tryCompare(find("CloudRowArt140"),"status",Image.Ready);
+   health={pressure:0,artPressure:2};list.checkCoverHealth();
+   tryCompare(find("CloudRowArt140"),"status",Image.Null);
+   verify(find("CloudTrackRow140").enabled);
+   var hit=find("CloudTrackRow140");
+   fuzzyCompare(hit.mapToItem(list,0,0).y,0,1);
+   mousePress(hit,240,52);
+   verify(hit.pressed);compare(hit.parent.pressedIndex,140);
+   mouseRelease(hit,240,52);
+   compare(command,"play");compare(arg,"1140");compare(body.index,140);
+   verify(!find("CachedSlot0"));compare(rowsAtPlay,0);
+  }
+  function test_cover_budget_in_queue_mini_and_full_view(){
+   app.api="http://fixture/";begin(211);next(true,0);
+   app.playFlow(0);
+   var q=tracks(0,7,true);
+   app.consume({active:true,revision:1,queue:q,lyricRevision:1,lyrics:"",
+      player:{offlineOnly:true,song:q[0],catalog:"41",catalogIndex:0},artState:"ready"});
+   var img=find("CloudCatalogCover"),full=find("CloudFullArt"),mini=find("CloudMiniArt");
+   tryCompare(img,"status",Image.Ready);
+   app.coverMode=true;
+   compare(full.status,Image.Null);compare(img.status,Image.Ready);
+   compare(img.mapToItem(app,0,0).y,160);
+   health={pressure:2};img.checkHealth();
+   tryCompare(img,"status",Image.Null);compare(full.status,Image.Null);
+   app.back();app.go("queue","播放队列");app.rows=q;
+   var list=find("CloudResults"),row=find("CloudRowArt0");
+   compare(row.status,Image.Null);compare(mini.status,Image.Null);
+   health={pressure:0};list.checkCoverHealth();
+   tryCompare(row,"status",Image.Ready);tryCompare(mini,"status",Image.Ready);
+   verify(!row.cache&&!mini.cache);
+   health={pressure:0,dark:true};list.checkCoverHealth();
+   tryCompare(row,"status",Image.Null);tryCompare(mini,"status",Image.Null);
+   app.back();app.back();tryCompare(list,"count",211);
+   compare(mini.status,Image.Null);
+  }
+  function test_budget_hysteresis_does_not_reload_current_jacket(){
+   app.api="http://fixture/";begin(211);next(true,0);
+   health={pressure:0,artPressure:0,rowPixels:128,playerPixels:480,spacingMs:68};
+   app.playFlow(0);
+   app.consume({active:true,revision:1,queue:[],lyricRevision:1,lyrics:"",
+      player:{offlineOnly:true,song:tracks(0,1,true)[0],catalog:"41",catalogIndex:0},artState:"ready"});
+   var image=find("CloudCatalogCover");
+   tryCompare(image,"status",Image.Ready);compare(image.sourceSize.width,480);
+   health={pressure:1,artPressure:1,rowPixels:96,playerPixels:240,spacingMs:120};
+   image.checkHealth();compare(image.sourceSize.width,480);
+   health={pressure:0,artPressure:2};image.checkHealth();tryCompare(image,"status",Image.Null);
+   health={pressure:1,artPressure:1,rowPixels:96,playerPixels:240,spacingMs:120};
+   image.checkHealth();tryCompare(image,"status",Image.Ready);compare(image.sourceSize.width,240);
+  }
+  function test_critical_budget_keeps_only_small_current_cover_and_lyrics(){
+   app.api="http://fixture/";app.page="player";app.coverMode=false;app.rows=[];
+   var track=tracks(58,1,true)[0];
+   health={pressure:2,artPressure:2,rowPixels:0,playerPixels:160,flowRadius:0,spacingMs:180,
+    memKiB:25579,swapKiB:16384,usedKiB:0};
+   app.consume({active:true,revision:29,network:"connected",artState:"ready",quality:"lossless",
+    sourceQuality:{format:"flac"},queue:[track],lyricRevision:94,
+    lyrics:"[00:01]当前歌词仍显示\n[00:04]下一句",player:{song:track,elapsed:1500,volume:24}});
+   var image=find("CloudCatalogCover"),line=find("CloudPlayerLyric"),hint=find("CloudCoverMemoryHint");
+   tryCompare(image,"status",Image.Ready);compare(image.sourceSize,Qt.size(160,160));
+   compare(image.pressure,2);compare(line.text,"当前歌词仍显示");verify(!hint.visible);
+   verify(!find("CloudCoverFade"));compare(find("CloudFullArt").status,Image.Null);
+   app.coverMode=true;compare(image.status,Image.Ready);compare(find("CloudFullArt").status,Image.Null);
+   app.coverMode=false;app.openLyrics();tryCompare(find("CloudLyrics"),"count",2);
+   app.back();compare(line.text,"当前歌词仍显示");
+   health.playerPixels=0;image.checkHealth();tryCompare(image,"status",Image.Null);
+   compare(line.text,"当前歌词仍显示");verify(hint.visible);compare(hint.text,"内存不足，封面已暂缓");
+   compare(app.imageRetryQueue.length,0);compare(downloads.length,0);
+   health.playerPixels=160;image.checkHealth();tryCompare(image,"status",Image.Ready);
+   app.go("queue","播放队列");app.rows=tracks(58,7,true);
+   var list=find("CloudResults");list.checkCoverHealth();compare(list.coversAllowed,false);
+   compare(find("CloudMiniArt").status,Image.Null);tryCompare(image,"status",Image.Null);
+   for(var i=0;i<7;i++){var row=find("CloudRowArt"+i);if(row)compare(row.status,Image.Null);}
+  }
+  function test_current_cover_drains_before_critical_downsize(){
+   app.api="http://fixture/";app.page="player";app.rows=[];
+   health={pressure:0,artPressure:0,rowPixels:128,playerPixels:480,spacingMs:68};
+   app.consume({active:true,revision:1,queue:[],lyricRevision:1,lyrics:"",artState:"ready",
+    player:{offlineOnly:true,song:tracks(0,1,true)[0],catalog:"41"}});
+   var image=find("CloudCatalogCover"),wash=find("CloudAlbumWash");
+   tryCompare(image,"status",Image.Ready);compare(image.sourceSize.width,480);
+   health={pressure:2,artPressure:2,rowPixels:0,playerPixels:160,spacingMs:180};
+   image.checkHealth();compare(String(image.source),"");compare(image.status,Image.Null);
+   compare(wash.active,false);verify(image.retiring);
+   tryCompare(image,"status",Image.Ready);compare(image.sourceSize.width,160);
+   health={pressure:0,artPressure:0,rowPixels:128,playerPixels:480,spacingMs:68};
+   image.checkHealth();compare(image.sourceSize.width,160);verify(!image.retiring);
+   // A health failure while retiring cannot admit the pending small image.
+   app.consume({active:true,revision:2,queue:[],lyricRevision:2,lyrics:"",artState:"ready",
+    player:{offlineOnly:true,song:tracks(1,1,true)[0],catalog:"41"}});
+   tryCompare(image,"status",Image.Ready);compare(image.sourceSize.width,480);
+   health={pressure:2,artPressure:2,rowPixels:0,playerPixels:160,spacingMs:180};image.checkHealth();
+   health={pressure:2,artPressure:2,rowPixels:0,playerPixels:0,spacingMs:180};image.checkHealth();
+   wait(200);compare(image.status,Image.Null);verify(!image.retiring);
+  }
+  function test_cover_health_accepts_bounded_extended_payload_only(){
+   var b={pressure:2,artPressure:2,rowPixels:0,playerPixels:160,flowRadius:0,spacingMs:180,
+    memKiB:25579,swapKiB:16384,usedKiB:1234,dark:false,cpu:21};
+   var text=JSON.stringify(b);verify(text.length>160);verify(text.length<=320);
+   compare(app.coverBudget(200,text).playerPixels,160);
+   var padded=text+new Array(321-text.length).join(" ");compare(padded.length,320);
+   compare(app.coverBudget(200,padded).playerPixels,160);compare(app.coverBudget(200,padded+" "),null);
+   b.playerPixels=0;compare(app.coverBudget(200,JSON.stringify(b)).playerPixels,0);
+   b.playerPixels=480;compare(app.coverBudget(200,JSON.stringify(b)),null);
+   b.playerPixels=160;b.rowPixels=96;compare(app.coverBudget(200,JSON.stringify(b)),null);
+   b.rowPixels=0;b.flowRadius=1;compare(app.coverBudget(200,JSON.stringify(b)),null);
+   b.flowRadius=0;b.dark=true;compare(app.coverBudget(200,JSON.stringify(b)),null);
+   b.dark=false;b.extra=new Array(321).join("x");compare(app.coverBudget(200,JSON.stringify(b)),null);
+  }
+  function test_untimed_provider_text_is_not_a_sync_timeline(){
+   app.api="http://fixture/";app.page="player";app.rows=[];
+   health={pressure:2,artPressure:2,rowPixels:0,playerPixels:0,spacingMs:180};
+   var raw="[00:00.00-1]歌词暂未提供\n[00:00.00-1]请稍后再试";
+   function show(text,rev){app.consume({active:true,revision:3,artState:"ready",queue:[],
+    lyricRevision:rev,lyrics:text,player:{song:tracks(3,1,true)[0],catalog:"41",elapsed:12000}});}
+   show(raw,4);compare(find("CloudPlayerLyric").text,"");
+   compare(find("CloudPlayerLyric").cues.length,0);compare(app.parseLyrics(raw,false).length,0);
+   app.openLyrics();tryVerify(function(){return !app.lyricAnimating;});
+   var fallback=find("CloudUntimedLyricsText");
+   compare(find("CloudLyrics").count,0);compare(app.activeLine,-1);
+   compare(fallback.text,"歌词暂未提供\n请稍后再试");verify(fallback.visible);
+   compare(fallback.width,412);verify(fallback.implicitHeight>0);
+   compare(find("CloudEmptyLyrics").text,"暂无同步歌词");
+   show("[00:01.00]有效同步歌词",5);tryCompare(find("CloudLyrics"),"count",1);
+   compare(fallback.text,"");verify(!fallback.visible);
+   show(new Array(5001).join("字"),6);tryCompare(find("CloudLyrics"),"count",0);
+   compare(fallback.text.length,4098);
+   app.back();compare(fallback.text,"");verify(!fallback.visible);
+  }
   function test_cached_play_after_forty_covers(){
    app.api="http://fixture/";begin(211);next(true,0);
    var list=find("CloudResults");
@@ -286,7 +444,7 @@ Item {
    compare(rowsAtPlay,0,"drop delegates before the playback worker allocates its buffers");
    verify(!readingAtPlay);verify(!find("CloudRowArt41"));
    compare(oldWindow.pages.length,0);compare(oldWindow.wanted.length,0);
-   compare(oldWindow.art,null);compare(oldWindow.partial,null);
+   compare(oldWindow.partial,null);
    app.consume({active:true,revision:1,queue:[],lyricRevision:42,lyrics:"[00:01][00:03.50]A\n[00:02]B",
       player:{offlineOnly:true,song:tracks(41,1,true)[0],catalog:"41",catalogTotal:211,catalogIndex:41},artState:"ready"});
    wait(250);
@@ -344,7 +502,7 @@ Item {
    next(true);app.requestRemoval(null);verify(!app.cachePrompt);app.exitCacheSelection();drain(true,2);
    compare(app.selectedCacheIds.length,0);verify(!app.catalogJob);
   }
-  function test_only_missing_visible_first_then_background(){
+  function test_only_missing_visible_art(){
    begin(22);tryVerify(function(){return reads.length===1;});
    var partial=tracks(0,8,false);partial[0].artLocal=true;
    reads.shift().finish(200,JSON.stringify({items:partial,offset:0,total:22}));
@@ -387,36 +545,62 @@ Item {
    app.selectingCache=true;app.toggleCacheId("1514");app.toggleCachePage();drain(true,19);compare(app.selectedCacheIds.length,500);verify(app.selectedCacheIds.indexOf("1514")>=0);
    verify(app.selectedPage);app.toggleCachePage();compare(app.selectedCacheIds.length,0);
   }
-  function test_offscreen_missing_cover_idle_repair(){
-   begin(15);next(true,0);
-   app.sessionData={active:true,network:"connected",player:{}};app.api="http://fixture/";
-   app.fetchVisibleArtwork();tryVerify(function(){return reads.length===1;});
-   var last=tracks(8,7,true);last[6].artLocal=false;reads.shift().finish(200,JSON.stringify({items:last,offset:8,total:15}));
-   app.fetchVisibleArtwork();compare(downloads.length,1);compare(downloads[0].arg,"1014");
-   app.fetchVisibleArtwork();compare(downloads.length,1);
-  }
-  function test_pressure_retires_background_art_in_flight(){
-   app.api="http://fixture/";begin(211);next(true,0);
+  function test_stationary_missing_covers_never_walk_the_catalog(){
+   app.api="http://fixture/";begin(211);next(false,0);
    app.sessionData={active:true,network:"connected",player:{}};
-   var list=find("CloudResults"),bank=app.catalogWindow;
-   app.fetchVisibleArtwork();tryVerify(function(){return reads.length===1;});
-   health={pressure:1};list.checkCoverHealth();
-   health={pressure:0};list.checkCoverHealth();
-   next(false,8);compare(bank.art,null,"discard an old response even after recovery");
-   app.fetchVisibleArtwork();next(true,8);verify(!!bank.art);
-   health={pressure:1};list.checkCoverHealth();compare(bank.art,null);
-   compare(app.rows.length,211);verify(find("CloudTrackRow0").enabled);
+   for(var n=0;n<300;n++)app.fetchVisibleArtwork();
+   wait(60);compare(reads.length,0,"idle art must not load another page");
+   verify(downloads.length>0&&downloads.length<=6);
+   for(var i=0;i<downloads.length;i++){
+    var tile=find("CloudRowArt"+(Number(downloads[i].arg)-1000));
+    verify(!!tile&&tile.visible,"off-screen cover requested");
+   }
+   var list=find("CloudResults");
+   app.sessionData={active:true,network:"disconnected",player:{}};
+   list.positionViewAtIndex(41,ListView.Beginning);
+   tryVerify(function(){return reads.length===1;});drain(false,4);
+   tryVerify(function(){return !!app.peekCatalogRow(41)&&find("CloudTrackRow41").enabled;});
+   app.sessionData={active:true,network:"connected",player:{}};
+   downloads=[];app.fetchVisibleArtwork();
+   compare(downloads.length,1,"settled row "+list.firstVisible+", moving="+list.moving+", reading="+app.catalogReading+", pressure="+list.artPressure);
+   compare(downloads[0].arg,"1041");
   }
-  function test_wave_stops_offscreen_repairs_on_pressure(){
+  function test_hot_catalog_hits_never_move_array_elements(){
+   begin(211);next(true,0);
+   app.catalogRow(8);next(true,8);app.catalogRow(16);next(true,16);
+   var bank=app.catalogWindow,pages=bank.pages;
+   var a=pages[0],b=pages[1],c=pages[2];
+   for(var n=0;n<10000;n++){
+    app.catalogRow(7,true);app.catalogRow(8,true);
+   }
+   verify(app.catalogRow(7,true).id==="1007");
+   verify(bank.pages===pages&&pages[0]===a&&pages[1]===b&&pages[2]===c);
+   compare(pages.length,3);compare(reads.length,0);
+   app.catalogRow(24);next(true,24);
+   verify(!!app.peekCatalogRow(7)&&!!app.peekCatalogRow(8));
+   compare(app.peekCatalogRow(16),null,"evict only the least recently used page");
+   compare(pages.length,3);
+  }
+  function test_repeated_viewport_requests_are_bounded(){
+   begin(211);next(true,0);
+   var list=find("CloudResults");list.positionViewAtIndex(39,ListView.Beginning);
+   tryVerify(function(){return reads.length===1;},900);drain(true,4);
+   var bank=app.catalogWindow,wanted=bank.wanted;
+   for(var n=0;n<500;n++)app.requestViewport();
+   verify(wanted===bank.wanted);compare(wanted.length,0);
+   compare(reads.length,0);verify(!!app.peekCatalogRow(41));
+   mouseClick(find("CloudTrackRow41"),230,50);
+   compare(body.index,41);compare(arg,"1041");compare(bank.pages.length,0);
+  }
+  function test_wave_does_not_scan_for_offscreen_repairs(){
    app.api="http://fixture/";begin(211);next(true,0);app.openFlow();drain(true,6);
    app.sessionData={active:true,network:"connected",player:{}};
    var w=find("WaveLibrary"),bank=app.catalogWindow;
    w.pressure=1;app.fetchVisibleArtwork();wait(45);compare(reads.length,0);
-   w.pressure=0;app.fetchVisibleArtwork();tryVerify(function(){return reads.length===1;});
-   w.screenOff=true;
-   reads.shift().finish(500,"");compare(bank.art,null);verify(!bank.failed);
-   w.screenOff=false;app.fetchVisibleArtwork();tryVerify(function(){return reads.length===1;});
-   next(true);verify(!!bank.art);w.pressure=1;compare(bank.art,null);
+   w.pressure=0;drain(true,4);
+   for(var n=0;n<80;n++)app.fetchVisibleArtwork();
+   wait(50);compare(reads.length,0);compare(downloads.length,0);verify(!bank.failed);
+   w.screenOff=true;app.fetchVisibleArtwork();compare(downloads.length,0);
   }
   function test_indexed_flow_limits_jackets_but_keeps_navigation(){
    app.api="http://fixture/";begin(211);next(true,0);app.openFlow();drain(true,6);
@@ -496,6 +680,23 @@ Item {
    verify(!a.cache&&!b.cache);
    app.thumbnailVersions={"1000":42};
    tryVerify(function(){return String(a.source).indexOf("v=42")!==-1;});
+  }
+  function test_timeout_does_not_force_repeated_decoding(){
+   app.api="http://fixture/";begin(211);next(true,0);
+   var list=find("CloudResults"),a=find("CloudRowArt0");
+   tryCompare(a,"status",Image.Ready);
+   holdHealth=true;list.checkCoverHealth();healthReads.shift()(0,"");
+   verify(list.healthStalled);compare(a.status,Image.Ready);
+   list.checkCoverHealth();healthReads.shift()(200,JSON.stringify(health));
+   verify(!list.healthStalled);compare(a.status,Image.Ready);
+   list.checkCoverHealth();healthReads.shift()(0,"");
+   list.checkCoverHealth();healthReads.shift()(0,"");
+   tryCompare(a,"status",Image.Null);
+   list.checkCoverHealth();healthReads.shift()(200,JSON.stringify(health));
+   tryCompare(a,"status",Image.Ready);
+   list.checkCoverHealth();healthReads.shift()(0,"");
+   list.checkCoverHealth();healthReads.shift()(200,JSON.stringify({pressure:0,dark:true}));
+   tryCompare(a,"status",Image.Null);
   }
   function test_indexed_pressure_and_screen_pause_art(){
    health={pressure:2};app.api="http://fixture/";begin(211);next(true,0);

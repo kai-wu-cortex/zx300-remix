@@ -190,6 +190,7 @@ static void batch_tick(void){
     const char *id=nstr(song,"id");
     char path[512];
     if(cache_ready(id,path,sizeof(path))){batch.skipped++;batch_companions();return;}
+    if(cache_to_card&&!cache_card_ready()){batch_finish("storage");return;}
     snprintf(batch.title,sizeof(batch.title),"%s",nstr(song,"name"));
     if(!native_start_stream(&batch.job,batch.path,sizeof(batch.path),id,"batch")){
         batch_finish("network");return;

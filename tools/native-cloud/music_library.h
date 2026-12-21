@@ -5,8 +5,41 @@
 #ifndef ZX_MUSIC_LIBRARY_H
 #define ZX_MUSIC_LIBRARY_H
 #include "quality.h"
+#include <sys/statvfs.h>
 #define LIBRARY_DIR NETEASE_MUSIC_ROOT "/NetEase"
+#ifndef NETEASE_CARD
+#define NETEASE_CARD "/contents_ext"
+#endif
+#define CARD_LIBRARY NETEASE_CARD "/MUSIC/NetEase"
 #define LIBRARY_NAME_SIZE 240
+
+/* The empty mount point exists even without a card. Pin the actual volume
+ * before creating anything and walk each directory without following links. */
+static int library_card(bool writing){
+    int fd=open(NETEASE_CARD,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);
+    if(fd<0)return -1;
+    struct stat st,parent;
+    struct statvfs space;
+    if(fstat(fd,&st)||fstatat(fd,"..",&parent,0)||st.st_dev==parent.st_dev||
+       (writing&&(fstatvfs(fd,&space)||(space.f_flag&ST_RDONLY)))){
+        close(fd);return -1;
+    }
+    return fd;
+}
+static int library_card_dir(bool create){
+    int dir=library_card(create);
+    const char *names[]={"MUSIC","NetEase"};
+    for(unsigned i=0;dir>=0&&i<2;i++){
+        if(create&&mkdirat(dir,names[i],0700)&&errno!=EEXIST){close(dir);return -1;}
+        int child=openat(dir,names[i],O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        struct stat a,b;
+        if(child>=0&&(fstat(dir,&a)||fstat(child,&b)||a.st_dev!=b.st_dev)){
+            close(child);child=-1;
+        }
+        close(dir);dir=child;
+    }
+    return dir;
+}
 
 static bool library_directory(const char *path,bool create){
     struct stat st;
@@ -76,20 +109,25 @@ static int library_resolve(const char *key,char *resolved,size_t capacity){
     int status;char extra;
     if(sscanf(data,"%9lu %9lu %d%c",&got,&total,&status,&extra)!=3||
        status!=1||!got||got!=total||total>CLOUD_AUDIO_MAX)return -1;
-    bool tagged=false;
+    bool tagged=false,card=false;
     if(name&&*name){
         size_t len=strlen(name);
         if(name[len-1]!='\n')return -1;
         name[len-1]=0;
         char *version=strchr(name,'\n');
         if(version){
-            if(strcmp(version,"\nRX2"))return -1;
+            card=!strcmp(version,"\nRX2-SD");
+            if(!card&&strcmp(version,"\nRX2"))return -1;
             *version=0;tagged=true;
         }
-        if(!(tagged?library_safe_name(name):library_name_valid(name,id))||!library_dirs(false))return -1;
-        snprintf(path,sizeof(path),LIBRARY_DIR "/%s",name);
+        if(!(tagged?library_safe_name(name):library_name_valid(name,id))||(!card&&!library_dirs(false)))return -1;
+        snprintf(path,sizeof(path),"%s/%s",card?CARD_LIBRARY:LIBRARY_DIR,name);
     }else snprintf(path,sizeof(path),"%s",key);
-    f=open(path,flags);
+    if(card){
+        int dir=library_card_dir(false);
+        if(dir<0)return -1;
+        f=openat(dir,name,flags);close(dir);
+    }else f=open(path,flags);
     if(f>=0&&(fstat(f,&st)||!S_ISREG(st.st_mode)||st.st_size!=(off_t)total||(tagged&&!library_marked(f,id)))){
         close(f);return -1;
     }

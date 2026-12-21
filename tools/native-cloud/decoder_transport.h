@@ -69,6 +69,7 @@ static int decoder_send(const char *data,size_t size){
  * PCM drop. Resume/seek must publish a fresh report from the decoder. */
 static void decoder_clear_pcm_power(void){
     native.pcm_latency=0;
+    native.lead_at=0;
 }
 static void decoder_control(enum playback_command op,unsigned value){
     if(native.player<=0||native.player_in<0)return;
@@ -84,6 +85,11 @@ static void decoder_control(enum playback_command op,unsigned value){
  * announcing PCM4, the parent may retry only after reaping that decoder. */
 static void decoder_detach(void){
     native.pcm4_open=false;
+#ifdef ZX_STOCK_DIRECT
+    native.stock=STOCK_NONE;
+    native.stock_rate=0;
+    native.stock_song[0]=0;
+#endif
 #ifdef ZX_ANALYZER
     az_detach();
 #endif
@@ -101,6 +107,9 @@ static void decoder_detach(void){
     }
     decoder_clear_pcm_power();
     native.pipe_error_at=0;
+#ifdef ZX300_RUST_LITE
+    native.dsp_launched=native.dsp_active=native.hx_mode=0;
+#endif
     native.pause_generation=0;native.pause_deadline=0;
     native.buffering=false;
     native.tail_ready=false;
@@ -118,7 +127,12 @@ static void native_stop_decoder(void){
 }
 static bool native_prime_player(int fd){
     char command[96];
-    int n=snprintf(command,sizeof(command),"seek %u\npause %d\n%s",native.start_seek,native.paused?1:0,
+    char effects[8]="";
+#ifdef ZX300_RUST_LITE
+    if(native.dsp_requested && native.dsp_requested<=7)
+        snprintf(effects,sizeof(effects),"dsp %c\n",'0'+(int)native.dsp_requested);
+#endif
+    int n=snprintf(command,sizeof(command),"%sseek %u\npause %d\n%s",effects,native.start_seek,native.paused?1:0,
                    native.paused?"pause-confirm 1\n":"");
     if(n<=0||(size_t)n>=sizeof(command))return false;
     ssize_t sent;
@@ -134,6 +148,17 @@ static bool decoder_launch(void){
        decoder_mode_lease.active||decoder_mode_blocked)return false;
     int in[2]={-1,-1},out[2]={-1,-1};
     const char *route=native_output();
+#ifdef ZX_STOCK_DIRECT
+    route=stock_route(native.stock_wired,route);
+    if(!route||native.sony_wired)return false;
+#ifdef ZX_SONY_KEYS_RELEASED
+    /* Sony can start after /open, while the online worker is buffering. */
+    if(native.stock_wired&&!audio_idle_checked(true))return false;
+#endif
+#elif defined(ZX_SONY_WIRED)
+    /* Check the same snapshot passed to exec. Never open a local wired decoder. */
+    if(native.sony_wired||(strcmp(route,"sony-bluetooth")&&strcmp(route,"pan-bluetooth")))return false;
+#endif
     char volume[12];snprintf(volume,sizeof(volume),"%d",native.volume);
     if(pipe2(in,O_CLOEXEC)<0||pipe2(out,O_CLOEXEC)<0||
        !decoder_nonblocking(out[0])||!decoder_nonblocking(in[1])||!native_prime_player(in[1]))goto fail;
@@ -161,6 +186,13 @@ static bool decoder_launch(void){
     close(in[0]);close(out[1]);
     playback_reset(&native.session);
     native.player=pid;native.player_in=in[1];native.player_out=out[0];
+#ifdef ZX_STOCK_DIRECT
+    native_stock_begin(route,nstr(native_song(),"id"));
+#endif
+#ifdef ZX300_RUST_LITE
+    native.dsp_launched=native.dsp_requested;
+    native.dsp_active=native.hx_mode=0;
+#endif
     decoder_mode_last=0;
     native.pause_generation=native.paused?1:0;
     native.pause_deadline=native.paused?now()+PB_CONTROL_TIMEOUT:0;
@@ -220,6 +252,28 @@ static void decoder_event(const char *line){
     cJSON *j=cJSON_ParseWithOpts(line,NULL,1);
     if(!cJSON_IsObject(j)){native.session.invalid++;cJSON_Delete(j);return;}
     decoder_pcm_event(j);
+#ifdef ZX_STOCK_DIRECT
+    const cJSON *hz=cJSON_GetObjectItemCaseSensitive(j,"stockRate");
+    native_stock_frame(
+        cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j,"stockMp3")),
+        cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j,"stockFlac")),
+        cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j,"stockUnavailable")),
+        cJSON_IsNumber(hz)?hz->valuedouble:0);
+    if(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j,"formatError")))native.decoder_error=true;
+#endif
+#ifdef ZX300_RUST_LITE
+    const cJSON *mask=cJSON_GetObjectItemCaseSensitive(j,"dspActive");
+    if(mask){
+        const cJSON *mode=cJSON_GetObjectItemCaseSensitive(j,"hxMode");
+        native.dsp_active=native.hx_mode=0;
+        if(cJSON_IsNumber(mask)&&mask->valueint>=0&&mask->valueint<=7&&mask->valuedouble==mask->valueint&&
+           !(mask->valueint&~native.dsp_launched)&&cJSON_IsNumber(mode)&&
+           mode->valueint>=0&&mode->valueint<=5&&mode->valuedouble==mode->valueint){
+            native.dsp_active=(unsigned)mask->valueint;
+            if(native.dsp_active&1)native.hx_mode=(unsigned)mode->valueint;
+        }
+    }
+#endif
     cJSON *pause_ack=cJSON_GetObjectItemCaseSensitive(j,"pauseAck");
     if(native.pause_deadline&&native.paused&&!native.pcm4_open&&!decoder_mode_lease.active&&
        !decoder_mode_blocked&&cJSON_IsNumber(pause_ack)&&
@@ -241,6 +295,15 @@ static void decoder_event(const char *line){
     if(cJSON_IsBool(buffer))native.buffering=cJSON_IsTrue(buffer);
     cJSON *tail=cJSON_GetObjectItem(j,"tailReady");
     if(cJSON_IsBool(tail))native.tail_ready=cJSON_IsTrue(tail);
+    const cJSON *lead=cJSON_GetObjectItemCaseSensitive(j,"leadBytes");
+    if(lead){
+        native.lead_at=0;
+        if(cJSON_IsNumber(lead)&&lead->valuedouble>=0&&lead->valuedouble<=536870912&&
+           lead->valuedouble==lead->valueint&&!(native.session.pending&(1u<<PB_SEEK))){
+            native.lead_bytes=(unsigned)lead->valueint;
+            native.lead_at=now();
+        }
+    }
     if(cJSON_IsTrue(cJSON_GetObjectItem(j,"transportError")))native.transport_lost=true;
     if(cJSON_IsNumber(cJSON_GetObjectItem(j,"pcmBufferMs"))){
         native.pcm_buffer_ms=nint(j,"pcmBufferMs");native.pcm_xruns=nint(j,"pcmXruns");

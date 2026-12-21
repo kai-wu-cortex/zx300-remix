@@ -25,12 +25,35 @@ Item {
         property int total_playtrack_num: 2
         property var entry_id: "track-a"
         property int presses: 0
+        property bool switchOnPress:false
+        property bool tickOnPress:false
         property int seeks: 0
         property int requestedTime: -1
         signal pressed()
         signal released(int time)
-        onPressed: presses++
+        onPressed: {presses++;if(switchOnPress)entry_id="track-b";if(tickOnPress)currently_playing_time++;}
         onReleased: {seeks++; requestedTime=time;}
+    }
+    Item {
+        id: effectPage
+        objectName: "DseeHx"
+        property var dsee_hx: true
+        property var is_source_direct: false
+        property var usb_connect: false
+        property var is_clear_audio_plus: false
+        property var is_activated: true
+        property int changes: 0
+        signal dseeHxChange(bool on)
+        onDseeHxChange: changes++
+    }
+    // Stock SoundSettingBase derives from ScreenBase without is_activated.
+    Item {
+        id: stockEffectPage
+        objectName: "DseeHx"
+        property bool dsee_hx: true
+        property bool is_source_direct: false
+        property bool usb_connect: false
+        property bool is_clear_audio_plus: false
     }
     Component {id: factory; Sony.SonyPlaybackSession {}}
     TestCase {
@@ -42,10 +65,14 @@ Item {
             controls.toggles=controls.nexts=controls.prevs=0;
             player.is_activated=true;player.currently_playing_time=10000;
             player.currentry_playtrack_num=1;player.entry_id="track-a";
-            player.presses=player.seeks=0;player.requestedTime=-1;
+            player.total_playback_time=180000;player.total_playtrack_num=2;
+            player.presses=player.seeks=0;player.requestedTime=-1;player.switchOnPress=false;player.tickOnPress=false;
+            effectPage.visible=true;effectPage.enabled=true;effectPage.opacity=1;
+            effectPage.is_activated=true;effectPage.dsee_hx=true;effectPage.is_source_direct=false;
+            effectPage.usb_connect=false;effectPage.is_clear_audio_plus=false;effectPage.changes=0;
             bridge=factory.createObject(root);
             bridge.controls=controls;bridge.playerPage=player;
-            bridge.commandTimeout=80;
+            bridge.commandTimeout=1500;
         }
         function cleanup() {bridge.destroy();wait(5);}
         function arm() {verify(bridge.acquire("local-session-1",true,true,true));}
@@ -85,7 +112,67 @@ Item {
             arm();request(1,"next");compare(controls.nexts,1);
             player.currently_playing_time=11000;compare(bridge.phase,"pending");
             player.entry_id="track-b";player.currentry_playtrack_num=2;
+            bridge.observe();compare(bridge.phase,"pending");
             tryCompare(bridge,"phase","ready");compare(bridge.lastResult.result,"observed");
+        }
+        function test_next_rejects_mixed_entry_and_old_metadata() {
+            arm();request(1,"next");
+            player.entry_id="track-b";
+            wait(185);compare(bridge.phase,"pending");
+            player.currentry_playtrack_num=2;
+            player.total_playback_time=0;
+            wait(185);compare(bridge.phase,"pending");
+            player.total_playback_time=240000;
+            bridge.observe();compare(bridge.phase,"pending");
+            tryCompare(bridge,"phase","ready");
+            compare(bridge.lastResult.state.duration_ms,240000);
+            compare(bridge.lastResult.state.track,2);compare(controls.nexts,1);
+        }
+        function test_previous_requires_two_matching_snapshots() {
+            player.entry_id="track-b";player.currentry_playtrack_num=2;
+            arm();request(1,"previous");player.currentry_playtrack_num=1;
+            wait(165);compare(bridge.phase,"pending");
+            player.entry_id="track-a";compare(bridge.phase,"pending");
+            player.entry_id=null;wait(165);compare(bridge.phase,"pending");
+            player.entry_id="track-a";bridge.observe();compare(bridge.phase,"pending");
+            tryCompare(bridge,"phase","ready");compare(bridge.lastResult.state.entry,"track-a");
+            compare(controls.prevs,1);
+        }
+        function test_next_mixed_frame_times_out_without_retry() {
+            bridge.commandTimeout=220;arm();request(1,"next");player.entry_id="track-b";
+            tryCompare(bridge,"phase","uncertain",1000);
+            compare(bridge.lastResult.error,"sony_confirmation_timeout");
+            player.currentry_playtrack_num=2;wait(165);
+            compare(bridge.phase,"uncertain");compare(controls.nexts,1);
+        }
+        function test_stable_change_window_and_duration_rollover() {
+            var p={command:"next",before:bridge.snapshot()};
+            player.entry_id="track-b";player.currentry_playtrack_num=2;
+            var b=bridge.snapshot();
+            verify(!bridge.stableChange(p,b,0));verify(!bridge.stableChange(p,b,99));
+            verify(bridge.stableChange(p,b,100));verify(bridge.stableChange(p,b,1000));
+            verify(!bridge.stableChange(p,b,1001));
+            player.total_playback_time=210000;b=bridge.snapshot();
+            verify(!bridge.stableChange(p,b,1101));verify(!bridge.stableChange(p,b,1100));
+            verify(!bridge.stableChange(p,b,1199));verify(bridge.stableChange(p,b,1200));
+        }
+        function test_unknown_identity_prevents_dispatch_and_revoke_cancels_resample() {
+            arm();player.entry_id=null;
+            compare(request(1,"next").error,"sony_track_unavailable");compare(controls.nexts,0);
+            player.entry_id="track-a";request(1,"next");
+            player.entry_id="track-b";player.currentry_playtrack_num=2;
+            bridge.revoke();wait(170);
+            compare(bridge.phase,"uncertain");compare(bridge.lastResult.error,"ownership_changed");
+            compare(controls.nexts,1);
+        }
+        function test_switch_unavailable_or_disabled_does_not_confirm() {
+            arm();request(1,"next");player.is_activated=false;
+            player.entry_id="track-b";player.currentry_playtrack_num=2;
+            wait(165);compare(bridge.phase,"pending");
+            controls.properties={playState:false,playerButtonEnabled:false};player.is_activated=true;
+            wait(165);compare(bridge.phase,"pending");
+            playing(false);compare(bridge.phase,"pending");
+            tryCompare(bridge,"phase","ready");
         }
         function test_previous_can_restart_current_track() {
             arm();request(1,"previous");compare(controls.prevs,1);
@@ -102,7 +189,7 @@ Item {
             player.currently_playing_time=90050;tryCompare(bridge,"phase","ready");
         }
         function test_timeout_never_retries_or_falls_back() {
-            arm();request(1,"play");tryCompare(bridge,"phase","uncertain",1000);
+            bridge.commandTimeout=80;arm();request(1,"play");tryCompare(bridge,"phase","uncertain",1000);
             compare(bridge.lastResult.error,"sony_confirmation_timeout");
             compare(request(2,"play").error,"session_uncertain");
             playing(true);wait(30);compare(bridge.phase,"uncertain");
@@ -129,10 +216,61 @@ Item {
             tryCompare(bridge,"phase","uncertain");
             compare(request(2,"pause").error,"session_uncertain");compare(controls.toggles,1);
         }
+        function test_selection_change_cannot_ack_pause(){
+            arm();playing(true);compare(request(1,"pause").result,"pending");
+            player.entry_id="other";playing(false);
+            compare(bridge.lastResult.error,"sony_selection_changed");compare(bridge.phase,"uncertain");
+        }
+        function test_seek_press_cannot_release_on_replacement(){
+            arm();player.switchOnPress=true;
+            compare(request(1,"seek",90000).error,"track_changed_during_seek");
+            compare(player.presses,1);compare(player.seeks,0);
+        }
+        function test_tick_during_press_still_pairs_seek(){
+            arm();player.tickOnPress=true;
+            compare(request(1,"seek",10500).result,"pending");
+            compare(player.presses,1);compare(player.seeks,1);compare(player.requestedTime,10500);
+        }
         function test_track_change_during_seek_is_not_success() {
             arm();request(1,"seek",90000);player.entry_id="track-b";
             tryCompare(bridge,"phase","uncertain");
             compare(bridge.lastResult.error,"track_changed_during_seek");
+        }
+        function test_effect_snapshot_is_read_only_and_reports_bypass() {
+            compare(bridge.effectSnapshot(stockEffectPage).status,"enabled");
+            var s=bridge.effectSnapshot(effectPage);
+            verify(s.available);compare(s.status,"enabled");compare(s.dsee_hx,true);
+            effectPage.is_source_direct=true;
+            compare(bridge.effectSnapshot(effectPage).status,"direct");
+            effectPage.usb_connect=true;
+            compare(bridge.effectSnapshot(effectPage).status,"usb");
+            effectPage.is_source_direct=false;effectPage.usb_connect=false;
+            effectPage.is_clear_audio_plus=true;
+            compare(bridge.effectSnapshot(effectPage).status,"clear_audio_plus");
+            effectPage.is_clear_audio_plus=false;effectPage.dsee_hx=false;
+            compare(bridge.effectSnapshot(effectPage).status,"disabled");
+            compare(s.dsee_hx,true);compare(effectPage.changes,0);compare(controls.toggles,0);
+            compare(bridge.phase,"unbound");
+        }
+        function test_effect_snapshot_rejects_stale_or_invalid_pages() {
+            compare(bridge.effectSnapshot(null).status,"unavailable");
+            compare(bridge.effectSnapshot(player).status,"unreliable");
+            compare(bridge.effectSnapshot({objectName:"DseeHx",visible:true,opacity:1,enabled:true,
+                is_activated:true,dsee_hx:true,is_source_direct:false,is_clear_audio_plus:false,usb_connect:false}).status,"unreliable");
+            effectPage.visible=false;compare(bridge.effectSnapshot(effectPage).status,"unreliable");
+            effectPage.visible=true;effectPage.is_activated=false;
+            compare(bridge.effectSnapshot(effectPage).status,"unreliable");
+            effectPage.is_activated=true;effectPage.opacity=0.5;
+            compare(bridge.effectSnapshot(effectPage).status,"unreliable");
+            effectPage.opacity=1;
+            var keys=["dsee_hx","is_source_direct","is_clear_audio_plus","usb_connect"];
+            for(var i=0;i<keys.length;i++) {
+                var k=keys[i],v=effectPage[k];effectPage[k]=1;
+                compare(bridge.effectSnapshot(effectPage).status,"missing");
+                effectPage[k]=undefined;compare(bridge.effectSnapshot(effectPage).available,false);
+                effectPage[k]=v;
+            }
+            compare(effectPage.changes,0);
         }
         function test_request_cannot_acquire_or_inject_a_state() {
             compare(bridge.request({protocol:1,session:"local-session-1",id:1,command:"play",

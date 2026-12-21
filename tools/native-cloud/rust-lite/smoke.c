@@ -5,6 +5,23 @@
 
 int main(void) {
     const unsigned char row[]="{\"id\":\"7\",\"name\":\"Sample\",\"artist\":\"Artist\",\"duration\":5000,\"artLocal\":true}";
+    const struct zx_library_fields fields={"7","Sample","Artist",NULL,NULL,5000,1};
+    unsigned char scratch[1025]={0};
+    if(zx_library_row(&fields,scratch,sizeof(scratch))!=sizeof(row)-1||memcmp(scratch,row,sizeof(row)))return 4;
+    uint32_t cursor[3]={0};
+    if(!zx_status_cursor("1/2/3",5,cursor)||cursor[0]!=1||cursor[1]!=2||cursor[2]!=3)return 5;
+    char json[768]={0};
+    const struct zx_pulse pulse={"playing","complete","7","",8,1000,12,100,100,0,0,0,100,100};
+    size_t split=zx_status_rows(&pulse,json,sizeof(json));
+    if(!split||split>=sizeof(json)||!strstr(json,"\"running\":true")||!strstr(json+split,"\"percent\":100"))return 6;
+    const char lrc[]="[00:01]A\n[00:02]B";
+    if(!zx_lyric_index(lrc,strlen(lrc),json,sizeof(json))||strcmp(json,"[18000,36009]"))return 7;
+    uint32_t received=0,total=0;
+    if(zx_stream_parse((const unsigned char *)"50 100 0\n",9,&received,&total)!=0||received!=50||total!=100)return 8;
+    const int32_t bins[]={-120,0,11};
+    if(!zx_spectrum_array(json,sizeof(json),bins,3)||strcmp(json,"[-120,0,11]"))return 9;
+    struct zx_quality_key memo={0};
+    if(zx_quality_reuse(&memo,1,1,1,"a",1)||!zx_quality_reuse(&memo,2,1,1,"a",1))return 10;
     unsigned char packed[sizeof(row)], restored[sizeof(row)-1];
     size_t size=zx_catalog_lz4(row,sizeof(row)-1,packed,sizeof(packed),0);
     if(!size||size+3>=sizeof(row)-1||

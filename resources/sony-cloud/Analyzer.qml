@@ -26,11 +26,48 @@ Rectangle {
  property int generation:0
  property bool busy:false
  property bool probing:false
+ // Keep proof separate from the meter. It expires even if polling stops.
+ property var verifiedOutput:null
+ readonly property string confirmedHint:verifiedOutput&&verifiedOutput.match===true&&host&&typeof host.hxLabel==="function"?host.hxLabel(verifiedOutput.hint):""
+ property var outputRequest:null
+ property string outputSeries:""
+ property real previousElapsed:-1
+ function resetOutput(){
+  outputExpiry.stop();outputRequest=null;verifiedOutput=null;previousElapsed=-1;outputSeries="";
+ }
+ function outputReply(code,text,series,previous){
+  verifiedOutput=null;
+  if(!sony||!canSample||screenOff||hold||tab!==2||code!==200||text.length>144||
+     !series||series!==sample.series||sample.output||previous<0||
+     !(sample.elapsed>previous&&sample.elapsed-previous<3000))return;
+  try{
+   var reading=JSON.parse(text);
+   if([32000,44100,48000,88200,96000,176400,192000].indexOf(reading.rate)<0||
+      [16,24,32].indexOf(reading.bits)<0)return;
+   verifiedOutput=reading;outputExpiry.restart();
+  }catch(e){}
+ }
+ Timer {id:outputExpiry;interval:2200;onTriggered:instrument.resetOutput()}
+ onSuspendedChanged:if(suspended)resetOutput()
+ onHoldChanged:if(hold)resetOutput()
  property bool screenOff:false
  property bool gpuFailed:false
  property int pressure:0
  property bool admitted:!host||!host.api
  property int systemCpu:-1
+ property int memoryKiB:-1
+ property int swapKiB:-1
+ property int swapUsedKiB:-1
+ property string sampleReason:""
+ function measuredKiB(value){
+  return typeof value==="number"&&isFinite(value)&&value>=0&&value<=1048576&&Math.floor(value)===value?value:-1;
+ }
+ readonly property string memoryHint:(memoryKiB>=0?"可用约 "+(memoryKiB/1024).toFixed(1)+" MiB":"内存读数未知")+
+  (swapKiB>0?" · SWAP "+(swapUsedKiB/1024).toFixed(1)+"/"+(swapKiB/1024).toFixed(1)+" MiB":
+   swapKiB===0?" · SWAP 未启用":" · SWAP 未确认")
+ readonly property string idleHint:sampleReason==="paused"?"播放已暂停":sampleReason==="buffering"?"等待歌曲缓冲":
+  sampleReason==="seeking"?"正在定位播放进度":sampleReason==="source"?"等待分析音频输入":
+  sampleReason==="signal"||sampleReason==="transport"?"等待新采样 · 非内存不足判定":"等待播放信号"
  property int direction:1
  property real transitionPhase:1
  property real drag:0
@@ -64,11 +101,19 @@ Rectangle {
  function probe(){
   if(!visible||probing||!host||!host.api)return;
   probing=true;host.fetchAnalysis(instrument,tab,true);
+  if(sony&&tab===2&&!hold&&canSample&&!screenOff&&!sample.output&&sample.series&&
+     typeof sample.elapsed==="number"&&typeof host.fetchSonyOutput==="function"){
+   var prior=sample.series===outputSeries?previousElapsed:-1;
+   previousElapsed=sample.elapsed;outputSeries=sample.series;
+   host.fetchSonyOutput(instrument,outputSeries,prior);
+  }
  }
  function healthReply(code,text){
   probing=false;
   var d={};
-  if(code===200&&text.length<160){try{d=JSON.parse(text)||{};}catch(e){}}
+  if(code===200&&text.length<=320){try{d=JSON.parse(text)||{};}catch(e){}}
+  memoryKiB=measuredKiB(d.memKiB);swapKiB=measuredKiB(d.swapKiB);swapUsedKiB=measuredKiB(d.usedKiB);
+  if(swapKiB<0||swapUsedKiB<0||swapUsedKiB>swapKiB){swapKiB=-1;swapUsedKiB=-1;}
   if(d.pressure===0||d.pressure===1||d.pressure===2){
    screenOff=d.dark===true;pressure=d.pressure;admitted=true;
    if(d.cpu>=0&&d.cpu<=100)systemCpu=d.cpu;
@@ -116,17 +161,55 @@ Rectangle {
    r==="sony-bluetooth"?["BLUETOOTH","Sony"]:r==="pan-bluetooth"?["BLUETOOTH","PAN"]:
    r==="usb"?["USB","DAC"]:["--",""];
  }
+ function sampleRate(rate){
+  return typeof rate==="number"&&rate>=8000&&rate<=384000?Number((rate/1000).toFixed(3))+" kHz":"";
+ }
+ function leadText(d){
+  if(onlineClock){
+   var prefix=host.player.received,total=host.player.total;
+   if(!(typeof prefix==="number"&&typeof total==="number"&&prefix>=0&&prefix<=total&&total>0&&total<=536870912))return "连续前缀  —";
+   if(onlineClock.completeFile&&prefix===total)return "完整文件  "+(total/1048576).toFixed(2)+" MiB";
+   return "连续前缀  "+(prefix/1048576).toFixed(2)+" / "+(total/1048576).toFixed(2)+" MiB";
+  }
+  if(d.offline===true)return "本地缓存";
+  var b=d.leadBytes;
+  if(typeof b!=="number"||!(b>=0&&b<=536870912))return "连续分片  —";
+  return "连续分片  "+(b>=1048576?(b/1048576).toFixed(2)+" MiB":b>=1024?(b/1024).toFixed(1)+" KiB":b+" B");
+ }
+ readonly property var onlineClock:!sony&&host&&host.catalogObservation?host.catalogObservation:null
+ readonly property bool onlineMoving:!!onlineClock&&onlineClock.matched===true&&onlineClock.moving===true
+ readonly property bool onlineVerified:onlineMoving&&onlineClock.confirmed===true&&onlineClock.sharedPcm!==true
+ readonly property bool sharedOutput:onlineMoving&&onlineClock.sharedPcm===true&&onlineClock.confirmed!==true
+ // A recent Sony menu reading is not proof of processing on this track.
+ readonly property string onlineSetting:{
+  var bridge=onlineVerified&&host?host["shellAnalyzer"]:null;
+  return bridge&&bridge.nativeApp===host&&typeof bridge.recentSetting==="function"?bridge.recentSetting(Date.now()):"";
+ }
+ readonly property string effectStatus:sony
+  ?(sony.lastSetting?"上次设置  "+sony.lastSetting:"DSEE  ·  状态未知")
+  :(live&&(sample.decoder==="sony-library"||sample.decoder==="software")?"DSEE  ·  未接入":"DSEE  ·  未确认")
+ readonly property string outputJack:verifiedOutput?(verifiedOutput.jack===35?"3.5 mm":verifiedOutput.jack===44?"4.4 mm":""):""
  function details(i){
   var d=sample;
+  if(onlineClock){
+   if(i===0)return [host.dispatchedCatalog.name==="track.flac"?"FLAC":"MP3",onlineClock.completeFile?"完整文件":"在线分片"];
+   if(i===1&&sharedOutput)return ["解码待核实","共享进程读取"];
+   if(i===1)return onlineVerified?["Sony 原厂播放","已核对读取"]:["待核实",onlineClock.moving?"进度前进":"等待时钟"];
+   if(i===2)return onlineVerified||sharedOutput?["SoundService",sampleRate(onlineClock.rate)]:["未核实",""];
+   return [host.dispatchedCatalog.output==="balanced"?"4.4 mm":"3.5 mm",onlineSetting?"DSEE · 效果未核实":"DSEE · 未确认"];
+  }
   if(sony){
    if(i===0)return [d.title||"SONY MUSIC",d.hires?"Hi-Res":""];
-   if(i===1)return ["SONY PLAYER",""];
-   if(i===2)return [d.mono?"12 BAND":"--",d.mono?"PEAK HOLD":""];
+   if(i===1)return verifiedOutput?["S"+verifiedOutput.bits+"_LE",String(verifiedOutput.rate/1000)+" kHz"]:["--",""];
+   if(i===2)return [verifiedOutput&&verifiedOutput.match===true?"原厂共享进程":"未核实",verifiedOutput&&verifiedOutput.match===true?"已核对缓存读取":""];
+   if(verifiedOutput&&!d.output)return ["SoundService","PCM4"];
    return d.output?route():["SONY",""];
   }
-  if(i===0)return [d.format||"--",(d.bits?d.bits+" bit / ":"")+(d.rate?Number((d.rate/1000).toFixed(2))+" kHz":"")];
-  if(i===1)return [sony?"--":d.format?"SOFTWARE":"--",""];
-  if(i===2)return [sony?"SONY PLAYER":!d.output?"--":d.output==="sony-bluetooth"?"Sony Bluetooth":d.output==="pan-bluetooth"?"PAN Audio":"ALSA PCM",""];
+  if(i===0)return [d.format||"--",(d.bits?d.bits+" bit / ":"")+sampleRate(d.rate)];
+  if(i===1)return [d.decoder==="sony-library"?"Sony 解码库":d.decoder==="software"?"软件解码":"未核实",
+                   live&&d.format?"cloud-player":""];
+  if(i===2)return [!live?"--":d.output==="sony-bluetooth"?"Sony Bluetooth":d.output==="pan-bluetooth"?"PAN Audio":
+                  d.pcm4===true?"ALSA · PCM4":"未核实",live?effectStatus:""];
   return route();
  }
  function clear(){
@@ -185,8 +268,9 @@ Rectangle {
   if(hold||!canSample||!visible||!d)return;
   if((d.left&&d.left.length>64)||(d.right&&d.right.length>64)||(d.water&&d.water.length>218)||
      (d.trace&&d.trace.length>320)||(d.mono&&d.mono.length!==12))return;
+  sampleReason=d.live?"":(["paused","buffering","seeking","source","signal","memory","screen-off","inactive"].indexOf(d.reason)>=0?d.reason:"");
   if(!d.live&&d.gap){gap();return;}
-  if(d.series!==sample.series)clear();
+  if(d.series!==sample.series){resetOutput();clear();}
   if(!d.live){
    if(live&&lastTab!==-1)clear();
    sample=d;revision++;return;
@@ -210,7 +294,7 @@ Rectangle {
    writeRow(row,d.water||src,!!d.mono);
   }
   if(!waterOnly&&d.trace){traces.push(d.trace);if(traces.length>(compact?1:4))traces.shift();}
-  if(!waterOnly&&typeof d.buffer==="number"){trend.push(d.buffer);if(trend.length>87)trend.shift();}
+  if(tab===2&&!waterOnly&&typeof d.buffer==="number"){trend.push(d.buffer);if(trend.length>87)trend.shift();}
   revision++;
  }
  function refresh(){
@@ -224,6 +308,7 @@ Rectangle {
   busy=false;
   if(hold||!visible||!canSample||(page!==undefined&&page!==tab))return;
   if(code===200&&text.length<=8192){try{accept(JSON.parse(text));return;}catch(e){}}
+  sampleReason="transport";
   gap();
  }
  function closeView(){if(enlarged)enlarged=false;else dismissed();}
@@ -248,7 +333,7 @@ Rectangle {
    }
   }
  }
- onTabChanged:revision++
+ onTabChanged:{resetOutput();revision++}
  Timer {interval:instrument.cadence;repeat:true;running:instrument.visible&&!instrument.hold&&instrument.canSample;triggeredOnStart:true;onTriggered:instrument.refresh()}
  MouseArea {
   objectName:"AnalyzerGesture";anchors.fill:parent
@@ -294,7 +379,8 @@ Rectangle {
  Text {x:22;y:91;height:33;verticalAlignment:Text.AlignVCenter;color:instrument.ink;font.family:instrument.face;font.pixelSize:22;font.bold:true
   text:instrument.tab===0?(instrument.sony?"原生频谱":"立体声频谱"):instrument.tab===1?(instrument.sony?"频段峰值保持":"相位示波器"):"信号链路"}
  Text {x:283;y:97;width:174;horizontalAlignment:Text.AlignRight;color:"#bbb";font.pixelSize:16;font.family:instrument.mono
-  text:instrument.tab===0?(instrument.sony?"12 BAND":"dBFS"):instrument.tab===1?(instrument.sony?"NOW / HOLD":"L / R"):""}
+  text:instrument.tab===0?(instrument.sony?"12 BAND":"dBFS"):instrument.tab===1?(instrument.sony?"NOW / HOLD":"L / R"):
+   instrument.sony?instrument.outputJack:instrument.live&&typeof instrument.sample.offline==="boolean"?(instrument.sample.offline?"LOCAL":"STREAM"):""}
  Loader {
   id:graph;active:!instrument.suspended
   x:22+instrument.drag+instrument.direction*(1-instrument.transitionPhase)*(175+(Math.floor(instrument.transitionPhase*10)%2)*26);width:436;height:instrument.tab===1?492:416
@@ -304,8 +390,9 @@ Rectangle {
   transform:Scale {origin.x:218;origin.y:208;xScale:graph.rotation?1.06:1;yScale:graph.rotation?1.38:1}
   sourceComponent:instrument.tab===0?spectrum:instrument.tab===1?(instrument.sony?nativePeaks:stereo):signalPage
  }
- Text {visible:instrument.suspended&&!instrument.screenOff;anchors.centerIn:parent;color:"#bbb";font.pixelSize:20
-  text:instrument.critical?"内存紧张，滑至第一页查看瀑布":"正在检测可用内存"}
+ Text {visible:instrument.suspended&&!instrument.screenOff;anchors.centerIn:parent;width:430;color:"#bbb";font.pixelSize:20
+  horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap
+  text:instrument.critical?"内存保护 · 瀑布仍在第一页运行\n"+instrument.memoryHint:"正在检测可用内存"}
  Rectangle {visible:instrument.enlarged;z:1;y:123;width:480;height:618;color:instrument.color}
  Rectangle {x:22;y:instrument.tab===1?641:541;width:436;height:1;color:"#595959"}
  Rectangle {x:240;y:instrument.tab===1?650:548;width:1;height:instrument.tab===1?94:194;color:"#525252"}
@@ -326,9 +413,12 @@ Rectangle {
   }
  }
  Rectangle {x:22;y:742;width:436;height:1;color:"#525252"}
- Text {x:22;y:753;width:436;height:34;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter
-  text:instrument.hold?"已冻结读数 · 音乐继续播放":instrument.compact?"内存保护 · 音乐继续播放":instrument.sony?(instrument.sample.hint||"Sony 原生频谱 · 未提供双声道 PCM"):
-       instrument.empty?"等待播放信号":instrument.tab===0?"400 ms   /   BPM、调性为估算":instrument.tab===1?"L + R    /    R − L":"缓冲为估算 · CPU 为整机占用"
+ Text {objectName:"AnalyzerStatusHint";x:22;y:753;width:436;height:34;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter
+  text:instrument.hold?"已手动冻结读数 · 点击 HOLD 恢复":!instrument.live&&instrument.sampleReason?instrument.idleHint+(instrument.compact?" · "+instrument.memoryHint:""):
+       instrument.compact?instrument.memoryHint:instrument.sony?(instrument.sample.hint||"Sony 原生频谱 · 未提供双声道 PCM"):
+       instrument.tab===2&&instrument.onlineClock?(instrument.onlineVerified?"已核对原厂读取、播放进度与输出":
+        instrument.sharedOutput?"已核对 PCM4 输出，解码线程待核实":"正在核对原厂读取与输出"):
+       !instrument.live?instrument.idleHint:instrument.tab===0?"400 ms   /   BPM、调性为估算":instrument.tab===1?"L + R    /    R − L":"缓冲为估算 · CPU 为整机占用"
   color:"#aaa";font.family:instrument.face;font.pixelSize:15;elide:Text.ElideRight}
  Component {
   id:gpuBands
@@ -600,18 +690,22 @@ Rectangle {
   id:signalPage
   Item {
    Canvas {id:jackInk;width:72;height:282;onPaint:{var c=instrument.context2d(jackInk);if(c)Plot.jacks(c);}}
-   Repeater {model:["SOURCE","DECODER","AUDIO ENGINE","OUTPUT"]
+   Repeater {model:instrument.sony?["SOURCE","OUTPUT PCM","PLAYER","OUTPUT"]:["SOURCE","DECODER","AUDIO ENGINE","OUTPUT"]
     Item {
      y:index*70;width:436;height:70
      property var fields:instrument.details(index)
      Text {x:106;y:9;text:modelData;font.family:instrument.mono;font.pixelSize:14;font.letterSpacing:1;color:"#c6c6c6"}
-     Text {x:106;y:28;width:318-subline.width;text:parent.fields[0];font.family:instrument.mono;font.pixelSize:24;font.letterSpacing:1;color:instrument.ink;elide:Text.ElideRight}
+     Text {x:106;y:28;width:Math.max(0,318-subline.width);text:parent.fields[0];textFormat:Text.PlainText;font.family:instrument.mono;font.pixelSize:24;font.letterSpacing:1;color:instrument.ink;elide:Text.ElideRight}
      Text {id:subline;x:436-width;y:34;text:parent.fields[1];font.family:instrument.mono;font.pixelSize:16;color:instrument.ink}
      Rectangle {x:28;y:69;width:408;height:1;color:"#666"}
     }
    }
    Item {
     visible:!!instrument.sony;y:300;width:436;height:84
+    Text {anchors.horizontalCenter:parent.horizontalCenter;width:252;horizontalAlignment:Text.AlignHCenter
+     text:instrument.effectStatus
+     textFormat:Text.PlainText;elide:Text.ElideRight;font.family:instrument.face;font.pixelSize:17;color:"#c6c6c6"}
+    Text {anchors.horizontalCenter:parent.horizontalCenter;y:26;font.family:instrument.face;font.pixelSize:17;color:instrument.accent;text:instrument.confirmedHint}
     Rectangle {width:436;height:6;y:58;color:"#393939"}
     Rectangle {y:58;height:6;color:instrument.accent;width:instrument.sample.duration?436*instrument.sample.elapsed/instrument.sample.duration:0
      Behavior on width {enabled:!instrument.hold&&!instrument.compact;NumberAnimation {duration:132}}}
@@ -619,10 +713,16 @@ Rectangle {
     Text {text:parent.clock(instrument.sample.elapsed);font.family:instrument.mono;font.pixelSize:22;color:instrument.ink}
     Text {anchors.right:parent.right;text:parent.clock(instrument.sample.duration);font.family:instrument.mono;font.pixelSize:22;color:instrument.ink}
    }
+   Text {id:prefixLabel;visible:!instrument.sony;y:290;width:436;horizontalAlignment:Text.AlignRight
+    text:instrument.leadText(instrument.sample);font.family:instrument.mono;font.pixelSize:17;color:instrument.accent}
+   Text {visible:!!instrument.onlineSetting;y:290;width:Math.max(0,424-prefixLabel.paintedWidth)
+    text:"上次设置  "+instrument.onlineSetting;textFormat:Text.PlainText;elide:Text.ElideRight
+    font.family:instrument.face;font.pixelSize:16;color:"#ccc"}
    Item {
-    visible:!instrument.sony;y:289;width:436;height:103;clip:true
+    visible:!instrument.sony&&typeof instrument.sample.buffer==="number";y:315;width:436;height:80;clip:true
     Canvas {
      id:trendInk;width:436;height:103
+     transform:Scale {yScale:0.77}
      property int rev:instrument.revision
      onRevChanged:if(instrument.canvasReady(trendInk)){requestPaint();if(instrument.live&&!instrument.compact&&!instrument.hold&&instrument.trend.length>1)scroll.restart();}
      onPaint:{var c=instrument.context2d(trendInk);if(c)Plot.signal(c,instrument.trend);}
@@ -631,7 +731,7 @@ Rectangle {
     Rectangle {visible:instrument.trend.length>0&&instrument.live;x:433;y:2;width:2;height:97;color:instrument.accent}
    }
    Text {visible:!instrument.sony&&typeof instrument.sample.buffer!=="number";y:330;width:436;horizontalAlignment:Text.AlignHCenter
-    text:"无流式缓冲数据";font.family:instrument.face;font.pixelSize:16;color:"#ccc"}
+    text:instrument.sample.offline?"直接读取本地文件":"等待连续缓冲读数";font.family:instrument.face;font.pixelSize:16;color:"#ccc"}
   }
  }
 }

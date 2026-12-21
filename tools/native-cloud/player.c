@@ -29,6 +29,10 @@
 #define MINIMP3_ONLY_MP3
 #include "vendor/minimp3.h"
 #include "mp3_seek.h"
+#ifdef ZX300_RUST_LITE
+#include "stock_codec.h"
+static bool stock_codec;
+#endif
 #include "stream_ranges.h"
 static volatile sig_atomic_t stopping;
 static void stop(int sig){(void)sig;stopping=1;}
@@ -274,14 +278,24 @@ static int wired_submit(void *data,unsigned frames){
 static int available(const char *path,unsigned long *bytes,unsigned long *total){
  char p[512];snprintf(p,sizeof(p),"%s.state",path);FILE *f=fopen(p,"r");int status=-1;
  if(!f)return -1;int n=fscanf(f,"%lu %lu %d",bytes,total,&status);fclose(f);
- if(n!=3||*bytes>*total||*total>CLOUD_AUDIO_MAX)return -1;return status;
+ if(n!=3||!*total||*bytes>*total||*total>CLOUD_AUDIO_MAX||
+    (status!=0&&status!=1)||(status==1&&*bytes!=*total))return -1;
+ return status;
 }
 #include "flac_player.h"
 /* Keep the 64 KiB MP3 input, index probe and decoder off the FLAC stack. */
 static int play_mp3(int fd,const char *path) __attribute__((noinline));
 int main(int argc,char **argv){
  if(argc!=3&&argc!=4)return 2;
- if(argc==4){balanced=!strcmp(argv[3],"balanced");pan_bluetooth=!strcmp(argv[3],"pan-bluetooth");bluetooth=pan_bluetooth||!strcmp(argv[3],"sony-bluetooth");if(!balanced&&!bluetooth)return 2;}
+ if(argc==4){
+  balanced=!strcmp(argv[3],"balanced");pan_bluetooth=!strcmp(argv[3],"pan-bluetooth");bluetooth=pan_bluetooth||!strcmp(argv[3],"sony-bluetooth");
+#ifdef ZX300_RUST_LITE
+  if(!strcmp(argv[3],"stock-wired")||!strcmp(argv[3],"stock-balanced")){
+   stock_codec=true;balanced=!strcmp(argv[3],"stock-balanced");
+  }else
+#endif
+  if(!balanced&&!bluetooth)return 2;
+ }
  char *end;long v=strtol(argv[2],&end,10);if(*end||v<0||v>120)return 2;volume=v;
  const char *path=argv[1];const char *prefix="/contents/.astrapod-zx300/cloud/stream-";
  const char *offline=OFFLINE "/";
@@ -292,7 +306,12 @@ int main(int argc,char **argv){
  signal(SIGTERM,stop);signal(SIGINT,stop);signal(SIGPIPE,stop);setvbuf(stdout,NULL,_IOLBF,0);
  int fd=local?library_open(path):open(path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);if(fd<0)return 2;
  fcntl(0,F_SETFL,fcntl(0,F_GETFL)|O_NONBLOCK);
- unsigned char magic[4];if(pread(fd,magic,4,0)==4&&!memcmp(magic,"fLaC",4)){
+ unsigned char magic[4];if(pread(fd,magic,4,0)!=4){close(fd);return 2;}
+ bool flac=!memcmp(magic,"fLaC",4);
+#ifdef ZX300_RUST_LITE
+ if(stock_codec&&!stock_verified(flac)){puts("{\"stockUnavailable\":true}");close(fd);return 2;}
+#endif
+ if(flac){
   int error=play_flac(fd,path);close(fd);if(restore()<0)error=1;printf("{\"ended\":true,\"error\":%s}\n",error?"true":"false");return error;
  }
  return play_mp3(fd,path);
@@ -310,6 +329,11 @@ static int play_mp3(int fd,const char *path){
   offset=10+((uint64_t)header[6]<<21)+((uint64_t)header[7]<<14)+((uint64_t)header[8]<<7)+header[9];
  }
  uint64_t audio_start=offset;
+#ifdef ZX300_RUST_LITE
+ void *factory=stock_codec?zx_stock_mp3_new():NULL;
+ if(stock_codec&&!factory){puts("{\"stockUnavailable\":true}");close(fd);return 2;}
+ bool reported=false,synced=false;
+#endif
  while(!stopping){
   char c;while(read(0,&c,1)==1){
    if(c=='\n'){
@@ -325,6 +349,7 @@ static int play_mp3(int fd,const char *path){
      }
      paused=n!=0;if(paused){wired_drop();if(bluetooth)bt_close();}
     }
+    else if(remix_command(command)){}
     else if(player_pause_confirm(command,paused)){}
     else if(sscanf(command,"volume %ld",&n)==1 && n>=0&&n<=120)player_volume((int)n);
     else if(sscanf(command,"seek %ld",&n)==1&&n>=0&&n<=86400000){
@@ -344,6 +369,11 @@ static int play_mp3(int fd,const char *path){
    if(got>0)index_valid=mp3_seek_index(&seek_index,head,(size_t)got,audio_start,total);index_checked=true;
   }
   if(seek_pending){
+   remix_discontinuity();
+#ifdef ZX300_RUST_LITE
+   if(factory&&!zx_stock_mp3_reset(factory)){failed=1;break;}
+   synced=false;
+#endif
    offset=audio_start;samples=0;fast_seek=false;
    if(seek_ms&&index_valid)fast_seek=mp3_seek_plan(&seek_index,seek_ms,&offset,&samples)!=0;
    if(!rate&&fast_seek)rate=seek_index.rate;
@@ -356,18 +386,48 @@ static int play_mp3(int fd,const char *path){
    if(!ranges_request(path,total,readable)){failed=1;break;}
   }
   if(t-last>=250){uint64_t played_ms=rate?wired_played(samples)*1000/rate:0;
+   remix_report();
+   if(readable>=offset&&readable<=total)
+    printf("{\"leadBytes\":%llu}\n",(unsigned long long)(readable-offset));
    printf("{\"elapsed\":%llu,\"paused\":%s,\"volume\":%d,\"received\":%lu,\"total\":%lu,\"rate\":%d,\"tailReady\":%s}\n",(unsigned long long)(played_ms<seek_ms?seek_ms:played_ms),paused?"true":"false",volume,received,total,rate,readable==total?"true":"false");last=t;}
   if(paused){usleep(10000);continue;}
   if(offset+buffered<readable && buffered<16384){
    size_t want=(size_t)(readable-offset-buffered);if(want>sizeof(buffer)-buffered)want=sizeof(buffer)-buffered;
-   ssize_t n=pread(fd,buffer+buffered,want,offset+buffered);if(n>0)buffered+=n;else if(n<0&&errno!=EINTR){failed=1;break;}
+   ssize_t n=pread(fd,buffer+buffered,want,offset+buffered);
+   if(n<0&&errno==EINTR)continue;
+   if(n<=0){puts("{\"cacheError\":true}");failed=1;break;}
+   buffered+=n;
   }
   bool end_available=offset+buffered>=total;
   if(status==0&&(!lead_ready||(buffered<8192&&!end_available)||(!buffered&&!fast_seek))){if(!buffering){if(wired_refill()<0){failed=1;break;}puts("{\"buffering\":true}");buffering=true;}usleep(20000);continue;}
   refill=false;
   if(!buffered&&(status==1||(fast_seek&&end_available)))break;
   if(buffering){puts("{\"buffering\":false}");buffering=false;}
-  mp3dec_frame_info_t info;int frames=mp3dec_decode_frame(&decoder,buffer,(int)buffered,output,&info);
+  mp3dec_frame_info_t info={0};int frames;
+#ifdef ZX300_RUST_LITE
+  if(factory){
+   /* minimp3 supplies header/index helpers only. The firmware owns every
+    * PCM sample, including the frames discarded for seek pre-roll. */
+   int skip=0,frame=stock_mp3_frame(buffer,(int)buffered,synced,&skip);
+   if(!frame){
+    if(end_available&&reported&&(buffered<4||!memcmp(buffer,"TAG",3)||!memcmp(buffer,"ID3",3)||
+        (buffered>=8&&!memcmp(buffer,"APETAGEX",8)))){
+     if(status==1||fast_seek)break;
+     usleep(20000);continue;
+    }
+    failed=1;break;
+   }
+   unsigned char *h=buffer+skip;
+   info.channels=HDR_IS_MONO(h)?1:2;info.hz=hdr_sample_rate_hz(h);info.bitrate_kbps=hdr_bitrate_kbps(h);
+   uint32_t consumed=0;
+   frames=zx_stock_mp3_read(factory,h,buffered-skip,info.hz,info.channels,output,
+                            MINIMP3_MAX_SAMPLES_PER_FRAME,&consumed);
+   if(frames<0||consumed!=(uint32_t)frame){failed=1;break;}
+   synced=true;
+   info.frame_bytes=skip+(int)consumed;
+  }else
+#endif
+  frames=mp3dec_decode_frame(&decoder,buffer,(int)buffered,output,&info);
   if(info.frame_bytes<=0){if(status==1||(fast_seek&&end_available))break;usleep(10000);continue;}
   if((size_t)info.frame_bytes>buffered){failed=1;break;}
   buffered-=info.frame_bytes;offset+=info.frame_bytes;memmove(buffer,buffer+info.frame_bytes,buffered);
@@ -377,7 +437,13 @@ static int play_mp3(int fd,const char *path){
   if(info.bitrate_kbps>0)kbps=(unsigned)info.bitrate_kbps;
   if(index_valid&&!seek_index.toc_valid&&info.bitrate_kbps!=(int)seek_index.kbps)index_valid=false;
   if(rate!=info.hz||channels!=info.channels){fprintf(stderr,"player_failure=format_change offset=%llu rate=%d next_rate=%d channels=%d next_channels=%d\n",(unsigned long long)offset,rate,info.hz,channels,info.channels);failed=1;break;}
+#ifdef ZX300_RUST_LITE
+  /* The firmware returned PCM and its decoded rate matched this frame's
+   * header. A seek table, progress report or PCM output rate cannot attest it. */
+  if(factory&&!reported){printf("{\"stockMp3\":true,\"stockRate\":%d}\n",info.hz);reported=true;}
+#endif
   if(samples*1000/rate<seek_ms){samples+=frames;continue;}
+  remix_mp3_block(output,frames,rate,channels,bluetooth,info.bitrate_kbps);
   az_submit(output,frames,rate,channels,16,0,kbps);
   if(bluetooth){
    if(bt_fd<0&&(pan_bluetooth?pan_bt_open():bt_open(rate))<0){fprintf(stderr,"Bluetooth PCM unavailable (rate=%d)\n",rate);if(!stopping&&(pan_bluetooth||rate==44100||rate==48000))puts("{\"transportError\":true}");failed=1;break;}
@@ -389,6 +455,9 @@ static int play_mp3(int fd,const char *path){
   if(written<0){failed=1;break;}
   samples+=(unsigned)written;
  }
+#ifdef ZX300_RUST_LITE
+ if(factory){if(!reported&&!stopping)failed=1;zx_stock_mp3_delete(factory);}
+#endif
  if(!stopping&&!failed&&wired_finish()<0)failed=1;
  close(fd);if(restore()<0)failed=1;printf("{\"ended\":true,\"error\":%s}\n",failed?"true":"false");return failed?1:0;
 }

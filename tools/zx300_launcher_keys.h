@@ -1,15 +1,15 @@
 /* SPDX-License-Identifier: MIT. Include after linux/input.h or the evdev test double. */
 #ifndef ZX300_LAUNCHER_KEYS_H
 #define ZX300_LAUNCHER_KEYS_H
-#include "zx300_hotkey.h"
+#include <stdbool.h>
+#include <stdint.h>
 #include <errno.h>
 
 struct launcher_keys {
-    struct hotkey shortcut;
     bool grabbed, passing_power, dropped;
 };
 
-enum launcher_key_action { ZX_KEY_SKIP, ZX_KEY_SHORTCUT, ZX_KEY_CLOUD, ZX_KEY_HANDOFF, ZX_KEY_RESYNC };
+enum launcher_key_action { ZX_KEY_SKIP, ZX_KEY_CLOUD, ZX_KEY_HANDOFF, ZX_KEY_RESYNC };
 
 static inline void launcher_keys_reset(struct launcher_keys *keys,int fd)
 {
@@ -28,8 +28,7 @@ static inline int launcher_key_read(int fd,struct input_event *event)
     }
 }
 
-/* A pre-grab tap may already have reached Sony. Never replay it, or treat a
- * held volume key as the start of a shortcut after returning to Sony. */
+/* A pre-grab tap may already have reached Sony. Never replay it. */
 static inline bool launcher_keys_sync(struct launcher_keys *keys,int fd,
                                       bool *hold,bool *down)
 {
@@ -44,8 +43,6 @@ static inline bool launcher_keys_sync(struct launcher_keys *keys,int fd,
     if(ioctl(fd,EVIOCGKEY(sizeof(bits)),bits)<0)return false;
     for(unsigned key=0;key<=KEY_MAX;key++)down[key]=(bits[key/8]>>(key%8))&1;
     *hold=down[35];
-    keys->shortcut=(struct hotkey){.hold=*hold,.up=down[115],.down=down[114],
-                                   .cooldown=keys->shortcut.cooldown};
     keys->dropped=false;
     /* On a shared-key variant Sony must see the release of an earlier press. */
     if(keys->grabbed&&down[KEY_POWER]){
@@ -69,13 +66,11 @@ static inline enum launcher_key_action launcher_key_route(struct launcher_keys *
 {
     if(e->type==EV_SYN&&e->code==SYN_DROPPED){
         keys->dropped=true;
-        keys->shortcut.pending=false;
-        keys->shortcut.step=0;
     }
     if(keys->dropped)
         return e->type==EV_SYN&&e->code==SYN_REPORT?ZX_KEY_RESYNC:ZX_KEY_SKIP;
     if(e->type!=EV_KEY)return ZX_KEY_SKIP;
-    if(!active)return keys->grabbed?ZX_KEY_SKIP:ZX_KEY_SHORTCUT;
+    if(!active)return ZX_KEY_SKIP;
     if(keys->passing_power){
         if(e->code==KEY_POWER&&e->value==0)keys->passing_power=false;
         return ZX_KEY_SKIP;

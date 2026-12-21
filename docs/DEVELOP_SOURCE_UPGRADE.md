@@ -2,13 +2,13 @@
 
 此开发入口只接受从同一台电脑核验通过的 portable 1.3.0 迁移，或在这条安装链上接续已验收的源码版本。原厂首装、缺失回执、旧事务未结束或降级的机器不能使用。正式安装仍按仓库根目录的安装指南执行。
 
-默认通过 ADB 传送从指定提交构建的四个文件，另生成独立的启动验收脚本和完整文件摘要表。接续升级时可按下文选择同时更新两个蓝牙 PAN 客户端。保留 Sony 系统、Wampy、音乐、原 RX 及其确认记录。不使用 Sony EXE、UPG 或 recovery 刷写。升级需要正常重启一次。没有在真机上做物理断电试验。
+默认通过 ADB 传送从指定提交构建的四个文件，同时从该提交提取 `tools/zx300_sony_cloud_entry.sh`，另生成独立的启动验收脚本和完整文件摘要表。接续升级时可按下文选择同时更新两个蓝牙 PAN 客户端。保留 Sony 系统、Wampy、音乐、原 RX 及其确认记录。不使用 Sony EXE、UPG 或 recovery 刷写。升级需要正常重启一次。没有在真机上做物理断电试验。
 
 ## 构建与准入
 
 使用干净且已同步的 develop 工作区。按 [构建说明](BUILD.md) 从同一提交构建带 Rust 的 launcher、cloud-player、cloud-music 和 sony-cloud-body.js。检查 ARM hard-float、动态库、glibc 上限、Rust 符号和 ABI 探针。不要混用其他版本的二进制。在本机构建目录保留 build.json，包含 source_commit 的 40 位 Git 提交号，以及以四个文件名为键、含 bytes 和 sha256 的构建结果。它用来发现构建后字节变化，不能独立证明代码来源。不得接受第三方自报的清单。
 
-电脑需要上次安装的本地记录和 ADB。只连一台播放器，关闭 USB 共享，退出应用，停止播放并保持供电。在仓库外为这次事务选择不存在的私有目录。下列示例只适用于明确选择跳过完整系统区域备份的设备所有者。六个被替换文件仍在电脑和设备两侧备份。未选择跳过时停止，此开发入口不执行整区备份。
+电脑需要上次安装的本地记录和 ADB。只连一台播放器，关闭 USB 共享，退出应用，停止播放并保持供电。在仓库外为这次事务选择不存在的私有目录。下列示例只适用于明确选择跳过完整系统区域备份的设备所有者。七个被替换文件仍在电脑和设备两侧备份。未选择跳过时停止，此开发入口不执行整区备份。
 
 ```text
 python -B installer/source_upgrade.py prepare --adb <adb> --work <private-dir> --build <build-dir> --commit <commit> --skip-system-backup
@@ -17,7 +17,7 @@ python -B installer/source_upgrade.py restart --adb <adb> --work <private-dir>
 python -B installer/source_upgrade.py verify --adb <adb> --work <private-dir>
 ```
 
-每步只在前一步确认完成后继续。prepare 只读检查设备并在电脑创建备份。apply 取得更新锁，复核供电、接口、回执、空间、空闲和摘要，在写入前核对空闲启动器的路径、摘要和进程启动时间，正常退出启动器并暂时移开 enabled 标记。文件事务在 /system 同一文件系统内备份和原子替换，回读验证并恢复只读及启动标记。restart 检查标记和当前开机 ID 后只发送一次正常重启。等 Sony 回到首页、ADB 和内置盘就绪，再执行 verify。需要独立的 ZXS-R1 回执、原 RX、全量文件、服务和新开机 ID 一致。另看 ZRAM_BOOT 和 /proc/swaps 确认没有自动启用 zram。
+每步只在前一步确认完成后继续。prepare 只读检查设备并在电脑创建备份。apply 取得更新锁，复核供电、接口、回执、空间、空闲和摘要，在写入前核对空闲启动器的路径、摘要和进程启动时间，正常退出启动器并暂时移开 enabled 标记。文件事务在 /system 同一文件系统内备份和原子替换，回读验证并恢复只读及启动标记。restart 检查标记和当前开机 ID 后只发送一次正常重启。等 Sony 回到首页、ADB 和内置盘就绪，再执行 verify。需要独立的 ZXS-R1 回执、原 RX、全量文件、服务和新开机 ID 一致。另看 `ZRAM_BOOT` 和 `/proc/swaps` 确认没有自动启用 zram。默认 Rust 构建中的 `VAR_SWAP policy=pressure` 表示已启用[按需交换策略](BUILD.md#默认启用-rust-lite-和按需交换文件)。`prepare=0` 只表示文件已预留，`activation=0` 才表示已激活并核对。内存充足时 `/proc/swaps` 没有条目是正常的。
 
 ## 接续已验收的源码版本
 
@@ -39,19 +39,31 @@ python -B installer/source_upgrade.py prepare --adb <adb> --work <new-private-di
 python -B installer/source_upgrade.py prepare --adb <adb> --work <new-private-dir> --build <build-dir> --commit <commit> --after-verified <last-verified-dir> --with-pan --skip-system-backup
 ```
 
-八个文件均须通过电脑和设备两侧的备份校验。后续 `apply`、`restart`、`verify` 以及回退沿用同一个事务目录，命令不再加 `--with-pan`。后续如只更新应用，保留上次验收的两个客户端。
+九个文件均须通过电脑和设备两侧的备份校验。后续 `apply`、`restart`、`verify` 以及回退沿用同一个事务目录，命令不再加 `--with-pan`。后续如只更新应用，保留上次验收的两个客户端。
 
 ## 中断与回退
 
 断线时保留所有记录，先检查设备状态和事务阶段。不要再提交、重复重启或重跑首装。电脑以 plan.json 记录增量和来源，设备对应的旧件在 `/system/vendor/rockbox-zx300/source-<id>/backup`，私有记录在 `/data/zx300-remix-source-<id>`。中断后保留 enabled.saved 时避免启动混合版本。电脑 originals 和设备 backup 的编号以每笔事务自己的计划为准，旧记录不改名。
 
-| 编号 | 默认六件 | 同时更新 PAN 的八件 |
+| 编号 | 默认七件 | 同时更新 PAN 的九件 |
 |---|---|---|
 | 0–3 | cloud-music、cloud-player、界面脚本、启动器 | 同左 |
-| 4–5 | 原验收脚本和校验表 | client、client-audio |
-| 6–7 | 无 | 原验收脚本和校验表 |
+| 4 | sony-cloud-entry.sh | client |
+| 5 | 原验收脚本 | client-audio |
+| 6 | 原校验表 | sony-cloud-entry.sh |
+| 7–8 | 无 | 原验收脚本和校验表 |
+
+旧版六件和八件的事务没有单独替换 `sony-cloud-entry.sh`。旧清单末两项仍是原验收脚本和校验表。升级时移除旧视频入口，保留已验收的旧文件、用户数据及备份以便核验和回退。
 
 如果在暂存完成后、首次写入前停止，先确认没有仍在运行的引擎。同一次开机可使用 resume-staged，参数为原 --adb 和 --work。它只读取原计划和暂存，要求系统事务目录尚未创建、启动标记仍在、全部原文件及暂存文件哈希不变、历史链一致，且重建的引擎必须逐字节匹配原请求。任何条件不符都停止。该入口不能用于重复激活。
+
+若暂存后、系统写入前发生重启，原来的临时文件已丢失，先检查重启原因。设备恢复稳定、热点已正常断开后，可以显式关联一笔中断记录。仅适用于已有完整源码验收前驱的常规应用升级。原计划、请求、脚本、原件和构建须完整，旧开机 ID 必须与当前不同。原事务的设备私有目录只能有匹配的 pending，系统事务目录和旧暂存目录必须均不存在。不能用于已进入写入、已有结果、首笔迁移或更新 PAN 客户端的情形。
+
+```text
+python -B installer/source_upgrade.py prepare --adb <adb> --work <new-private-dir> --build <same-build-dir> --commit <same-commit> --after-verified <last-verified-dir> --after-interrupted <interrupted-dir> --skip-system-backup
+```
+
+保留所有旧目录。新计划使用新 ID、独立备份和新启动回执。按正常顺序在新目录执行 apply、restart 和 verify。后续升级仅需指定最新的已验收目录，安装器会沿链复核中断记录。如果同一前驱后有多笔未验收记录，停止并逐笔排查。上例只适用于使用者已明确选择跳过整区备份的情况。
 
 确认没有仍在运行的写入任务后，在相同源码提交、原事务目录和同一播放器上使用 rollback。只在原件及现状可核实时恢复，拒绝未知内容，保留历史证据。确认旧文件恢复后用 restart-old 和 verify-old 完成回退验收。三个子命令均使用相同的 --adb 和 --work。若只完成电脑备份或仍在预备阶段且没有写入，先核对现有记录，无需重启。
 

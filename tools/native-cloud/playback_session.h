@@ -81,8 +81,8 @@ static inline void playback_feed(struct playback_session *s,const char *bytes,si
 /* Count progress, not heartbeats. Route handoff and network recovery own
  * their deadlines. Pause may last indefinitely. A sparse seek can leave
  * the published file prefix unchanged, so allow the FLAC wait interval. */
-static inline bool playback_stalled(struct playback_session *s,uint64_t t,enum playback_phase phase,
-                                    unsigned elapsed,unsigned received){
+static inline bool playback_stalled_for_source(struct playback_session *s,uint64_t t,enum playback_phase phase,
+                                              unsigned elapsed,unsigned received,bool complete_file){
     if(phase!=PB_STARTING&&phase!=PB_PLAYING&&phase!=PB_BUFFERING){
         s->tracking=false;
         return false;
@@ -100,8 +100,12 @@ static inline bool playback_stalled(struct playback_session *s,uint64_t t,enum p
     s->elapsed=elapsed;s->received=received;s->tracked=phase;
     if(phase==PB_STARTING)
         return t-s->progress>=PB_START_TIMEOUT||
-               t-s->started>=PB_START_LIMIT;
+               (!complete_file&&t-s->started>=PB_START_LIMIT);
     return t-s->progress>=PB_BUFFER_TIMEOUT||
            (phase==PB_PLAYING&&t-s->progress>=PB_OUTPUT_TIMEOUT&&t>=s->refill_until);
+}
+static inline bool playback_stalled(struct playback_session *s,uint64_t t,enum playback_phase phase,
+                                    unsigned elapsed,unsigned received){
+    return playback_stalled_for_source(s,t,phase,elapsed,received,false);
 }
 #endif

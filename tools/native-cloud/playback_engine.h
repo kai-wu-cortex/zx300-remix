@@ -61,7 +61,13 @@ static bool native_announced(void){
            !strcmp(out+12,native.stream_path+strlen(NCACHE "/"))&&
            !strchr(out+12,'/')&&!strstr(out+12,"..");
 }
+#ifdef ZX_SONY_WIRED
+#include "sony_wired.h"
+#endif
 static void native_try_decoder(int progress){
+#ifdef ZX_SONY_WIRED
+    if(native.sony_wired){sony_prepare_file(progress);return;}
+#endif
     struct stat st;
     bool ready=progress>=0&&native.received&&(native.stream.pid||progress==1)&&native_announced();
 #ifdef NETEASE_MUSIC_ROOT
@@ -79,6 +85,20 @@ static void native_try_decoder(int progress){
         native_decoder_failure("音频文件未就绪，进度已保留，请重试");
         return;
     }
+#ifdef ZX_SONY_CATALOG_LAB
+    /* The catalog reader validates the published header before reserving a
+     * session. Let it admit a partial source before the direct decoder's
+     * complete-file gate; declined routes still pass through that gate. */
+    if(online_begin(progress))return;
+#endif
+#ifdef ZX_STOCK_DIRECT
+    if(native.stock_wired&&!native.offline){
+        /* Sony's direct 2.02 FLAC bridge needs the complete metadata chain.
+         * Neither ordinary builds nor lab fallbacks (such as seek) may open
+         * that decoder on a sparse RX2 file. Only status=1 permits it. */
+        if(progress!=1||!stock_prefix_ready(native.received,progress))return;
+    }
+#endif
     native.waiting=false;
     native.announced=true;
     /* Even an initially paused child must run far enough to acknowledge
@@ -107,6 +127,9 @@ static void native_poll_decoder(void){
         return;
     }
     bool timed_out=native.session.buffer_timeout;
+#ifdef ZX_STOCK_DIRECT
+    enum stock_decoder stock=native.stock;
+#endif
     decoder_detach();
     if(decoder_mode_blocked||decoder_mode_lease.active){
         native.waiting=native.ended=native.output_resume=false;
@@ -118,6 +141,12 @@ static void native_poll_decoder(void){
         native.transport_lost=false;native.start_seek=native.elapsed;native.ended=false;
         if(!native.download_recovering)
             snprintf(native.message,sizeof(native.message),"歌曲下载中断，进度已保留，请联网后继续");
+#ifdef ZX_STOCK_DIRECT
+    }else if(stock==STOCK_MISSING){
+        native_decoder_failure("原厂解码库不可用，请核对 Sony 2.02 固件");
+    }else if(stock==STOCK_PENDING&&!timed_out&&!native.jack_lost&&!native.pcm4_stalled){
+        native_decoder_failure("原厂解码未输出音频，请检查音源格式");
+#endif
     }else if(native.pcm4_stalled){
         native_decoder_failure("有线音频停止响应，已停止播放并保留进度");
     }else if(native.jack_lost){
@@ -132,8 +161,13 @@ static void native_poll_decoder(void){
         native_reconnect_audio();
     }else if(p<0||!WIFEXITED(status)||WEXITSTATUS(status)||!native.ended||native.decoder_error||native.transport_lost){
         native_decoder_failure("音频输出中断，进度已保留，请重试");
+#ifdef ZX_PLAY_ORDER_H
+    }else{
+        native_step(0);
+#else
     }else if(native.index+1<cJSON_GetArraySize(native.queue)){
         native_play(native.index+1);
+#endif
     }
 }
 static bool native_prefetch_due(unsigned elapsed,int duration){
@@ -178,8 +212,25 @@ static void native_refresh_prefetch(bool inspect){
                                                   &native.prefetch_total);
     if(native.prefetch_status==-1)native.prefetch_failed=true;
 }
+#ifdef ZX300_RUST_LITE
+#include "rust-lite/policy.h"
+/* Reuse only the UI counters during healthy playback. Reaping, watchdogs,
+ * decoder range checks and explicit progress/commit requests stay live. */
+static bool native_defer_progress(void){
+    if(!native.start.polled_at||native.stream.pid<=0||!native_pcm_live()||
+       native.waiting||native.buffering||native.offline||native.stream_failed||
+       native.download_recovering||native.output_resume||native.session.pending||
+       native.prefetch.pid||native.session.elapsed!=native.elapsed)return false;
+    uint64_t age=now()-native.start.polled_at;
+    if(age>=200)return false;
+    return age<zx_stream_poll_ms(native.received,native.total,native.elapsed,nint(native_song(),"duration"));
+}
+#endif
 static void native_playback_tick(void){
     decoder_power_tick();
+#ifdef ZX_SONY_CATALOG_LAB
+    if(online_busy()){online_tick();return;}
+#endif
     bool producer=native.stream.pid>0;
     native_poll_download();
     native_resume_output();
@@ -189,13 +240,21 @@ static void native_playback_tick(void){
      * output switch) always checks the actual file. Never infer status 1
      * from a byte count. Save and UI paths perform their own checks. */
     int progress=-2;
-    if(producer||native.stream.pid>0||native.waiting||native.stream_failed||
-       !native.total||native.received!=native.total)
+    bool sample_progress=producer||native.stream.pid>0||native.waiting||native.stream_failed||
+                         !native.total||native.received!=native.total;
+#ifdef ZX300_RUST_LITE
+    if(sample_progress&&native_defer_progress())sample_progress=false;
+    else native.start.polled_at=0;
+#endif
+    if(sample_progress)
         progress=native_stream_progress(native.stream_path,&native.received,&native.total);
     native.start.holding=false;
     if(!native.offline&&native.stream.pid>0&&progress==0&&native.total){
         uint64_t sample=now();
         stream_measure(&native.start,sample,native.received);
+#ifdef ZX300_RUST_LITE
+        native.start.polled_at=sample;
+#endif
         if(native.waiting&&!native.start_seek&&!native.elapsed&&native.received&&native_announced()){
             native.announced=true;
             if(!native.start.timing){
@@ -212,7 +271,26 @@ static void native_playback_tick(void){
     if(native.player>0&&native.paused&&native.pause_deadline&&now()>=native.pause_deadline)
         native_decoder_failure("暂停未能完成，已停止音频通道并保留进度");
     enum playback_phase phase=native_phase();
-    if(playback_stalled(&native.session,now(),phase,native.elapsed,native.received)){
+    uint64_t tick_time=now();
+    bool complete_file=false;
+#ifdef ZX_SONY_WIRED
+    /* A complete FLAC can take longer than the decoder startup limit.
+     * Keep the no-progress deadline, including during asynchronous save. */
+    complete_file=native.sony_wired;
+#endif
+#ifdef ZX_STOCK_DIRECT
+    if(native.stock_wired&&!native.offline){
+#ifdef ZX_SONY_CATALOG_LAB
+        /* Match online_begin's declined routes. Header-validated partial
+         * admission retains its startup limit; the direct fallback must
+         * await the whole file without being cancelled merely for its size. */
+        if(native.player||native.start_seek||native.elapsed||
+           native_wireless_audio()||batch.running||native.clearing)
+#endif
+            complete_file=true;
+    }
+#endif
+    if(playback_stalled_for_source(&native.session,tick_time,phase,native.elapsed,native.received,complete_file)){
         if((phase==PB_STARTING||phase==PB_BUFFERING)&&native.stream.pid>0){
             native_cancel(&native.stream.pid);
             native_stream_failure("audio_download_timeout\ndownload_retryable=1");

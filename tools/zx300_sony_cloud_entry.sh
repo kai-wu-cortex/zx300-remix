@@ -8,12 +8,6 @@ read port token < /tmp/zx300-cloud-endpoint
 case "$port" in ''|*[!0-9]*) exit 2;; esac
 case "$token" in ''|*[!0-9a-f]*) exit 2;; esac
 test "${#token}" -eq 64 && test "$port" -ge 1024 && test "$port" -le 65535 || exit 2
-"$BASE/wiliwili-controller"
-n=0;while test ! -s /tmp/zx300-wiliwili/endpoint;do n=$((n+1));test "$n" -lt 20 || exit 2;$B usleep 100000;done
-read wport wtoken < /tmp/zx300-wiliwili/endpoint
-case "$wport" in ''|*[!0-9]*) exit 2;; esac
-case "$wtoken" in ''|*[!0-9a-f]*) exit 2;; esac
-test "${#wtoken}" -eq 64 && test "$wport" -ge 1024 && test "$wport" -le 65535 || exit 2
 $B mkdir /tmp/zx300-sony-dispatch.lock 2>/dev/null || exit 2
 pid=
 patched=0
@@ -38,7 +32,7 @@ $B awk -v up="$($B cut -d. -f1 /proc/uptime)" '{exit !(up-$22/100 >= 35)}' /proc
 tag=$($B date +%s)-$$
 umask 077
 # Fixed source generated from our QML; route is a checked numeric identifier.
-printf '(function(){var launchUrl="http://127.0.0.1:%s/%s/open";var tag="%s";var wiliUrl="http://127.0.0.1:%s/%s/";\n' "$port" "$token" "$tag" "$wport" "$wtoken" > /tmp/js
+printf '(function(){var launchUrl="http://127.0.0.1:%s/%s/open";var tag="%s";\n' "$port" "$token" "$tag" > /tmp/js
 cat "$BASE/sony-cloud-body.js" >> /tmp/js
 printf '\n})()\n' >> /tmp/js
 $B chmod 644 /tmp/js

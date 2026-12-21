@@ -69,15 +69,15 @@ static bool library_filename(char *name,const char *artist,const char *title,
     int len=snprintf(name,LIBRARY_NAME_SIZE,"%s - %s%s.%s",a,t,suffix,ext);
     return len>0&&len<LIBRARY_NAME_SIZE&&library_safe_name(name);
 }
-static bool library_publish(int source,const char *part,const char *id,const char *quality,
+static bool library_publish(int source,const char *part,const char *directory,const char *id,const char *quality,
                             const char *artist,const char *title,unsigned bytes,char *name){
     const char *ext=library_extension(source);
-    if(!ext||!cloud_quality_valid(quality)||!library_dirs(true))return false;
+    if(!ext||!cloud_quality_valid(quality)||(!directory&&!library_dirs(true)))return false;
     if(!library_marked(source,id))return false;
     char path[512];
     for(unsigned copy=1;copy<=99;copy++){
         if(!library_filename(name,artist,title,ext,copy))return false;
-        snprintf(path,sizeof(path),LIBRARY_DIR "/%s",name);
+        snprintf(path,sizeof(path),"%s/%s",directory?directory:LIBRARY_DIR,name);
         if(!library_install(part,path))return true;
         if(errno!=EEXIST)return false;
         if(library_identical(source,path,bytes))return true;

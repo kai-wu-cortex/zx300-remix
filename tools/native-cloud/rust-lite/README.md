@@ -1,4 +1,4 @@
-# Rust-Lite cache policy, catalog compression and tempo analysis
+# Rust-Lite for NetEase playback and browsing
 
 The default launcher policy gives the playing track priority over periodic
 offline copies and speculative downloads. It can reduce the number of seamless
@@ -45,6 +45,14 @@ checks and separate device verification.
   48/64 MiB thresholds govern periodic copies. The batch keeps its cursor, finishes
   in-flight writes and releases its idle wake lock. Sampling failure blocks
   new work without changing the last valid low-memory latch.
+- Browsing thumbnails have an additional download limit. On older kernels
+  count free RAM plus three quarters of clean inactive file cache. Below
+  38 MiB, space starts at least four seconds apart until 42 MiB is available.
+  Below 26 MiB, pause starts until 32 MiB is available. Existing downloads
+  can finish. This limit does not delay reading a local cover, downloading
+  lyrics or fetching artwork requested by playback or playlist caching.
+  Only one cover downloader runs at a time across these paths. A verified
+  thumbnail also satisfies a queued request for the same track.
 
 ## Application memory
 
@@ -69,6 +77,43 @@ and lyric revisions independently. The server omits only unchanged fields.
 The initial read, recovery after a failed poll and older clients use a full
 response. Audio control and volume updates continue during memory pressure.
 
+The Rust build also advertises `queueRevision` and `queueCount` on full
+snapshots. A client holding that queue can request
+`pulse/<command>/<lyrics>/<queue>` through the same private service.
+Playback and cache counters are written into one fixed buffer. The client
+restores the current song by index and verifies its ID. A changed queue is
+sent again, including after a catalog window moves. The client must request
+full status after a timeout, a lost revision or an identity mismatch.
+Only display metadata can be reused for up to two seconds. A new play,
+queue edit or different producer path invalidates it. A missing sidecar
+is retried on the next poll. This does not affect audio verification.
+
+For normal LRC files, Rust sorts at most 768 cues without heap allocation.
+Each cue packs milliseconds and a UTF-16 line offset in one exact integer.
+The player renders one line and creates the full row model only on the
+lyrics page. The original LRC stays available to handle larger inputs and
+unrecognized syntax. Analysis reports use bounded integer array writers
+while retaining the existing FFT, PCM and display pipelines.
+
+The stream reader checks the producer's first progress line in a 32-byte
+window. Healthy playback may space progress reads by 100 or 200 ms.
+Decoder events, seek, buffering, producer exit and final publication
+checks keep their original cadence. A byte count alone never commits audio.
+The catalog worker serializes normal rows into a 1025-byte scratch buffer
+and falls back to cJSON for larger records.
+
+For the default Rust build, build both the launcher and `cloud-music`
+to apply the cover header checks on download and display. The dedicated
+art budget controls QML decoding independently of the audio reserve.
+The cached browser reuses seven complete row components even on the
+firmware's older Qt. Catalog pages occupy stable slots (three for the list,
+twelve for Wave). A hit updates a numeric recency stamp in place. An idle
+thumbnail poll reads visible rows only and cannot fetch additional catalog
+pages. A single health timeout freezes new admissions, while a second
+timeout, a dark screen or critical pressure unloads the images. Off-screen
+artwork can be unloaded without retiring the row. The fallback C build
+retains the older file checks and protocol.
+
 For FLAC, the player keeps at most 4096 seek points and bounds decoder heap
 allocations to 4 MiB plus 128 KiB. Larger optional tables use frame search
 without editing the file. Seeking through a sparse network stream may then
@@ -85,15 +130,47 @@ The C implementation remains the reference. `test_tempo.c` tests 600 inputs,
 including ring wrap, partial history, silence, noise and periodic impulses.
 CI checks the results on the host and ARM/QEMU. Timing is informational.
 
-## Swap at startup
+## Keep zram disabled
 
-Both production configurations leave swap untouched. A Sony 2.02 player
+Both production configurations leave zram untouched. A Sony 2.02 player
 reported scheduling while atomic in `zram_slot_free_notify` and a nested
 panic during boot. The isolated zram fixture remains for research. It
 covers ownership and state transitions only, not the kernel fault. The
 normal build never compiles the initialization worker. Previously installed
 experimental launchers honor `/data/rockbox-zx300/zram.disabled` on restart.
 Keep the marker in place. Rust memory policy never adds swap to available RAM.
+
+## Pressure-triggered 16 MiB file swap
+
+The Rust launcher enables this policy by default on the verified ZX300A
+layout. The C-only build omits it. Build with `ZX300_VAR_SWAP=0` to opt
+out. A runtime marker at `/var/.zx300-remix-swap.disabled` blocks both
+preparation and activation. After activation the marker takes effect on
+the next ordinary boot. Never delete an active swap file. No code here
+calls swapoff. The file is private but unencrypted and can retain memory
+pages. Activation increases flash writes. No real device activation has
+been tested.
+
+An idle launcher waits 30 seconds, then checks for USB power, at least 50%
+battery, six idle PCM outputs, no USB sharing, at least 24 MiB free RAM and
+65 MiB available on the internal ext4 /var volume. A low-priority child
+creates `/var/.zx300-remix-swap-v1/swapfile` once, reserving 48 MiB plus
+1 MiB for metadata. Preflight refusals defer another check for at least
+five minutes. Existing directories and incomplete attempts are preserved.
+Only a matching root-owned file, UUID record and complete header can pass
+activation. An old opt-in file, if present, must still pass validation.
+
+When NetEase is active, the launcher first defers background work and tries
+to return free heap pages. The Rust policy requires another eight seconds
+of continuous pressure (estimated available RAM below 22 MiB or free RAM
+below 10 MiB). Missing samples, existing swap and dirty or writeback pressure
+block the request. A separate worker rechecks the disable marker, file identity,
+header, storage sharing, free space (48 MiB reserve) and existing swaps.
+It can activate only the preallocated file. A 4096-byte header leaves
+16380 KiB usable. Failed or ambiguous swapon inhibits retries. Launcher logs
+distinguish `VAR_SWAP policy=pressure`, `VAR_SWAP prepare=0` and
+`VAR_SWAP activation=0`. Only the last means an activation was read back in
+`/proc/swaps`. `test_var_swap.c` uses only memory fixtures.
 
 ## Host integration test
 

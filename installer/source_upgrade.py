@@ -22,9 +22,11 @@ from portable_commit import installed_source
 from portable_package import write_new
 from portable_host import last_install, ledger
 from portable_upgrade import verify_previous
-from source_verify import PATHS, PAN_PATHS, PAN_CLIENTS, row_paths
+from source_verify import (PATHS, PAN_PATHS, PAN_CLIENTS, ENTRY, ENTRY_PATHS, ENTRY_PAN_PATHS,
+                           CATALOG_HELPERS, ENTRY_CATALOG_PATHS, absent_backup, row_paths)
 import source_verify
 import source_engine
+import source_reconcile
 
 
 def source_head():
@@ -59,10 +61,43 @@ def retained_history(raw,approved,link):
     return sha(raw)
 
 
-def source_history(raw, baseline, sources, retained):
+def interrupted_guard(link):
+    """A pre-write interruption can leave exactly one private pending marker."""
+    stage,state,tx=paths(link['id'])
+    pending=state+'/pending'
+    return '\n'.join([
+        'test ! -e '+stage, 'test ! -L '+stage, 'test ! -e '+tx, 'test ! -L '+tx,
+        'test -d '+state, 'test ! -L '+state,
+        'test "$($B stat -c %a:%u:%h '+state+')" = 700:0:2',
+        'entries=$($B find '+state+' -mindepth 1 -maxdepth 1)',
+        'test "$entries" = '+pending,
+        'test -f '+pending, 'test ! -L '+pending,
+        'test "$($B stat -c %a:%u:%h '+pending+')" = 600:0:1',
+        hash_guard(pending,token(link['pending']))])
+
+
+def without_interruption(raw,link):
+    if link is None:
+        return raw
+    _,state,_=paths(link['id'])
+    lines=raw.splitlines(keepends=True)
+    for item in (state,'directory',token(link['pending'])+'  '+state+'/pending'):
+        line=(item+'\n').encode('ascii')
+        need(line in lines, 'Missing interrupted source evidence')
+        lines.remove(line)
+    return b''.join(lines)
+
+
+def source_history(raw, baseline, sources, retained, interrupted=None, restores=()):
     """Reconcile every complete snapshot in memory. Never edit device history."""
     full = sha(raw)
+    raw = without_interruption(raw,interrupted)
+    restore_edges={r['anchor_id']:r for r in restores}
+    need(len(restore_edges)==len(restores) and set(restore_edges)<={s['id'] for s in sources},
+         'Unexpected restoration history edge')
     for link in reversed(sources):
+        if link['id'] in restore_edges:
+            raw=source_reconcile.without_history(raw,restore_edges.pop(link['id']))
         need(sha(raw) == link['history'], 'Previous verified history changed')
         _, state, _ = paths(link['id'])
         lines = raw.splitlines(keepends=True)
@@ -72,7 +107,7 @@ def source_history(raw, baseline, sources, retained):
             entry = (line+'\n').encode()
             need(entry in lines, 'Missing prior source evidence')
             lines.remove(entry)
-        raw = b''.join(lines)
+        raw = without_interruption(b''.join(lines),link.get('interrupted'))
     if retained:
         retained_history(raw,baseline,retained)
     else:
@@ -84,12 +119,20 @@ def source_checks(sources):
     """For host preflight and the locked engine. No path from the PC archive
     is interpolated into these commands other than a validated transaction ID."""
     for link in sources:
+        if 'interrupted' in link:
+            yield interrupted_guard(link['interrupted'])
         _, state, tx = paths(link['id'])
         checks = [(state+'/pending',link['pending']), (state+'/result',link['result']),
                   (tx+'/state',sha(b'committed\n')), (tx+'/engine-id',link['engine'])]
-        checks += [(tx+'/backup/'+str(i),r['before']) for i,r in enumerate(link['rows'])]
+        checks += [(tx+'/backup/'+str(i)+('.absent' if r['before'] is None else ''),
+                    sha(absent_backup(link['id'],i,r['path'])) if r['before'] is None else r['before'])
+                   for i,r in enumerate(link['rows'])]
         lines = ['test -d '+p+'\ntest ! -L '+p for p in (state,tx,tx+'/backup')]
         lines += ['test ! -e '+state+'/enabled.saved','test ! -L '+state+'/enabled.saved']
+        for i,row in enumerate(link['rows']):
+            if row['before'] is None:
+                path=tx+'/backup/'+str(i)
+                lines += ['test ! -e '+path,'test ! -L '+path]
         for path, digest in checks:
             # Legacy adb rejects a 4 KiB shell request. Leave room for the
             # transport and Player.raw wrapper. Split only BETWEEN files.
@@ -109,38 +152,55 @@ def check_rollback(d,prev,link):
     need(d.digest(old_tx+'/engine-id')==sha((token(link['engine'])+'\n').encode()))
     d.shell('test ! -e '+old_state+'/enabled.saved\ntest ! -L '+old_state+'/enabled.saved\n'
             'test ! -e '+old_state+'/result\ntest ! -L '+old_state+'/result')
-    # Retained attempts are restricted to the first (six-file) migration.
-    for i,path in enumerate(PATHS):
+    # First migrations can use either the original or music-only layout.
+    for i,path in enumerate(plan_paths(link)):
         need(d.digest(old_tx+'/backup/'+str(i))==prev['files'][path]['sha256'])
 
 
 def link_proof(d,prev,meta):
     link = meta.get('retained')
     sources = meta.get('sources',[])
+    restores=source_reconcile.linked(meta)
     baseline = prev['profile']['history_sha256']
-    if not link and not sources:
+    if not link and not sources and 'interrupted' not in meta:
         return baseline
     ids = [meta['id'],prev['prior']['id']] + [s['id'] for s in sources]
+    ids.extend(s['interrupted']['id'] for s in sources if 'interrupted' in s)
+    ids.extend(s['id'] for s in restores)
+    if 'interrupted' in meta:
+        ids.append(meta['interrupted']['id'])
+        d.shell(interrupted_guard(meta['interrupted']))
     if link:
         ids.append(link['id'])
         check_rollback(d,prev,link)
     need(len(set(ids))==len(ids), 'Duplicate source transaction')
     for script in source_checks(sources):
         d.shell(script)
+    for script in source_reconcile.checks(restores):
+        d.shell(script)
     _,state,_=paths(meta['id'])
     raw=d.raw('TX='+state+'\n'+HISTORY_NATIVE)
-    return source_history(raw,baseline,sources,link)
+    return source_history(raw,baseline,sources,link,meta.get('interrupted'),restores)
 
 
 def predecessor_files(prev, meta):
     files = dict(prev['files'])
     for source in meta.get('sources',[]):
-        need(set(row_paths(source['rows'])) <= files.keys())
+        names = row_paths(source['rows'])
+        need((set(names) - set(CATALOG_HELPERS)) <= files.keys())
         for row in source['rows']:
             path = row['path']
-            old = files[path]
-            need((old['sha256'],old['size'],old['mode'])==
-                 (row['before'],row['before_size'],row['before_mode']))
+            if row['before'] is None:
+                need(names==ENTRY_CATALOG_PATHS and path in CATALOG_HELPERS and path not in files
+                     and type(row['before_size']) is int and row['before_size']==0
+                     and type(row['before_mode']) is int and row['before_mode']==0
+                     and row['mode']==0o755, 'Invalid newly introduced source file')
+                old = {}
+            else:
+                need(path in files, 'Missing source predecessor')
+                old = files[path]
+                need((old['sha256'],old['size'],old['mode'])==
+                     (row['before'],row['before_size'],row['before_mode']))
             files[path] = dict(old,sha256=token(row['after']),size=row['size'],mode=row['mode'])
     return files
 
@@ -159,11 +219,14 @@ def previous_rollback(d,work):
     need('retained' not in meta and 'sources' not in meta)
     need(readfile(work/'rollback-checked')==sha(readfile(work/'plan.json')).encode())
     engine=sha(json.dumps(meta['rows'],sort_keys=True).encode())
-    return dict(id=meta['id'],pending=meta['pending'],engine=engine,
+    link = dict(id=meta['id'],pending=meta['pending'],engine=engine,
                 plan=sha(readfile(work/'plan.json')))
+    if 'layout' in meta:
+        link['layout'] = meta['layout']
+    return link
 
 
-def identity(previous, ident, rollback=False, history=None, sources=()):
+def identity(previous, ident, rollback=False, history=None, sources=(), interrupted=None, restores=()):
     p = previous['profile']
     # Execute inside a subshell. The engine owns the two independent locks.
     # Only the current source state is excluded, never another transaction.
@@ -194,6 +257,9 @@ def identity(previous, ident, rollback=False, history=None, sources=()):
                   'actual=$(\n'+HISTORY_NATIVE+' | $B sha256sum | $B cut -d " " -f1\n)',
                   'test "$actual" = '+token(history or p['history_sha256'])])
     lines.extend(source_checks(sources))
+    lines.extend(source_reconcile.checks(restores))
+    if interrupted is not None:
+        lines.append(interrupted_guard(interrupted))
     if not rollback:
         checks = sources[-1]['rows'][-1]['after'] if sources else previous['prior']['checks']
         lines.extend([hash_guard('/'+CHECKS, checks),
@@ -206,9 +272,14 @@ def plan_paths(meta):
     # choice from extra build files, missing files or row counts.
     if 'layout' not in meta:
         return PATHS
-    need(meta['layout']=='pan-v1' and meta.get('sources'),
+    if meta['layout'] == 'entry-v1':
+        return ENTRY_PATHS
+    if meta['layout'] == 'entry-catalog-v1':
+        need(meta.get('sources'), 'Catalog experiment requires a verified source predecessor')
+        return ENTRY_CATALOG_PATHS
+    need(meta['layout'] in ('pan-v1', 'entry-pan-v1') and meta.get('sources'),
          'PAN requires a verified source predecessor')
-    return PAN_PATHS
+    return ENTRY_PAN_PATHS if meta['layout']=='entry-pan-v1' else PAN_PATHS
 
 
 def check_pan_idle(d):
@@ -221,6 +292,11 @@ def payload(previous, meta, inputs):
     targets = plan_paths(meta)
     need(len(inputs) == len(targets)-2 and all(isinstance(b, bytes) and 0 < len(b) < 12*1024**2 for b in inputs))
     for path, data in zip(targets, inputs):
+        if path == ENTRY:
+            need(data.startswith(b'#!/bin/sh\n') and b'\r' not in data and b'\0' not in data
+                 and b'sony-cloud-body.js' in data and b'wiliwili' not in data,
+                 'Expected the music-only Sony dispatch script')
+            continue
         if path == PATHS[2]:
             continue
         need(data[:6] == b'\x7fELF\x01\x01' and data[18:20] == b'\x28\x00'
@@ -228,20 +304,43 @@ def payload(previous, meta, inputs):
         if path in PAN_CLIENTS:
             need(b'ZX300_PAN_KEYS' in data and (b'ZX300_A2DP_PEER' in data)==(path==PAN_CLIENTS[1]),
                  'Expected the matching PAN and PAN + audio clients')
+        if path == CATALOG_HELPERS[0]:
+            need(all(marker in data for marker in (b'/dev/fuse\0',b'/contents/MUSIC/ZXStream-XXXXXX\0',
+                 b'ready %s/%s %u\n\0',b'draining %u %u\n\0'))
+                 and b'CATALOG_START\0' not in data, 'Expected the catalog FUSE reader protocol')
+        if path == CATALOG_HELPERS[1]:
+            need(all(marker in data for marker in (b'CATALOG_START\0',b'CATALOG_SCANNER_READY\0',
+                 b'MediaScanner8ScanFileE',b'GetIdByFilePathE',b'getsockopt\0',b'/proc/self/mounts\0'))
+                 and b'ready %s/%s %u\n\0' not in data, 'Expected the private-channel Sony catalog indexer')
     need(b'ZRAM_BOOT' in inputs[3] and b'RUST_LITE_PRESSURE' in inputs[3])
     need(b'ZX300NativeCloud.qml' in inputs[2] and b'visibleArtRows' in inputs[2])
     sources = meta.get('sources',[])
     if sources:
         need(b'ZRAM_BOOT disabled-by-build' in inputs[3] and b'/dev/block/zram0' not in inputs[3],
-             'Expected the Rust launcher with swap initialization excluded')
-    verifier = source_verify.generate(ident, commit, previous, targets, meta['boot'], challenge, sources)
-    artifacts = dict(zip(targets, [*inputs, verifier]))
+             'Expected the Rust launcher with zram initialization excluded')
     before = predecessor_files(previous,meta)
-    if targets == PAN_PATHS:
+    lab_markers=(b'sony-catalog/',b'sony-stream-catalog-reader',b'sony-catalog-indexer')
+    lab_runtime=any(marker in inputs[3] for marker in lab_markers) or b'ZX300SonyPlaybackSession' in inputs[2]
+    if targets == ENTRY_CATALOG_PATHS or lab_runtime:
+        need(all(marker in inputs[3] for marker in lab_markers)
+             and b'ZX300SonyPlaybackSession' in inputs[2], 'Expected the paired Sony catalog lab build')
+        need(targets==ENTRY_CATALOG_PATHS or all(path in before and before[path]['mode']==0o755
+             and before[path]['size']>0 for path in CATALOG_HELPERS),
+             'Catalog runtime requires --with-catalog or a verified helper predecessor')
+    restores=source_reconcile.linked(meta)
+    verifier = source_verify.generate(ident, commit, previous, targets, meta['boot'], challenge, sources,
+                                      **({'restores':restores} if restores else {}))
+    artifacts = dict(zip(targets, [*inputs, verifier]))
+    if ENTRY in targets:
+        need(before[ENTRY]['mode']==0o755 and before[ENTRY]['size']>0, 'Expected executable Sony dispatch')
+    if targets in (PAN_PATHS, ENTRY_PAN_PATHS):
         need(all(before[path]['mode']==0o755 and before[path]['size']>0 for path in PAN_CLIENTS),
              'Expected two installed executable PAN clients')
     inventory = dict(before)
     for path, data in artifacts.items():
+        if path not in inventory:
+            need(targets==ENTRY_CATALOG_PATHS and path in CATALOG_HELPERS, 'Unplanned source addition')
+            inventory[path] = dict(mode=0o755)
         inventory[path] = dict(inventory[path], sha256=sha(data), size=len(data))
     checks = ''.join(row['sha256']+'  /'+key+'\n' for key,row in sorted(inventory.items())
                      if key != CHECKS).encode('ascii')
@@ -249,9 +348,13 @@ def payload(previous, meta, inputs):
     pending = f'ZXS1\n{ident}\n{commit}\n{challenge}\n{sha(checks)}\n'.encode('ascii')
     rows = []
     for path in targets:
-        old, data = before[path], artifacts[path]
+        old, data = before.get(path), artifacts[path]
+        if old is None:
+            need(targets==ENTRY_CATALOG_PATHS and path in CATALOG_HELPERS, 'Unplanned source addition')
+            old = dict(sha256=None,mode=0,size=0)
         rows.append(dict(path=path, before=old['sha256'], before_mode=old['mode'],
-                         before_size=old['size'], after=sha(data), size=len(data), mode=old['mode']))
+                         before_size=old['size'], after=sha(data), size=len(data),
+                         mode=0o755 if path in CATALOG_HELPERS else old['mode']))
     return artifacts, pending, rows
 
 
@@ -268,7 +371,11 @@ def check_prior(d, previous, ident, meta):
     prior, count = audit_rx(d, p['usb_serial_sha256'], p['id'])
     need(prior.pop('boot') == p['normal']['/emmc@bootimg'] and prior == previous['prior'])
     linked=link_proof(d,previous,meta)
+    # The legacy adb shell rejects commands over 4 KiB. Split the host
+    # probes only. apply_guards still runs them together under both locks.
     d.shell(identity(previous, ident, rollback=True, history=linked), 600)
+    if 'interrupted' in meta:
+        d.shell(interrupted_guard(meta['interrupted']))
     return facts, count
 
 
@@ -295,8 +402,13 @@ def verified_link(work, meta):
                      source_commit=meta['commit'],history=history,installed=plan,
                      system_backup=meta['system_backup']))
     engine = sha(json.dumps(meta['rows'],sort_keys=True).encode())
-    return dict(folder=work.name,id=meta['id'],plan=plan,history=history,rows=meta['rows'],
-                pending=meta['pending'],result=sha(result),engine=sha((engine+'\n').encode()))
+    link=dict(folder=work.name,id=meta['id'],plan=plan,history=history,rows=meta['rows'],
+              pending=meta['pending'],result=sha(result),engine=sha((engine+'\n').encode()))
+    if 'interrupted' in meta:
+        link['interrupted']=meta['interrupted']
+    if meta.get('restores'):
+        link['restores']=source_reconcile.linked(meta)
+    return link
 
 
 def verified_parent(d,work,folder,previous,depth=0):
@@ -314,19 +426,86 @@ def source_folders(d,meta):
                     'if test -e "$x" || test -L "$x"; then test ! -L "$x"; test -d "$x"; echo "$x"; fi; done')
     links=meta.get('sources',[])+([meta['retained']] if 'retained' in meta else [])
     expected={p for link in links for p in paths(link['id'])[1:]}
+    for entry in [*links,meta]:
+        if 'interrupted' in entry:
+            expected.add(paths(entry['interrupted']['id'])[1])
     need(set(folders.splitlines())==expected, 'Preserve unknown source transactions')
+    restores=source_reconcile.linked(meta)
+    folders=d.shell('for x in /system/vendor/rockbox-zx300/restore-* /data/zx300-remix-restore-*; do '
+                    'if test -e "$x" || test -L "$x"; then test ! -L "$x"; test -d "$x"; echo "$x"; fi; done')
+    expected={p for link in restores for p in source_reconcile.paths(link['id'])[1:]}
+    need(set(folders.splitlines())==expected, 'Preserve unknown restoration transactions')
 
 
-def prepare(d, work, build, commit, retained=None, verified=None, *, with_pan=False):
+def interrupted_link(work,folder,prev,meta):
+    """Reproduce a pre-write request from an earlier boot, without changing it.
+
+    Both plans must have the same exact verified parent, payload and policy.
+    Only one uncommitted edge immediately after that parent is supported.
+    """
+    need(meta.get('sources') and isinstance(folder,str) and
+         re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9._-]*',folder))
+    archive=work.parent/folder
+    need(archive!=work and archive.is_dir() and not archive.is_symlink() and archive.resolve()==archive)
+    expected={'plan.json','build.json','pending','originals','new','apply.sh','apply-requested'}
+    need({p.name for p in archive.iterdir()}==expected, 'Expected only a pre-write archive')
+    for name in ('originals','new'):
+        sub=archive/name
+        need(sub.is_dir() and sub.resolve()==sub and not sub.is_symlink())
+        need({p.name for p in sub.iterdir()}=={str(i) for i in range(len(plan_paths(meta)))})
+    data=readfile(archive/'plan.json')
+    old=json.loads(data)
+    need(canonical(old)==data and 'interrupted' not in old)
+    for key in ('parent','sources','retained','layout','commit','system_backup','restores'):
+        need(old.get(key)==meta.get(key), 'Interrupted request belongs to another installation')
+    need(old['parent']==sha(canonical(prev)) and old['system_backup']=='explicit-skip')
+    need(old['id']!=meta['id'] and old['challenge']!=meta['challenge'])
+    need(old['boot']!=meta.get('boot') and str(uuid.UUID(old['boot']))==old['boot'])
+    check_artifacts(archive,prev,old)
+    history=token(old['sources'][-1]['history'])
+    # A later pending-only attempt must retain its already verified restore edge.
+    restores=source_reconcile.linked(old)
+    if restores:
+        history=restores[-1]['history'] if old['sources'][-1]['id']==restores[-1]['anchor_id'] else history
+    guards=identity(prev,old['id'],False,history,old['sources'],restores=restores)
+    guards+='\ntest "$($B cat /proc/sys/kernel/random/boot_id)" = '+old['boot']
+    code=source_engine.generate(old['id'],old['rows'],guards,old['pending'])
+    need(readfile(archive/'apply.sh')==code, 'Original engine mismatch')
+    request=canonical(dict(boot=old['boot'],engine=sha(code)))
+    need(readfile(archive/'apply-requested')==request,'Original request mismatch')
+    return dict(folder=folder,id=old['id'],plan=sha(data),pending=old['pending'],
+                engine=sha(code),request=sha(request),transactions=old['transactions'],
+                boot=old['boot'],build=sha(readfile(archive/'build.json')))
+
+
+def check_interruption(meta,build):
+    link=meta['interrupted']
+    need(link['boot']!=meta['boot'] and link['transactions']==meta['transactions']
+         and link['build']==sha(build),'Expected a different boot and the same build and RX history')
+
+
+def source_entry(commit):
+    # Read a tracked LF blob, independent of Windows autocrlf and stale builds.
+    return subprocess.check_output(['git','show',token(commit,40)+':tools/zx300_sony_cloud_entry.sh'],cwd=ROOT)
+
+
+def prepare(d, work, build, commit, retained=None, verified=None, *, with_pan=False, interrupted=None,
+            with_catalog=False, after_restore=None):
+    need(after_restore is None or (verified is not None and retained is None and interrupted is None),
+         'A restoration edge requires its verified source predecessor')
     need(not with_pan or (verified is not None and retained is None),
          '--with-pan requires --after-verified')
+    need(not with_catalog or (verified is not None and retained is None and not with_pan and interrupted is None),
+         '--with-catalog requires --after-verified, without PAN or interrupted migration')
     need(not work.exists() and not work.is_symlink(), 'Do not overwrite a source transaction')
     need(ROOT not in work.parents, 'Keep device archives outside the repository')
     need(token(commit,40) == source_head())
     previous = original(d)
-    targets = PAN_PATHS if with_pan else PATHS
-    inputs = [readfile(build/Path(n).name) for n in targets[:-2]]
+    targets = ENTRY_CATALOG_PATHS if with_catalog else ENTRY_PAN_PATHS if with_pan else ENTRY_PATHS
+    script = source_entry(commit)
+    inputs = [script if n == ENTRY else readfile(build/Path(n).name) for n in targets[:-2]]
     proof = json.loads(readfile(build/'build.json'))
+    proof[Path(ENTRY).name] = {'bytes':len(script),'sha256':sha(script)}
     need(proof['source_commit'] == commit)
     for n, data in zip(targets,inputs):
         need(proof[Path(n).name] == {'bytes':len(data),'sha256':sha(data)})
@@ -338,13 +517,26 @@ def prepare(d, work, build, commit, retained=None, verified=None, *, with_pan=Fa
         need(verified.parent==work.parent, 'Keep verified source archives side by side')
         sources, rollback = verified_parent(d,work,verified.name,previous)
         meta['sources']=sources
+        if sources[-1].get('restores'):
+            meta['restores']=sources[-1]['restores']
         if rollback:
             meta['retained']=rollback
+        if after_restore is not None:
+            need(after_restore.parent==work.parent and not meta.get('restores'),
+                 'Keep a single restoration archive beside its source archives')
+            meta['restores']=[source_reconcile.verify_archive(after_restore,previous,sources)]
     if retained is not None:
         meta['retained']=previous_rollback(d,retained)
-    if with_pan:
-        meta['layout']='pan-v1'
+    meta['layout'] = 'entry-catalog-v1' if with_catalog else 'entry-pan-v1' if with_pan else 'entry-v1'
+    if with_pan or with_catalog:
         check_pan_idle(d)
+    if with_catalog:
+        d.shell(source_engine.CATALOG_IDLE)
+    if interrupted is not None:
+        need(verified is not None and interrupted.parent==work.parent and not with_pan)
+        check_pan_idle(d)
+        meta['interrupted']=interrupted_link(work,interrupted.name,previous,meta)
+        d.shell(interrupted_guard(meta['interrupted']))
     source_folders(d,meta)
     facts=admit_before(d,previous,meta)
     meta['boot']=facts['boot']
@@ -352,7 +544,10 @@ def prepare(d, work, build, commit, retained=None, verified=None, *, with_pan=Fa
     meta['rows'] = rows
     meta['pending'] = sha(pending)
     meta['transactions'] = facts['transactions']
-    d.shell(identity(previous,ident,True,link_proof(d,previous,meta)),600)
+    if interrupted is not None:
+        check_interruption(meta,canonical(proof))
+    d.shell(identity(previous,ident,True,link_proof(d,previous,meta),
+                     restores=source_reconcile.linked(meta)),600)
     space = [int(n) for n in d.shell('for x in /tmp /data /system; do $B df -k "$x" | $B awk \'END{print $4}\'; done').split()]
     size = sum(r['size']+r['before_size'] for r in rows)
     need(len(space)==3 and space[0]*1024 > size+4*1024**2 and space[1]>=1024
@@ -363,13 +558,20 @@ def prepare(d, work, build, commit, retained=None, verified=None, *, with_pan=Fa
     for i,row in enumerate(rows):
         path = row['path']
         dest = work/'originals'/str(i)
-        d.pull('/'+path,dest)
-        need(sha(readfile(dest))==row['before'] and dest.stat().st_size==row['before_size'])
+        if row['before'] is None:
+            d.shell('test ! -e /'+path+'\ntest ! -L /'+path)
+            write_new(dest.with_name(dest.name+'.absent'),absent_backup(ident,i,path))
+        else:
+            d.pull('/'+path,dest)
+            need(sha(readfile(dest))==row['before'] and dest.stat().st_size==row['before_size'])
         write_new(work/'new'/str(i),artifacts[path])
     write_new(work/'pending',pending)
     write_new(work/'build.json',canonical(proof))
     write_new(work/'plan.json',canonical(meta))
-    print('SOURCE_PREPARED',ident,'RX',facts['transactions'],'verified originals',len(rows),flush=True)
+    print('SOURCE_PREPARED',ident,'RX',facts['transactions'],'verified originals',
+          sum(row['before'] is not None for row in rows),flush=True)
+    if with_catalog:
+        print('SOURCE_ABSENCE_PROOFS',sum(row['before'] is None for row in rows),flush=True)
 
 
 def load_plan(d,work,previous=None,depth=0):
@@ -381,19 +583,39 @@ def load_plan(d,work,previous=None,depth=0):
         sources, rollback = verified_parent(d,work,meta['sources'][-1]['folder'],prev,depth)
         need(meta['sources']==sources and meta.get('retained')==rollback,
              'Verified source chain differs from the archived plans')
+    if 'interrupted' in meta:
+        link=meta['interrupted']
+        need(link==interrupted_link(work,link['folder'],prev,meta))
+        check_interruption(meta,readfile(work/'build.json'))
+    for restore in source_reconcile.linked(meta):
+        prefix=[]
+        for source in meta['sources']:
+            prefix.append(source)
+            if source['id']==restore['anchor_id']:break
+        need(source_reconcile.verify_archive(work.parent/restore['folder'],prev,prefix)==restore,
+             'Verified restoration differs from the archived proof')
+    check_artifacts(work,prev,meta)
+    return prev, meta
+
+
+def check_artifacts(work,prev,meta):
     targets = plan_paths(meta)
     need(row_paths(meta['rows']) == targets)
     inputs = [readfile(work/'new'/str(i)) for i in range(len(targets)-2)]
     assets, pending, rows = payload(prev, meta, inputs)
     need(meta['rows']==rows and readfile(work/'pending')==pending and sha(pending)==meta['pending'])
     for i, row in enumerate(rows):
-        need(sha(readfile(work/'originals'/str(i)))==row['before'])
+        original=work/'originals'/str(i)
+        if row['before'] is None:
+            need(not original.exists() and not original.is_symlink())
+            need(readfile(original.with_name(original.name+'.absent'))==absent_backup(meta['id'],i,row['path']))
+        else:
+            need(sha(readfile(original))==row['before'])
         need(readfile(work/'new'/str(i))==assets[row['path']])
     proof=json.loads(readfile(work/'build.json'))
     need(proof['source_commit']==meta['commit'])
     for path, data in zip(targets,inputs):
         need(proof[Path(path).name]=={'bytes':len(data),'sha256':sha(data)})
-    return prev, meta
 
 
 def put(d, local, remote):
@@ -438,13 +660,16 @@ def resume_staged(d,work):
     d.shell('test ! -e '+tx+'\ntest ! -L '+tx+'\ntest ! -e '+state+'/enabled.saved\n'
             'test -f /data/rockbox-zx300/enabled\ntest ! -e '+state+'/result\n'
             'test "$($B cat /proc/sys/kernel/random/boot_id)" = '+meta['boot'])
-    guards=identity(prev,ident,False,link_proof(d,prev,meta),meta.get('sources',[]))+'\ntest "$($B cat /proc/sys/kernel/random/boot_id)" = '+meta['boot']
+    guards=apply_guards(d,prev,meta,False)
     code=source_engine.generate(ident,meta['rows'],guards,meta['pending'])
     need(code==readfile(work/'apply.sh') and sha(code)==requested['engine'])
     need(d.digest(stage+'/engine.sh')==sha(code))
     for row in meta['rows']:
         need(d.digest(stage+'/new/'+row['path'])==row['after'])
-        need(d.digest('/'+row['path'])==row['before'])
+        if row['before'] is None:
+            d.shell('test ! -e /'+row['path']+'\ntest ! -L /'+row['path'])
+        else:
+            need(d.digest('/'+row['path'])==row['before'])
     facts,count=check_prior(d,prev,ident,meta)
     need(count==meta['transactions'] and facts['boot']==meta['boot'])
     print('SOURCE_RESUME_CHECKED',ident,flush=True)
@@ -454,11 +679,23 @@ def resume_staged(d,work):
     activation_checks(d,work,meta,False)
 
 
+def apply_guards(d,prev,meta,rollback):
+    guards=identity(prev,meta['id'],rollback,link_proof(d,prev,meta),
+                    meta.get('sources',[]),meta.get('interrupted'),source_reconcile.linked(meta))
+    if not rollback:
+        guards+='\ntest "$($B cat /proc/sys/kernel/random/boot_id)" = '+meta['boot']
+        if 'interrupted' in meta:
+            guards+='\n'+source_engine.PAN_IDLE
+    return guards
+
+
 def migrate(d, work, rollback):
     prev, meta = load_plan(d,work)
     targets = plan_paths(meta)
-    if targets == PAN_PATHS:
+    if targets in (PAN_PATHS, ENTRY_PAN_PATHS, ENTRY_CATALOG_PATHS) or ('interrupted' in meta and not rollback):
         check_pan_idle(d)
+    if targets == ENTRY_CATALOG_PATHS:
+        d.shell(source_engine.CATALOG_IDLE)
     ident = meta['id']
     stage, state, tx = paths(ident)
     pending = meta['pending']
@@ -469,15 +706,16 @@ def migrate(d, work, rollback):
         stage += '-undo-'+secrets.token_hex(4)
     else:
         need(meta['commit']==source_head())
+        if ENTRY in targets:
+            need(meta['rows'][targets.index(ENTRY)]['after']==sha(source_entry(meta['commit'])),
+                 'Sony dispatch must match the pinned checkout')
         source_folders(d,meta)
         facts = admit_before(d,prev,meta)
         need(facts['boot']==meta['boot'] and facts['transactions']==meta['transactions'])
         d.shell('test ! -e '+tx+'\ntest ! -L '+tx)
     if not rollback:
         need(not (work/'apply-requested').exists(), 'Transaction already requested')
-    guards = identity(prev,ident,rollback,link_proof(d,prev,meta),meta.get('sources',[]))
-    if not rollback:
-        guards += '\ntest "$($B cat /proc/sys/kernel/random/boot_id)" = '+facts['boot']
+    guards = apply_guards(d,prev,meta,rollback)
     code = source_engine.generate(ident,meta['rows'],guards,pending,rollback=rollback)
     tag = 'rollback' if rollback else 'apply'
     script = work/(tag+'.sh')
@@ -491,6 +729,8 @@ def migrate(d, work, rollback):
         for i,row in enumerate(meta['rows']):
             put(d,work/'new'/str(i),stage+'/new/'+row['path'])
         d.shell('$B sh -n '+stage+'/new/'+targets[-2])
+        if ENTRY in targets:
+            d.shell('$B sh -n '+stage+'/new/'+ENTRY)
         d.shell('umask 077\n$B mkdir '+state)
         put(d,work/'pending',state+'/pending')
         d.shell('$B chmod 600 '+state+'/pending\n$B sync')
@@ -505,14 +745,24 @@ def migrate(d, work, rollback):
 
 def activation_checks(d,work,meta,rollback):
     _, state, tx = paths(meta['id'])
+    if 'interrupted' in meta:
+        d.shell(interrupted_guard(meta['interrupted']))
     need(d.digest(state+'/pending')==meta['pending'])
     d.shell('test -f /data/rockbox-zx300/enabled\ntest ! -e '+state+'/enabled.saved\n'
             '$B grep -Eq "^/emmc@android /system ext4 ro," /proc/mounts\n'
             'cd /\n$B sha256sum -c /'+CHECKS+' >/dev/null',600)
     for i,row in enumerate(meta['rows']):
-        need(d.digest('/'+row['path']) == row['before' if rollback else 'after'])
-        if not rollback:
-            need(d.digest(tx+'/backup/'+str(i))==row['before'])
+        if rollback and row['before'] is None:
+            d.shell('test ! -e /'+row['path']+'\ntest ! -L /'+row['path'])
+        else:
+            need(d.digest('/'+row['path']) == row['before' if rollback else 'after'])
+        if not rollback or row['before'] is None:
+            backup=tx+'/backup/'+str(i)
+            if row['before'] is None:
+                need(d.digest(backup+'.absent')==sha(absent_backup(meta['id'],i,row['path'])))
+                d.shell('test ! -e '+backup+'\ntest ! -L '+backup)
+            else:
+                need(d.digest(backup)==row['before'])
     if not rollback:
         need(d.digest(tx+'/state') == sha(b'committed\n'))
     tag = 'rollback' if rollback else 'apply'
@@ -563,9 +813,12 @@ test "$($B sha256sum /proc/$pid/exe | $B cut -d " " -f1)" = '''+meta['rows'][3][
                parent=meta['parent'],source_commit=meta['commit'],history=history,
                installed=sha(readfile(work/'plan.json')),system_backup=meta['system_backup'])
     marker(work,tag+'-verified.json',canonical(proof))
-    print('SOURCE_FINAL',proof['phase'],'checked',len(prev['files']),'RX',count,flush=True)
+    inventory=set(predecessor_files(prev,meta))
     if not rollback:
-        print(d.shell('$B grep "^ZRAM_BOOT " /data/rockbox-zx300/launcher.log || true\n$B cat /proc/swaps'))
+        inventory.update(row['path'] for row in meta['rows'])
+    print('SOURCE_FINAL',proof['phase'],'checked',len(inventory),'RX',count,flush=True)
+    if not rollback:
+        print(d.shell('$B grep -E "^(ZRAM_BOOT|VAR_SWAP) " /data/rockbox-zx300/launcher.log || true\n$B cat /proc/swaps'))
 
 
 def main():
@@ -578,17 +831,31 @@ def main():
     parent=ap.add_mutually_exclusive_group()
     parent.add_argument('--after-rollback',type=Path)
     parent.add_argument('--after-verified',type=Path)
+    ap.add_argument('--after-interrupted',type=Path,
+                    help='Link one pending-only pre-write interruption on a past boot; requires --after-verified')
+    ap.add_argument('--after-restore',type=Path,
+                    help='Use one independently verified four-file restoration; requires --after-verified')
     ap.add_argument('--with-pan',action='store_true',help='Also replace the two PAN clients on a verified source installation')
+    ap.add_argument('--with-catalog',action='store_true',help='Explicit experiment: install both Sony catalog helpers with the matching launcher and UI')
     ap.add_argument('--skip-system-backup',action='store_true')
     args=ap.parse_args()
+    if args.after_restore and (args.action!='prepare' or not args.after_verified or args.after_interrupted):
+        ap.error('--after-restore requires prepare --after-verified without --after-interrupted')
+    if args.after_interrupted and (args.action!='prepare' or not args.after_verified or args.with_pan):
+        ap.error('--after-interrupted requires prepare --after-verified without --with-pan')
     if args.with_pan and (args.action!='prepare' or not args.after_verified):
         ap.error('--with-pan is only valid for prepare with --after-verified')
+    if args.with_catalog and (args.action!='prepare' or not args.after_verified or args.with_pan or args.after_interrupted):
+        ap.error('--with-catalog requires prepare --after-verified without PAN or interrupted migration')
     d=unique(args.adb.absolute())
     work=args.work.resolve()
     if args.action=='prepare':
         need(args.build and args.commit and args.skip_system_backup,'Explicit backup policy required')
         prepare(d,work,args.build.resolve(),args.commit,args.after_rollback,
-                args.after_verified.resolve() if args.after_verified else None,with_pan=args.with_pan)
+                args.after_verified.resolve() if args.after_verified else None,with_pan=args.with_pan,
+                interrupted=args.after_interrupted.absolute() if args.after_interrupted else None,
+                with_catalog=args.with_catalog,
+                after_restore=args.after_restore.resolve() if args.after_restore else None)
     elif args.action=='resume-staged':
         resume_staged(d,work)
     elif args.action in ('apply','rollback'):

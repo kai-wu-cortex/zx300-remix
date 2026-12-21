@@ -1,9 +1,12 @@
 /* SPDX-License-Identifier: MIT
- * Bounded, off-UI-thread NetEase public catalog/cache worker for ZX300.
+ * Off-UI-thread NetEase worker and separate Apple Music catalog entry point.
  * Private persistent account sessions; no entitlement override or volume changes.
  */
 #define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#if defined(APPLE_HOST_TEST) && !defined(CLOUD_HOST_TEST)
+#define CLOUD_HOST_TEST
+#endif
 #include <curl/curl.h>
 #include "cJSON.h"
 #include <mbedtls/md5.h>
@@ -445,7 +448,11 @@ done:
     mbedtls_md5_free(&md5); curl_free(host);curl_free(scheme);curl_free(secure);curl_free(user);
     curl_url_cleanup(u); cJSON_Delete(j); return ok;
 }
+#include "../apple-music/worker.h"
 int main(int argc,char **argv) {
+    /* Do not touch NetEase account, cache or playback state for this command. */
+    if(argc>=2&&!strcmp(argv[1],"apple-catalog"))return am_catalog_main(argc,argv);
+    if(argc>=2&&!strcmp(argv[1],"apple-art"))return am_art_main(argc,argv);
     if(argc==3&&!strncmp(argv[1],"ui-",3)){ui_mode=1;argv[1]+=3;}
     stream_mode=argc==3&&!strcmp(argv[1],"stream");
 #ifndef CLOUD_HOST_TEST

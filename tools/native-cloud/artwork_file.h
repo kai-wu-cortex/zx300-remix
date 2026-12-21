@@ -7,6 +7,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <string.h>
+#ifdef ZX300_RUST_LITE
+#include <stdint.h>
+extern uint32_t zx_artwork_fd_size(int fd,size_t file_bytes);
+#endif
 #define CLOUD_ART_MAX 1048576
 static inline bool artwork_info(int fd,size_t *bytes,const char **mime){
     struct stat st;
@@ -21,6 +25,9 @@ static inline bool artwork_info(int fd,size_t *bytes,const char **mime){
         if(n<24||read(fd,edge+2,6)!=6||memcmp(edge,"\211PNG\r\n\032\n",8)||
            lseek(fd,n-8,SEEK_SET)!=n-8||read(fd,edge,4)!=4||memcmp(edge,"IEND",4))return false;
     }
+#ifdef ZX300_RUST_LITE
+    if(!zx_artwork_fd_size(fd,(size_t)n))return false;
+#endif
     if(bytes)*bytes=(size_t)n;
     if(mime)*mime=jpeg?"image/jpeg":"image/png";
     return lseek(fd,0,SEEK_SET)==0;

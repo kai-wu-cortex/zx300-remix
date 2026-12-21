@@ -14,6 +14,16 @@ PATHS = tuple(BASE + name for name in (
     'launcher', 'firmware-verify.sh', 'firmware-checksums.sha256'))
 PAN_CLIENTS = (BASE + 'network/client', BASE + 'network/client-audio')
 PAN_PATHS = PATHS[:-2] + PAN_CLIENTS + PATHS[-2:]
+# Archive order is immutable. New plans replace the dispatch script in the
+# same transaction as its companion JS, preserving the old one for rollback.
+ENTRY = BASE + 'sony-cloud-entry.sh'
+ENTRY_PATHS = PATHS[:-2] + (ENTRY,) + PATHS[-2:]
+ENTRY_PAN_PATHS = PAN_PATHS[:-2] + (ENTRY,) + PATHS[-2:]
+CATALOG_HELPERS = tuple(BASE + 'network/' + name for name in
+                        ('sony-stream-catalog-reader', 'sony-catalog-indexer'))
+# Explicit experiment only. Keep old archive indices and generated scripts intact.
+ENTRY_CATALOG_PATHS = ENTRY_PATHS[:-2] + CATALOG_HELPERS + ENTRY_PATHS[-2:]
+LAYOUTS = (PATHS, PAN_PATHS, ENTRY_PATHS, ENTRY_PAN_PATHS, ENTRY_CATALOG_PATHS)
 
 
 def row_paths(rows):
@@ -21,7 +31,7 @@ def row_paths(rows):
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError('Invalid source rows')
     names = tuple(row.get('path') for row in rows)
-    if names not in (PATHS, PAN_PATHS):
+    if names not in LAYOUTS:
         raise ValueError('Unexpected source replacement paths or backup order')
     return names
 
@@ -36,16 +46,27 @@ def _proof(*fields):
     return sha256(('\n'.join(fields) + '\n').encode('ascii')).hexdigest()
 
 
-def generate(ident, commit, previous, paths, boot_before, challenge, sources=()):
+def absent_backup(ident, index, path):
+    """Immutable evidence that this transaction did not replace an old file."""
+    _hex(ident, 16)
+    if (type(index) is not int or path not in CATALOG_HELPERS or
+            ENTRY_CATALOG_PATHS.index(path) != index):
+        raise ValueError('Unexpected absent source backup')
+    return ('ZXS-ABSENT1\n%s\n%d\n%s\n' % (ident, index, path)).encode('ascii')
+
+
+def generate(ident, commit, previous, paths, boot_before, challenge, sources=(), *, restores=()):
     """Return ASCII shell code. The predecessor must be verified before use."""
     _hex(ident, 16)
     _hex(commit, 40)
     _hex(challenge)
-    if not isinstance(paths, (tuple, list)) or tuple(paths) not in (PATHS, PAN_PATHS):
+    if not isinstance(paths, (tuple, list)) or tuple(paths) not in LAYOUTS:
         raise ValueError('Unexpected source replacement paths or backup order')
     paths = tuple(paths)
-    if paths == PAN_PATHS and not sources:
+    if paths in (PAN_PATHS, ENTRY_PAN_PATHS) and not sources:
         raise ValueError('PAN requires a verified source predecessor')
+    if paths == ENTRY_CATALOG_PATHS and not sources:
+        raise ValueError('Catalog experiment requires a verified source predecessor')
     if not isinstance(boot_before, str) or not re.fullmatch(
             '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', boot_before) or not uuid.UUID(boot_before).int:
         raise ValueError('Expected a canonical boot UUID')
@@ -54,7 +75,8 @@ def generate(ident, commit, previous, paths, boot_before, challenge, sources=())
     prior = previous['prior']
     profile = previous['profile']
     if (previous['version'] != '1.3.0' or prior['id'] == ident or
-            prior['nonce'] == challenge or not set(paths) <= previous['files'].keys()):
+            prior['nonce'] == challenge or
+            not (set(paths) - set(CATALOG_HELPERS)) <= previous['files'].keys()):
         raise ValueError('Expected a distinct upgrade from portable 1.3')
     old = prior['id']
     boot = profile['normal']['/emmc@bootimg']
@@ -71,14 +93,16 @@ def generate(ident, commit, previous, paths, boot_before, challenge, sources=())
         '$OLD/system-backup-policy': _proof(prior['policy']),
         '$TX/state': _proof('committed'),
     }
-    # The verifier and table can be at 4/5 or 6/7. Carry hashes by path,
+    # The verifier and table are always last. Carry hashes by path,
     # but always check each transaction's original backup numbering.
     before = {path: previous['files'][path]['sha256']
-              for path in PAN_PATHS if path in previous['files']}
+              for path in (*ENTRY_PAN_PATHS, *CATALOG_HELPERS) if path in previous['files']}
+    missing_backups = []
     seen = {ident, old}
     for link in sources:
         source = _hex(link['id'], 16)
-        if source in seen or not set(row_paths(link['rows'])) <= before.keys():
+        names = row_paths(link['rows'])
+        if source in seen or not (set(names) - set(CATALOG_HELPERS)) <= before.keys():
             raise ValueError('Unexpected source predecessor')
         seen.add(source)
         state = '/data/zx300-remix-source-' + source
@@ -89,12 +113,27 @@ def generate(ident, commit, previous, paths, boot_before, challenge, sources=())
         proofs[tx + '/engine-id'] = _hex(link['engine'])
         for index, row in enumerate(link['rows']):
             path = row['path']
-            if row['before'] != before[path]:
+            if row['before'] != before.get(path):
                 raise ValueError('Discontinuous source inventory')
-            proofs[tx + '/backup/%d' % index] = before[path]
+            if row['before'] is None:
+                if (names != ENTRY_CATALOG_PATHS or type(row.get('before_mode')) is not int or
+                        row['before_mode'] != 0 or type(row.get('before_size')) is not int or row['before_size'] != 0):
+                    raise ValueError('Invalid absent predecessor')
+                proofs[tx + '/backup/%d.absent' % index] = sha256(absent_backup(source,index,path)).hexdigest()
+                missing_backups.append(tx + '/backup/%d' % index)
+            else:
+                proofs[tx + '/backup/%d' % index] = before[path]
             before[path] = _hex(row['after'])
+    additions = []
     for index, path in enumerate(paths):
-        proofs['$TX/backup/%d' % index] = before[path]
+        if path in before:
+            proofs['$TX/backup/%d' % index] = before[path]
+        else:
+            if paths != ENTRY_CATALOG_PATHS:
+                raise ValueError('Missing source predecessor')
+            proofs['$TX/backup/%d.absent' % index] = sha256(absent_backup(ident,index,path)).hexdigest()
+            missing_backups.append('$TX/backup/%d' % index)
+            additions.append(path)
     values = {
         'ID': ident, 'COMMIT': commit, 'CHALLENGE': challenge, 'OLD': old,
         'BOOT': boot, 'BEFORE': boot_before, 'MODEL': profile['model_id'],
@@ -102,7 +141,17 @@ def generate(ident, commit, previous, paths, boot_before, challenge, sources=())
         'CHANGES': '\n'.join('    changed["/%s"]=1' % path for path in paths[:-1]),
         'TABLE': str(len(paths) - 1),
     }
-    return re.sub('@([A-Z]+)@', lambda m: values[m[1]], _SCRIPT).encode('ascii')
+    if restores:
+        import source_reconcile
+        source_reconcile.linked(dict(id=ident,sources=list(sources),restores=list(restores)))
+        values['PROOFS'] += '\n'+'\n'.join(source_reconcile.checks(restores))
+    script = _SCRIPT
+    if paths == ENTRY_CATALOG_PATHS or missing_backups:
+        values['PROOFS'] += ''.join('\ntest ! -e "%s" && test ! -L "%s"' % (p,p)
+                                    for p in missing_backups)
+        values['ADDITIONS'] = '\n'.join('    added["/%s"]=1' % path for path in additions)
+        script = script.replace(_TABLE, _CATALOG_TABLE)
+    return re.sub('@([A-Z]+)@', lambda m: values[m[1]], script).encode('ascii')
 
 
 _SCRIPT = r'''#!/bin/sh
@@ -197,3 +246,24 @@ $B ln "$part" "$STATE/result"
 $B rm "$part"
 $B sync
 '''
+
+# New layouts may add only the exact helper paths declared by their plan.
+# Retain the legacy template above verbatim so archived plans still regenerate.
+_TABLE = _SCRIPT[_SCRIPT.index('$B awk -v old='): _SCRIPT.index('\nfor list in')]
+_CATALOG_TABLE = r'''$B awk -v old="$TX/backup/@TABLE@" '
+BEGIN {
+@CHANGES@
+@ADDITIONS@
+}
+{
+    if (NF!=2 || length($1)!=64 || $1 ~ /[^0-9a-f]/ || seen[$2]++) exit 41
+    if ($2 in added) { added[$2]++; next }
+    if ((getline prior < old) != 1 || substr(prior,65)!=substr($0,65) ||
+        (!($2 in changed) && prior!=$0)) exit 41
+    if ($2=="/system/vendor/rockbox-zx300/firmware-verify.sh") verifier=1
+}
+END {
+    if (!verifier || (getline prior < old)!=0) exit 42
+    for (path in added) if (added[path]!=2) exit 42
+}
+' "$CHECKS"'''
