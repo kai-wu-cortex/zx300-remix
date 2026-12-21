@@ -6,3 +6,5 @@
 *.bmp binary
 *.ttf binary
 *.fnt binary
+# Unified diffs must retain their one-space blank context lines.
+tools/wampy-platform/owner-thread.patch whitespace=-blank-at-eol

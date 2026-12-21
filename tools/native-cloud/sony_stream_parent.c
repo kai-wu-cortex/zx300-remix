@@ -53,7 +53,15 @@ static int sp_frame(struct sp_parent *p,uint64_t now,const struct zx_sony_transp
         local.reader=local.tid?p->attribute(local.tid,&local.pid,&local.incarnation):ZX_SONY_UNKNOWN;
         obs=&local;
     }
+    uint32_t phase=zx_sony_worker_phase(&p->worker);
     int result=(int)zx_sony_worker_line(&p->worker,now,p->row,n,obs,out);
+    sd_inc(&p->diagnostic.frames);
+    p->diagnostic.last_phase=zx_sony_worker_phase(&p->worker);
+    p->diagnostic.observed_at=now;
+    if(result==ZX_SONY_INVALID){
+        sd_inc(&p->diagnostic.invalid_frames);
+        sd_note(&p->diagnostic,SD_INVALID_FRAME,phase,0,now);
+    }
     /* A reader cannot promote a partial producer to a complete one.
      * Likewise a cache descriptor cannot provide streaming evidence. */
     if(((result==ZX_SONY_FILE_EVIDENCE||result==ZX_SONY_SHARED_FILE_PCM)&&!p->finalized)||
@@ -84,8 +92,9 @@ static bool sp_pipe(int pair[2]){
     }
     return true;
 }
-static void sp_cancel(struct sp_parent *p,uint64_t now){
+static void sp_cancel(struct sp_parent *p,uint64_t now,uint32_t reason,int error){
     if(p->failed)return;
+    sd_note(&p->diagnostic,reason,zx_sony_worker_phase(&p->worker),error,now);
     p->failed=true;p->failure_at=now;
     sp_close(&p->control); /* reader observes EOF and performs emergency detach */
     sp_close(&p->events);
@@ -101,14 +110,22 @@ static bool sp_launch(struct sp_parent *p,const char *reader,const struct sp_sou
     bool fixed=fd>=0;
     if(!p||p->active||!reader||reader[0]!='/'||!now||
        (fixed?(!catalog||!staged||!sp_file_source(s)):!sp_source_ok(s))||
-       sigaction(SIGPIPE,NULL,&sa)||sa.sa_handler!=SIG_IGN)return false;
+       sigaction(SIGPIPE,NULL,&sa)||sa.sa_handler!=SIG_IGN){
+        if(p&&!p->active)sd_note(&p->diagnostic,SD_START_ARGUMENT,0,0,now);
+        return false;
+    }
+    memset(&p->diagnostic,0,sizeof(p->diagnostic));
     struct sony_feed feed;
 #ifdef ZX_SONY_CATALOG_LAB
     if(fixed){
-        if(!sony_feed_fixed(&feed,fd,s->grant.total))return false;
+        if(!sony_feed_fixed(&feed,fd,s->grant.total)){
+            sd_note(&p->diagnostic,SD_SOURCE_OPEN,0,0,now);return false;
+        }
     }else
 #endif
-    if(!sony_feed_open(&feed,s->path,s->grant.total))return false;
+    if(!sony_feed_open(&feed,s->path,s->grant.total)){
+        sd_note(&p->diagnostic,SD_SOURCE_OPEN,0,0,now);return false;
+    }
     int in[2]={-1,-1},out[2]={-1,-1};
     struct stat st,tool;
     char size[16],dev[32],ino[32];
@@ -117,10 +134,19 @@ static bool sp_launch(struct sp_parent *p,const char *reader,const struct sp_sou
     struct sony_feed_job job={.total=feed.total,.bound=true,.flac=s->grant.codec==ZX_SONY_FLAC};
     if((!fixed&&(!feed.mapped||feed.verified||feed.prefix<16384||feed.prefix>=feed.total))||
        !sony_feed_codec(&feed,&job)||s->grant.audio_start==UINT32_MAX||
-       sp_audio_start(&feed,s->grant.codec)!=s->grant.audio_start||
-       fstat(feed.fd,&st)||!st.st_dev||!st.st_ino||(fixed&&st.st_ino!=s->grant.file)||lstat(reader,&tool)||
-       !S_ISREG(tool.st_mode)||tool.st_uid!=geteuid()||(tool.st_mode&0022)||
-       !(tool.st_mode&S_IXUSR)||top<3||top>65536||!sp_pipe(in)||!sp_pipe(out))goto fail;
+       sp_audio_start(&feed,s->grant.codec)!=s->grant.audio_start){
+        sd_note(&p->diagnostic,SD_SOURCE_HEADER,0,0,now);goto fail;
+    }
+    if(fstat(feed.fd,&st)||!st.st_dev||!st.st_ino||(fixed&&st.st_ino!=s->grant.file)){
+        sd_note(&p->diagnostic,SD_SOURCE_IDENTITY,0,0,now);goto fail;
+    }
+    if(lstat(reader,&tool)||!S_ISREG(tool.st_mode)||tool.st_uid!=geteuid()||
+       (tool.st_mode&0022)||!(tool.st_mode&S_IXUSR)){
+        sd_note(&p->diagnostic,SD_HELPER_IDENTITY,0,0,now);goto fail;
+    }
+    if(top<3||top>65536||!sp_pipe(in)||!sp_pipe(out)){
+        sd_note(&p->diagnostic,SD_PIPE_SETUP,0,0,now);goto fail;
+    }
     snprintf(size,sizeof(size),"%u",feed.total);
     snprintf(dev,sizeof(dev),"%llu",(unsigned long long)st.st_dev);
     snprintf(ino,sizeof(ino),"%llu",(unsigned long long)st.st_ino);
@@ -130,9 +156,11 @@ static bool sp_launch(struct sp_parent *p,const char *reader,const struct sp_sou
     p->issued=s->grant.issued_ms;p->staged=staged;
     p->fixed=p->finalized=fixed;
     strcpy(p->leaf,fixed?s->song_id:s->path+sizeof(SONY_FEED_ROOT));
-    if(!(catalog?zx_sony_worker_catalog:staged?zx_sony_worker_stage:zx_sony_worker_init)(&p->worker,&s->grant,now))goto fail;
+    if(!(catalog?zx_sony_worker_catalog:staged?zx_sony_worker_stage:zx_sony_worker_init)(&p->worker,&s->grant,now)){
+        sd_note(&p->diagnostic,SD_WORKER_INIT,0,0,now);goto fail;
+    }
     pid_t pid=fork();
-    if(pid<0){zx_sony_worker_finish(&p->worker,-1);goto fail;}
+    if(pid<0){sd_note(&p->diagnostic,SD_FORK,zx_sony_worker_phase(&p->worker),errno,now);zx_sony_worker_finish(&p->worker,-1);goto fail;}
     if(!pid){
         if(dup2(in[0],0)<0||dup2(out[1],1)<0)_exit(126);
         if(fixed&&dup2(feed.fd,3)<0)_exit(126);
@@ -142,6 +170,7 @@ static bool sp_launch(struct sp_parent *p,const char *reader,const struct sp_sou
     }
     sp_close(in);sp_close(out+1);
     p->active=true;p->pid=pid;p->last=now;p->pin=feed.fd;
+    p->diagnostic.last_phase=zx_sony_worker_phase(&p->worker);p->diagnostic.observed_at=now;
     p->control=in[1];p->events=out[0];
     return true;
 fail:
@@ -207,9 +236,10 @@ static bool sp_current(struct sp_parent *p,const struct sp_source *s,const struc
     return valid;
 }
 bool sp_take(struct sp_parent *p,const struct sp_source *s,const struct sp_selection *view,uint64_t now){
-    if(!p||!p->active||!p->staged||!p->armed||p->draining||p->failed||p->eof)return false;
+    if(!p||!p->active||!p->staged||!p->armed||p->stop_pending||p->draining||p->failed||p->eof)return false;
     p->armed=false;
     if(!sp_current(p,s,view)||!zx_sony_worker_take(&p->worker,now,&s->grant,&view->readback)){
+        sd_note(&p->diagnostic,SD_TAKE_REJECTED,zx_sony_worker_phase(&p->worker),0,now);
         sp_stop(p,now);
         return false;
     }
@@ -217,24 +247,39 @@ bool sp_take(struct sp_parent *p,const struct sp_source *s,const struct sp_selec
     return true;
 }
 bool sp_bind(struct sp_parent *p,const struct sp_source *s,const struct sp_selection *view,uint64_t now){
-    if(!p||!p->active||!p->staged||p->binding||p->draining||p->failed||p->eof)return false;
+    if(!p||!p->active||!p->staged||p->binding||p->stop_pending||p->draining||p->failed||p->eof)return false;
     if(!sp_current(p,s,view)||zx_sony_worker_bind(&p->worker,now,&s->grant,&view->readback)!='A'){
+        sd_note(&p->diagnostic,SD_BIND_REJECTED,zx_sony_worker_phase(&p->worker),0,now);
         sp_stop(p,now);
         return false;
     }
     p->binding=true;
     ssize_t k;
     do{k=write(p->control,"A",1);}while(k<0&&errno==EINTR);
-    if(k!=1){sp_cancel(p,now);return false;}
+    if(k!=1){sp_cancel(p,now,SD_CONTROL_WRITE,k<0?errno:0);return false;}
     return true;
 }
 bool sp_stop(struct sp_parent *p,uint64_t now){
     if(!p||!p->active||p->failed||p->draining)return false;
+    if(p->stop_pending&&now>=p->last&&now>=p->issued&&now-p->issued<5000)return false;
+    sd_inc(&p->diagnostic.drain_requests);
+    uint32_t phase=zx_sony_worker_phase(&p->worker);
+    if(phase==1){
+        if(now<p->last||now<p->issued){sp_cancel(p,now,SD_CLOCK_BACKWARD,0);return false;}
+        if(now-p->issued>=5000){sp_cancel(p,now,SD_GRANT_EXPIRED,0);return false;}
+        p->stop_pending=true;p->ready=false;p->armed=false;
+        sd_note(&p->diagnostic,SD_DRAIN_DEFERRED,phase,0,now);
+        return true;
+    }
     uint8_t byte=(uint8_t)zx_sony_worker_drain(&p->worker);
-    if(byte!='D'||now<p->last){sp_cancel(p,now);return false;}
+    if(byte!='D'||now<p->last){
+        sp_cancel(p,now,now<p->last?SD_CLOCK_BACKWARD:phase==1?SD_DRAIN_STARTING:SD_DRAIN_REJECTED,0);
+        return false;
+    }
     ssize_t k;
     do{k=write(p->control,&byte,1);}while(k<0&&errno==EINTR);
-    if(k!=1){sp_cancel(p,now);return false;}
+    if(k!=1){sp_cancel(p,now,SD_CONTROL_WRITE,k<0?errno:0);return false;}
+    sd_inc(&p->diagnostic.drain_writes);
     p->draining=true;p->ready=false;p->armed=false;p->drain_at=now;
     return true;
 }
@@ -243,34 +288,65 @@ int sp_step(struct sp_parent *p,uint64_t now,const struct zx_sony_transport *obs
     if(!out)return SP_FAILED;
     memset(out,0,sizeof(*out));
     if(!p||!p->active)return SP_FAILED;
+    if(p->stop_pending&&(now<p->issued||now-p->issued>=5000))
+        sp_cancel(p,now,now<p->issued?SD_CLOCK_BACKWARD:SD_GRANT_EXPIRED,0);
     if(p->staged&&!p->ready&&!p->draining&&!p->failed&&now>=p->issued&&now-p->issued>=5000)
+    {
+        sd_note(&p->diagnostic,SD_GRANT_EXPIRED,zx_sony_worker_phase(&p->worker),0,now);
         sp_stop(p,now);
+    }
     if(now<p->last||now-p->last>5000||
-       (p->draining&&(now<p->drain_at||now-p->drain_at>62000)))sp_cancel(p,now);
+       (p->draining&&(now<p->drain_at||now-p->drain_at>62000)))
+        sp_cancel(p,now,now<p->last||(p->draining&&now<p->drain_at)?SD_CLOCK_BACKWARD:
+            now-p->last>5000?SD_HEARTBEAT_TIMEOUT:SD_DRAIN_TIMEOUT,0);
     if(!p->failed&&!p->eof){
         if(!memchr(p->row,'\n',p->used)){
             ssize_t k=read(p->events,p->row+p->used,sizeof(p->row)-p->used);
             if(k>0)p->used+=(size_t)k;
-            else if(!k)p->eof=true;
-            else if(errno!=EAGAIN&&errno!=EINTR)sp_cancel(p,now);
+            else if(!k){p->eof=true;sd_inc(&p->diagnostic.eofs);p->diagnostic.observed_at=now;}
+            else if(errno!=EAGAIN&&errno!=EINTR)sp_cancel(p,now,SD_EVENT_READ,errno);
         }
         if(!p->failed){
             int r=sp_frame(p,now,obs,out);
-            if(r==ZX_SONY_INVALID||(p->eof&&p->used))sp_cancel(p,now);
-            else if(!p->eof)return r;
+            if(r==ZX_SONY_INVALID||(p->eof&&p->used))
+                sp_cancel(p,now,r==ZX_SONY_INVALID?SD_INVALID_FRAME:SD_TRUNCATED_EOF,0);
+            else if(p->stop_pending&&(r==ZX_SONY_READY||r==ZX_SONY_CANDIDATE)){
+                /* The original Rust parser has validated the source, path,
+                 * format and lease. Do not expose this candidate to an indexer.
+                 * This owner is serialized: clearing pending and sending D
+                 * cannot interleave with bind/take or a UI request. */
+                p->stop_pending=false;p->ready=false;p->armed=false;
+                memset(out,0,sizeof(*out));
+                if(sp_stop(p,now)&&!p->eof)return SP_WAIT;
+            }else if(!p->eof)return r;
         }
     }
     int status=0;
     pid_t got=waitpid(p->pid,&status,WNOHANG);
     if(!got||(got<0&&errno==EINTR)){
         if(!got&&p->failed&&!p->killed&&now>=p->failure_at&&now-p->failure_at>2500){
+            sd_note(&p->diagnostic,SD_FORCED_KILL,zx_sony_worker_phase(&p->worker),0,now);
             kill(p->pid,SIGKILL);p->killed=true;
         }
         return SP_WAIT;
     }
+    if(got==p->pid&&WIFEXITED(status)){
+        sd_exit(&p->diagnostic,SD_EXIT_NORMAL,WEXITSTATUS(status),now);
+        if(WEXITSTATUS(status))sd_note(&p->diagnostic,SD_EXIT_NONZERO,zx_sony_worker_phase(&p->worker),0,now);
+    }else if(got==p->pid&&WIFSIGNALED(status)){
+        sd_exit(&p->diagnostic,SD_EXIT_SIGNALED,WTERMSIG(status),now);
+        sd_note(&p->diagnostic,SD_EXIT_SIGNAL,zx_sony_worker_phase(&p->worker),0,now);
+    }else{
+        sd_exit(&p->diagnostic,SD_EXIT_UNREAPED,0,now);
+        sd_note(&p->diagnostic,SD_WAITPID,zx_sony_worker_phase(&p->worker),got<0?errno:0,now);
+    }
     int code=got==p->pid&&!p->failed&&p->eof&&WIFEXITED(status)?WEXITSTATUS(status):-1;
     sp_close(&p->control);sp_close(&p->events);sp_close(&p->pin);
     p->active=false;
-    return zx_sony_worker_finish(&p->worker,code)==1?SP_CLEAN:SP_FAILED;
+    uint32_t phase=zx_sony_worker_phase(&p->worker);
+    bool clean=zx_sony_worker_finish(&p->worker,code)==1;
+    p->diagnostic.finish_known=1;p->diagnostic.finish_clean=clean;
+    if(!clean)sd_note(&p->diagnostic,SD_RELEASE_UNACKNOWLEDGED,phase,0,now);
+    return clean?SP_CLEAN:SP_FAILED;
 }
 #endif

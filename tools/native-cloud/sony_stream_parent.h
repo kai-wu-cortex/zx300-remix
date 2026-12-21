@@ -6,14 +6,18 @@
 #ifndef ZX_SONY_STREAM_PARENT_H
 #define ZX_SONY_STREAM_PARENT_H
 #include <stdbool.h>
+#include "sony_diagnostics.h"
 #include "rust-lite/sony_worker.h"
 enum { SP_WAIT=10, SP_CLEAN, SP_FAILED };
 struct sp_parent {
     struct zx_sony_worker worker;
+    struct sd_diagnostic diagnostic;
     int pid, control, events, pin;
     size_t used;
     uint64_t last, drain_at, failure_at;
     bool active, ready, draining, eof, failed, killed;
+    /* Cancellation revokes bind/take immediately; no D before valid READY. */
+    bool stop_pending;
     bool staged, binding, armed, fixed, finalized;
     uint64_t issued;
     /* An independent local resolver may classify only the thread reported by

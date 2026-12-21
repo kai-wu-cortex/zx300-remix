@@ -27,6 +27,9 @@ from source_verify import (PATHS, PAN_PATHS, PAN_CLIENTS, ENTRY, ENTRY_PATHS, EN
 import source_verify
 import source_engine
 import source_reconcile
+import source_repair
+import source_platform
+import source_retained
 
 
 def source_head():
@@ -185,6 +188,7 @@ def link_proof(d,prev,meta):
 
 def predecessor_files(prev, meta):
     files = dict(prev['files'])
+    files.update(source_platform.seed(sys.modules[__name__],prev,meta))
     for source in meta.get('sources',[]):
         names = row_paths(source['rows'])
         need((set(names) - set(CATALOG_HELPERS)) <= files.keys())
@@ -226,7 +230,7 @@ def previous_rollback(d,work):
     return link
 
 
-def identity(previous, ident, rollback=False, history=None, sources=(), interrupted=None, restores=()):
+def identity(previous, ident, rollback=False, history=None, sources=(), interrupted=None, restores=(), platform_current=None, platform_rollback=False):
     p = previous['profile']
     # Execute inside a subshell. The engine owns the two independent locks.
     # Only the current source state is excluded, never another transaction.
@@ -252,7 +256,14 @@ def identity(previous, ident, rollback=False, history=None, sources=(), interrup
         'cd /',
         '$B sha256sum -c /data/zx300-remix-native/backups.sha256 >/dev/null',
     ]
-    lines.extend(hash_guard(path, value) for path, value in sorted(p['normal'].items()))
+    normal=source_platform.normal(sys.modules[__name__],previous,sources)
+    if platform_current:
+        normal.pop(source_platform.ABS)
+        lines.append(source_platform.current_guard(sys.modules[__name__],previous,platform_current,platform_rollback))
+    lines.extend(hash_guard(path,value) for path,value in sorted(normal.items()))
+    for link in sources:
+        if link.get("platform_transition"):
+            lines.append(source_retained.committed_guard(sys.modules[__name__],link["platform_transition"],link["id"],link["rows"],link["pending"],link["platform_inodes"]))
     lines.extend([f'TX=/data/zx300-remix-source-{token(ident,16)}',
                   'actual=$(\n'+HISTORY_NATIVE+' | $B sha256sum | $B cut -d " " -f1\n)',
                   'test "$actual" = '+token(history or p['history_sha256'])])
@@ -272,6 +283,8 @@ def plan_paths(meta):
     # choice from extra build files, missing files or row counts.
     if 'layout' not in meta:
         return PATHS
+    if meta['layout'] == source_platform.LAYOUT:
+        return source_platform.paths(ENTRY_PATHS)
     if meta['layout'] == 'entry-v1':
         return ENTRY_PATHS
     if meta['layout'] == 'entry-catalog-v1':
@@ -329,7 +342,8 @@ def payload(previous, meta, inputs):
              'Catalog runtime requires --with-catalog or a verified helper predecessor')
     restores=source_reconcile.linked(meta)
     verifier = source_verify.generate(ident, commit, previous, targets, meta['boot'], challenge, sources,
-                                      **({'restores':restores} if restores else {}))
+                                      **({'restores':restores} if restores else {}),
+                                      **({"platform":meta["platform_transition"]} if meta.get("platform_transition") else {}))
     artifacts = dict(zip(targets, [*inputs, verifier]))
     if ENTRY in targets:
         need(before[ENTRY]['mode']==0o755 and before[ENTRY]['size']>0, 'Expected executable Sony dispatch')
@@ -364,7 +378,7 @@ def paths(ident):
             '/system/vendor/rockbox-zx300/source-'+ident)
 
 
-def check_prior(d, previous, ident, meta):
+def check_prior(d, previous, ident, meta, platform_rollback=False):
     facts = basic(d)
     p = previous['profile']
     need(p['device_sha256'] == d.serial_digest and facts['model'] == p['model_id'])
@@ -373,7 +387,10 @@ def check_prior(d, previous, ident, meta):
     linked=link_proof(d,previous,meta)
     # The legacy adb shell rejects commands over 4 KiB. Split the host
     # probes only. apply_guards still runs them together under both locks.
-    d.shell(identity(previous, ident, rollback=True, history=linked), 600)
+    if meta.get("platform_transition") or any(s.get("platform_transition") for s in meta.get("sources",[])):
+        d.shell(identity(previous,ident,rollback=True,history=linked,sources=meta.get("sources",[]),
+            platform_current=meta if meta.get("platform_transition") else None,platform_rollback=platform_rollback),600)
+    else:d.shell(identity(previous, ident, rollback=True, history=linked), 600)
     if 'interrupted' in meta:
         d.shell(interrupted_guard(meta['interrupted']))
     return facts, count
@@ -408,6 +425,11 @@ def verified_link(work, meta):
         link['interrupted']=meta['interrupted']
     if meta.get('restores'):
         link['restores']=source_reconcile.linked(meta)
+    if meta.get('platform_transition'):
+        link['platform_transition']=meta['platform_transition']
+        link["platform_inodes"]=source_retained.local(sys.modules[__name__],work,meta,required=True)
+    if meta.get('lateboot_edges'):
+        link['lateboot_edges']=meta['lateboot_edges']
     return link
 
 
@@ -490,7 +512,12 @@ def source_entry(commit):
 
 
 def prepare(d, work, build, commit, retained=None, verified=None, *, with_pan=False, interrupted=None,
-            with_catalog=False, after_restore=None):
+            with_catalog=False, after_restore=None, repair_after=None, with_platform=False):
+    need(not with_platform or repair_after is not None,"Platform replacement requires the explicit repair parent")
+    if repair_after is not None:
+        need(retained is None and verified is None and not with_pan and not with_catalog
+             and interrupted is None and after_restore is None, "Repair uses its explicit observation only")
+        return source_repair.prepare(sys.modules[__name__],d,work,build,commit,repair_after,platform=with_platform)
     need(after_restore is None or (verified is not None and retained is None and interrupted is None),
          'A restoration edge requires its verified source predecessor')
     need(not with_pan or (verified is not None and retained is None),
@@ -517,6 +544,9 @@ def prepare(d, work, build, commit, retained=None, verified=None, *, with_pan=Fa
         need(verified.parent==work.parent, 'Keep verified source archives side by side')
         sources, rollback = verified_parent(d,work,verified.name,previous)
         meta['sources']=sources
+        if sources[-1].get('lateboot_edges'):
+            meta['source_schema']=source_repair.SCHEMA
+            meta['lateboot_edges']=sources[-1]['lateboot_edges']
         if sources[-1].get('restores'):
             meta['restores']=sources[-1]['restores']
         if rollback:
@@ -580,7 +610,10 @@ def load_plan(d,work,previous=None,depth=0):
     need(meta['parent']==sha(canonical(prev)) and meta['system_backup']=='explicit-skip')
     if 'sources' in meta:
         need(isinstance(meta['sources'],list) and 1<=len(meta['sources'])<=16)
-        sources, rollback = verified_parent(d,work,meta['sources'][-1]['folder'],prev,depth)
+        if meta.get('repair_parent'):
+            sources, rollback = source_repair.direct_parent(sys.modules[__name__],work,prev,meta,depth)
+        else:
+            sources, rollback = verified_parent(d,work,meta['sources'][-1]['folder'],prev,depth)
         need(meta['sources']==sources and meta.get('retained')==rollback,
              'Verified source chain differs from the archived plans')
     if 'interrupted' in meta:
@@ -595,6 +628,8 @@ def load_plan(d,work,previous=None,depth=0):
         need(source_reconcile.verify_archive(work.parent/restore['folder'],prev,prefix)==restore,
              'Verified restoration differs from the archived proof')
     check_artifacts(work,prev,meta)
+    source_repair.validate(sys.modules[__name__],work,prev,meta)
+    source_platform.validate(sys.modules[__name__],work,prev,meta)
     return prev, meta
 
 
@@ -660,8 +695,8 @@ def resume_staged(d,work):
     d.shell('test ! -e '+tx+'\ntest ! -L '+tx+'\ntest ! -e '+state+'/enabled.saved\n'
             'test -f /data/rockbox-zx300/enabled\ntest ! -e '+state+'/result\n'
             'test "$($B cat /proc/sys/kernel/random/boot_id)" = '+meta['boot'])
-    guards=apply_guards(d,prev,meta,False)
-    code=source_engine.generate(ident,meta['rows'],guards,meta['pending'])
+    guards=apply_guards(d,prev,meta,False,work)
+    code=source_platform.engine(sys.modules[__name__],meta,guards)
     need(code==readfile(work/'apply.sh') and sha(code)==requested['engine'])
     need(d.digest(stage+'/engine.sh')==sha(code))
     for row in meta['rows']:
@@ -679,13 +714,17 @@ def resume_staged(d,work):
     activation_checks(d,work,meta,False)
 
 
-def apply_guards(d,prev,meta,rollback):
+def apply_guards(d,prev,meta,rollback,work=None):
     guards=identity(prev,meta['id'],rollback,link_proof(d,prev,meta),
-                    meta.get('sources',[]),meta.get('interrupted'),source_reconcile.linked(meta))
+                    meta.get('sources',[]),meta.get('interrupted'),source_reconcile.linked(meta),
+                    **({"platform_current":meta,"platform_rollback":rollback} if meta.get("platform_transition") else {}))
     if not rollback:
         guards+='\ntest "$($B cat /proc/sys/kernel/random/boot_id)" = '+meta['boot']
         if 'interrupted' in meta:
             guards+='\n'+source_engine.PAN_IDLE
+        if meta.get('repair_parent'):
+            need(work is not None, 'Repair guards require the exact local archive')
+            guards+='\n'+source_repair.live_guards(sys.modules[__name__],work,prev,meta)
     return guards
 
 
@@ -701,7 +740,7 @@ def migrate(d, work, rollback):
     pending = meta['pending']
     if rollback:
         need(d.digest(state+'/pending') == pending)
-        facts,count = check_prior(d,prev,ident,meta)
+        facts,count = check_prior(d,prev,ident,meta,platform_rollback=True)
         need(count==meta['transactions'])
         stage += '-undo-'+secrets.token_hex(4)
     else:
@@ -715,8 +754,8 @@ def migrate(d, work, rollback):
         d.shell('test ! -e '+tx+'\ntest ! -L '+tx)
     if not rollback:
         need(not (work/'apply-requested').exists(), 'Transaction already requested')
-    guards = apply_guards(d,prev,meta,rollback)
-    code = source_engine.generate(ident,meta['rows'],guards,pending,rollback=rollback)
+    guards = apply_guards(d,prev,meta,rollback,work)
+    code = source_platform.engine(sys.modules[__name__],meta,guards,rollback)
     tag = 'rollback' if rollback else 'apply'
     script = work/(tag+'.sh')
     marker(work,script.name,code)
@@ -726,6 +765,7 @@ def migrate(d, work, rollback):
     d.shell('$B sh -n '+stage+'/engine.sh')
     if not rollback:
         d.shell('umask 077\n$B mkdir -p '+stage+'/new/system/vendor/rockbox-zx300/network')
+        if meta.get('platform_transition'):d.shell('$B mkdir -p '+stage+'/new/system/vendor/sony/plugins/platforms')
         for i,row in enumerate(meta['rows']):
             put(d,work/'new'/str(i),stage+'/new/'+row['path'])
         d.shell('$B sh -n '+stage+'/new/'+targets[-2])
@@ -765,6 +805,10 @@ def activation_checks(d,work,meta,rollback):
                 need(d.digest(backup)==row['before'])
     if not rollback:
         need(d.digest(tx+'/state') == sha(b'committed\n'))
+    if meta.get("platform_transition"):
+        value=meta["platform_transition"]
+        source_retained.capture(sys.modules[__name__],d,work,meta,rollback)
+        d.shell(source_platform.stat_guard(sys.modules[__name__],tx+"/backup/"+str(len(meta["rows"])-3),value["before"]))
     tag = 'rollback' if rollback else 'apply'
     marker(work,tag+'-checked',sha(readfile(work/'plan.json')).encode())
 
@@ -802,7 +846,12 @@ def finish(d,work,rollback):
             need(verified_boot==boot)
         marker(work,'result',receipt)
     activation_checks(d,work,meta,rollback)
-    facts,count = check_prior(d,prev,meta['id'],meta)
+    if meta.get('platform_transition'):
+        if rollback:
+            need(d.digest(tx+'/state')==sha(b'rolled-back\n'),'Platform rollback has no completed terminal state')
+        facts,count = check_prior(d,prev,meta['id'],meta,platform_rollback=rollback)
+    else:
+        facts,count = check_prior(d,prev,meta['id'],meta)
     need(count==meta['transactions'] and facts['boot']==boot)
     d.shell('''test -n "$($B pidof HgrmMediaPlayerApp)"
 pid=$($B cat /tmp/zx300-launcher.pid)
@@ -831,14 +880,20 @@ def main():
     parent=ap.add_mutually_exclusive_group()
     parent.add_argument('--after-rollback',type=Path)
     parent.add_argument('--after-verified',type=Path)
+    parent.add_argument('--repair-after-lateboot',type=Path,help='Explicit schema 2 entry-only repair from a separately observed failed-stability parent')
     ap.add_argument('--after-interrupted',type=Path,
                     help='Link one pending-only pre-write interruption on a past boot; requires --after-verified')
     ap.add_argument('--after-restore',type=Path,
                     help='Use one independently verified four-file restoration; requires --after-verified')
     ap.add_argument('--with-pan',action='store_true',help='Also replace the two PAN clients on a verified source installation')
     ap.add_argument('--with-catalog',action='store_true',help='Explicit experiment: install both Sony catalog helpers with the matching launcher and UI')
+    ap.add_argument('--with-platform-repair',action='store_true')
     ap.add_argument('--skip-system-backup',action='store_true')
     args=ap.parse_args()
+    if args.with_platform_repair and (args.action!='prepare' or not args.repair_after_lateboot):
+        ap.error('--with-platform-repair requires prepare --repair-after-lateboot')
+    if args.repair_after_lateboot and (args.action!='prepare' or args.with_pan or args.with_catalog or args.after_restore or args.after_interrupted):
+        ap.error('--repair-after-lateboot requires prepare with the existing entry layout only')
     if args.after_restore and (args.action!='prepare' or not args.after_verified or args.after_interrupted):
         ap.error('--after-restore requires prepare --after-verified without --after-interrupted')
     if args.after_interrupted and (args.action!='prepare' or not args.after_verified or args.with_pan):
@@ -855,7 +910,9 @@ def main():
                 args.after_verified.resolve() if args.after_verified else None,with_pan=args.with_pan,
                 interrupted=args.after_interrupted.absolute() if args.after_interrupted else None,
                 with_catalog=args.with_catalog,
-                after_restore=args.after_restore.resolve() if args.after_restore else None)
+                after_restore=args.after_restore.resolve() if args.after_restore else None,
+                repair_after=args.repair_after_lateboot.absolute() if args.repair_after_lateboot else None,
+                with_platform=args.with_platform_repair)
     elif args.action=='resume-staged':
         resume_staged(d,work)
     elif args.action in ('apply','rollback'):

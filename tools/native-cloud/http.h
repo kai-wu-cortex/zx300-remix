@@ -20,6 +20,9 @@ static void native_reply(int fd,int code,const char*type,const void*data,size_t 
 #include "sony_match.h"
 #if defined(ZX_SONY_KEYS_RELEASED) && defined(ZX_STOCK_DIRECT)
 #include "sony_release.h"
+#ifdef ZX_SONY_RELEASE_KEYS_H
+#include "sony_release_observer.h"
+#endif
 #endif
 #endif
 #ifdef NETEASE_KEEP_SONGS
@@ -52,6 +55,7 @@ static char *native_status_payload(cJSON *j){
   }
   if(online.step)cJSON_AddBoolToObject(j,"sonyDraining",true);
  }
+ if(!so_json(&online_diagnostic,now(),j)){cJSON_Delete(j);return NULL;}
 #endif
 #ifdef ZX_SONY_RELEASE_H
  if(!native.active&&!cJSON_AddBoolToObject(j,"releasePending",sony_exit_wait(now()))){
@@ -76,6 +80,12 @@ static void cloud_accept(int server,pid_t child){
  request[used]=0;char method[8],path[192],version[16];int code=403;char *payload=NULL;
  if(sscanf(request,"%7s %191s %15s",method,path,version)==3&&!strcmp(version,"HTTP/1.1")&&!strncmp(path,cloud_prefix,strlen(cloud_prefix))){
   char*route=path+strlen(cloud_prefix);
+#ifdef ZX_SONY_RELEASE_OBSERVER_H
+  if(!strcmp(method,"GET")&&!strcmp(route,"sony-release-state")){
+   code=400;
+   if(!body_len){payload=sony_release_observer_json(child!=0);code=payload?200:503;}
+  }else
+#endif
   if(!strncmp(route,"apple/",6)){
    code=apple_route(fd,method,route+6,request+body_at,child||access("/tmp/zx300-launch-session",F_OK)==0,&payload);
    if(!code){close(fd);return;}

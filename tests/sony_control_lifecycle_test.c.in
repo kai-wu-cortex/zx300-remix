@@ -1,0 +1,184 @@
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "sony_stream_parent.h"
+#include "cJSON.h"
+#include "sony_online_diagnostics.h"
+typedef long long ssize_t;
+typedef int pid_t;
+#define WNOHANG 1
+#define SIGKILL 9
+#define WIFEXITED(s) (((s)&255)==0)
+#define WEXITSTATUS(s) (((s)>>8)&255)
+#define WIFSIGNALED(s) (((s)&127)!=0)
+#define WTERMSIG(s) ((s)&127)
+#define MSG_DONTWAIT 1
+#define MSG_TRUNC 2
+static int reaped,wait_status,wait_error,closed,killed,writes;
+static ssize_t read_result,recv_result;
+static int read_error,recv_error;
+static uint64_t clock_now;
+static int close(int fd){assert(fd>=0);closed++;return 0;}
+static ssize_t write(int fd,const void *b,size_t n){assert(fd>=0&&n==1&&*(const char *)b=='D');writes++;return 1;}
+static ssize_t read(int fd,void *b,size_t n){(void)b;(void)n;assert(fd>=0);errno=read_error;return read_result;}
+static pid_t waitpid(pid_t p,int *s,int flags){assert(p==99||p==100);assert(flags==WNOHANG);*s=wait_status;errno=wait_error;return reaped;}
+static int kill(pid_t p,int sig){assert((p==99||p==100)&&sig==9);killed++;return 0;}
+static unsigned current_checks,index_starts;
+static bool sp_current(struct sp_parent *p,const struct sp_source *s,const struct sp_selection *v){(void)p;(void)s;(void)v;current_checks++;return false;}
+bool sp_stop(struct sp_parent *,uint64_t);
+@PARENT@
+@STRUCTURES@
+static uint64_t sc_clock(void){return clock_now;}
+@CHANNEL@
+static ssize_t recv(int fd,void *row,size_t len,int flags){(void)row;(void)len;(void)flags;assert(fd==31);errno=recv_error;return recv_result;}
+static bool sc_transition(struct sc_slot *s,struct sp_parent *p,int event,void *owner,bool (*reader)(void *,struct sc_observation *),uint64_t at){(void)s;(void)p;(void)event;(void)owner;(void)reader;(void)at;return false;}
+static bool sc_index(struct sc_control *c,const char *exe,const char *path,uint64_t t){(void)c;(void)exe;(void)path;(void)t;index_starts++;return false;}
+@CONTROLLER@
+static const struct zx_sony_approval grant={42,900,5,82,6,2,7,65000,44,ZX_SONY_FLAC,262149,8192};
+static const char ready[]="ready /tmp/zx-sony-stream-R83dF9/track.flac 262149\n";
+static void reset(void){current_checks=index_starts=0;reaped=0;wait_status=wait_error=closed=killed=writes=0;read_result=-1;read_error=EAGAIN;recv_result=-1;recv_error=EAGAIN;clock_now=1000;}
+static void init(struct sp_parent *p,bool stage){
+ memset(p,0,sizeof(*p));p->pid=99;p->control=20;p->events=21;p->pin=22;p->active=true;p->last=1000;p->issued=900;p->staged=stage;
+ struct zx_sony_approval g=grant;if(stage)g.entry=g.track=g.tracks=g.duration_ms=0;
+ assert((stage?zx_sony_worker_stage:zx_sony_worker_init)(&p->worker,&g,1000));
+}
+static int frame(struct sp_parent *p,uint64_t at,const char *line){
+ struct zx_sony_event e;size_t n=strlen(line);assert(n<sizeof(p->row));memcpy(p->row,line,n);p->used=n;
+ return sp_frame(p,at,NULL,&e);
+}
+static void ready_live(struct sp_parent *p){init(p,false);assert(frame(p,1010,ready)==ZX_SONY_READY);}
+static int finish(struct sp_parent *p,uint64_t at,int status){
+ struct zx_sony_event e;read_result=0;read_error=0;reaped=99;wait_status=status;
+ return sp_step(p,at,NULL,&e);
+}
+static void queue_row(struct sp_parent *p,const char *row){size_t n=strlen(row);assert(n<sizeof(p->row));memcpy(p->row,row,n);p->used=n;}
+static void starting_cancel(void){
+ reset();struct sp_parent p;init(&p,true);struct zx_sony_event e;
+ /* This first assertion is the behavioral red regression on the old code. */
+ assert(sp_stop(&p,1100));assert(p.stop_pending&&!p.failed&&!p.draining&&p.active&&writes==0);
+ assert(!sp_stop(&p,1110)&&p.stop_pending&&writes==0);
+ assert(!sp_bind(&p,NULL,NULL,1111)&&current_checks==0);
+ p.armed=true;assert(!sp_take(&p,NULL,NULL,1112)&&current_checks==0);p.armed=false;
+ queue_row(&p,ready);assert(sp_step(&p,1120,NULL,&e)==SP_WAIT);
+ assert(!p.stop_pending&&p.draining&&!p.failed&&!p.ready&&!p.armed&&writes==1&&!e.path[0]);
+ assert(p.diagnostic.drain_writes==1);
+ assert(!sp_stop(&p,1121)&&writes==1);
+ assert(frame(&p,1130,"draining 0 0\n")==ZX_SONY_DRAINING);
+ assert(frame(&p,1140,"drained\n")==ZX_SONY_AWAIT_EXIT);
+ assert(finish(&p,1150,0)==SP_CLEAN&&p.diagnostic.finish_clean);
+ assert(p.diagnostic.first_reason==SD_DRAIN_DEFERRED);
+ puts("PASS cancel-before-ready defers D exactly once; repeated cancel/bind/take stay revoked");
+}
+static void revoked_catalog(void){
+ reset();struct sc_control c={0};init(&c.pipe,true);assert(!zx_sony_worker_finish(&c.pipe.worker,-1));
+ struct zx_sony_approval g=grant;g.entry=g.track=g.tracks=g.duration_ms=0;
+ assert(zx_sony_worker_catalog(&c.pipe.worker,&g,1000));
+ sc_drain(&c,1100);assert(c.slot.revoked&&c.pipe.stop_pending&&writes==0);
+ queue_row(&c.pipe,"ready /contents/MUSIC/ZXStream-R83dF9/track.flac 262149\n");
+ struct zx_sony_event e;assert(sc_poll(&c,"/unused",1110,NULL,&e)==SP_WAIT);
+ assert(index_starts==0&&writes==1&&c.slot.revoked&&c.pipe.draining&&!c.slot.consumed);
+ assert(!e.path[0]);
+ assert(frame(&c.pipe,1120,"draining 0 0\n")==ZX_SONY_DRAINING);
+ assert(frame(&c.pipe,1130,"drained\n")==ZX_SONY_AWAIT_EXIT);
+ read_result=0;read_error=0;reaped=99;wait_status=0;
+ assert(sc_poll(&c,"/unused",1140,NULL,&e)==SP_CLEAN);
+ assert(c.terminal&&!c.failed&&!c.scanning&&!c.pipe.active&&index_starts==0&&!c.slot.consumed);
+ puts("PASS canceled catalog READY cannot launch indexer or offer/consume grant");
+}
+static void same_tick_ready(void){
+ reset();struct sc_control c={0};init(&c.pipe,true);struct zx_sony_event e;
+ queue_row(&c.pipe,ready);assert(sp_step(&c.pipe,1100,NULL,&e)==ZX_SONY_CANDIDATE);
+ sc_drain(&c,1100);assert(c.slot.revoked&&c.pipe.draining&&!c.pipe.stop_pending&&writes==1);
+ assert(!sp_stop(&c.pipe,1100)&&writes==1&&index_starts==0);
+ assert(frame(&c.pipe,1110,"draining 0 0\n")==ZX_SONY_DRAINING);
+ assert(frame(&c.pipe,1120,"drained\n")==ZX_SONY_AWAIT_EXIT);
+ assert(finish(&c.pipe,1130,0)==SP_CLEAN);
+ puts("PASS valid READY already consumed on same tick drains immediately once");
+}
+static void invalid_expired_or_missing_ready(void){
+ for(int which=0;which<4;which++){
+  reset();struct sp_parent p;init(&p,true);struct zx_sony_event e;assert(sp_stop(&p,1100));
+  if(which==0){
+   queue_row(&p,"ready /tmp/zx-sony-stream-R83dF9/track.flac 9\n");
+   assert(sp_step(&p,1200,NULL,&e)==SP_WAIT&&p.failed);
+  }else if(which==1){
+   queue_row(&p,ready);assert(sp_step(&p,5900,NULL,&e)==SP_WAIT&&p.failed);
+   assert(p.diagnostic.last_reason==SD_GRANT_EXPIRED);
+  }
+  assert(writes==0&&!p.ready&&!p.armed);
+  assert(finish(&p,which==1?5910:1300,which==3?9:0)==SP_FAILED);
+  assert(!p.diagnostic.finish_clean&&writes==0);
+ }
+ puts("PASS invalid/expired READY, EOF without ACK, and child signal remain failures");
+}
+static void normal_drain(void){
+ reset();struct sp_parent p;ready_live(&p);
+ assert(sp_stop(&p,1100)&&writes==1);assert(frame(&p,1120,"draining 0 0\n")==ZX_SONY_DRAINING);
+ assert(frame(&p,1130,"drained\n")==ZX_SONY_AWAIT_EXIT);
+ assert(finish(&p,1140,0)==SP_CLEAN);
+ assert(p.diagnostic.finish_known&&p.diagnostic.finish_clean&&p.diagnostic.eofs==1&&p.diagnostic.frames==3);
+ puts("PASS normal ack + exact-child EOF + exit 0 remains required");
+}
+static void actual_exit(void){
+ reset();struct sp_parent p;ready_live(&p);
+ assert(finish(&p,1200,15<<8)==SP_FAILED);
+ assert(p.diagnostic.exit_kind==SD_EXIT_NORMAL&&p.diagnostic.exit_code==15);
+ assert(p.diagnostic.first_reason==SD_EXIT_NONZERO&&p.diagnostic.last_reason==SD_RELEASE_UNACKNOWLEDGED);
+ reset();ready_live(&p);assert(finish(&p,1200,9)==SP_FAILED);
+ assert(p.diagnostic.exit_kind==SD_EXIT_SIGNALED&&p.diagnostic.exit_code==9);
+ puts("PASS actual nonzero code and signal survive failed release");
+}
+static void eof_and_frame(void){
+ reset();struct sp_parent p;ready_live(&p);memcpy(p.row,"partial",7);p.used=7;
+ assert(finish(&p,1200,0)==SP_FAILED);assert(p.diagnostic.first_reason==SD_TRUNCATED_EOF);
+ reset();ready_live(&p);assert(frame(&p,1100,"bad row\n")==ZX_SONY_INVALID);
+ assert(p.diagnostic.invalid_frames==1&&p.diagnostic.first_reason==SD_INVALID_FRAME&&p.diagnostic.first_phase==6);
+ assert(finish(&p,1200,0)==SP_FAILED);
+ puts("PASS incomplete EOF and invalid protocol frame distinguished");
+}
+static void start_deadline(void){
+ reset();struct sp_parent p;init(&p,true);struct zx_sony_event e;
+ assert(sp_step(&p,5900,NULL,&e)==SP_WAIT);
+ assert(p.diagnostic.first_reason==SD_GRANT_EXPIRED&&p.diagnostic.first_phase==1);
+ assert(p.diagnostic.last_reason==SD_GRANT_EXPIRED&&p.failed&&!p.draining&&writes==0);
+ assert(finish(&p,5910,0)==SP_FAILED);
+ puts("PASS five-second startup lease unchanged and cause retained");
+}
+static void index_exit(void){
+ reset();struct sc_control c={0};c.index_pid=100;c.channel=31;c.scanning=true;
+ reaped=100;wait_status=25<<8;sc_close_index(&c,1200);
+ assert(c.failed&&!c.scanning&&c.index_pid==0);
+ assert(c.diagnostic.exit_kind==SD_EXIT_NORMAL&&c.diagnostic.exit_code==25);
+ reset();memset(&c,0,sizeof(c));c.index_pid=100;c.channel=31;c.scanning=true;
+ reaped=-1;wait_error=ECHILD;sc_close_index(&c,1200);
+ assert(c.failed&&!c.scanning&&c.diagnostic.exit_kind==SD_EXIT_UNREAPED&&c.diagnostic.first_reason==SD_WAITPID);
+ puts("PASS indexer code 25 and unknown reaping remain distinct");
+}
+static void index_eof(void){
+ reset();struct sc_control c={0};c.index_pid=100;c.channel=31;c.scanning=true;
+ recv_result=0;assert(!sc_receive(&c,1200));
+ assert(c.diagnostic.first_reason==SD_INDEX_EOF&&c.diagnostic.eofs==1);
+ reset();memset(&c,0,sizeof(c));c.index_pid=100;c.channel=31;c.scanning=true;
+ recv_result=-1;recv_error=EIO;assert(!sc_receive(&c,1200));
+ assert(c.diagnostic.first_reason==SD_INDEX_RECV&&c.diagnostic.last_errno==EIO);
+ puts("PASS indexer channel EOF versus syscall error");
+}
+static void json_privacy(void){
+ struct so_diagnostic d={.began=1000,.observed_at=1200,.reason=SD_ONLINE_START_FAILED,.terminal=true};
+ sd_note(&d.reader,SD_SOURCE_OPEN,0,0,1200);
+ cJSON *j=cJSON_CreateObject();assert(j&&so_json(&d,1300,j));
+ cJSON *v=cJSON_GetObjectItemCaseSensitive(j,"sonyOnlineDiagnostics");assert(v);
+ assert(!cJSON_GetObjectItemCaseSensitive(v,"terminalResult"));
+ cJSON *r=cJSON_GetObjectItemCaseSensitive(v,"reader");assert(r);
+ assert(!cJSON_GetObjectItemCaseSensitive(r,"exitCode"));
+ char *str=cJSON_PrintUnformatted(j);assert(str);
+ for(const char **s=(const char *[]){"uri","path","token","song","ticket","pid",NULL};*s;s++)assert(!strstr(str,*s));
+ free(str);cJSON_Delete(j);
+ uint32_t count=UINT32_MAX;sd_inc(&count);assert(count==UINT32_MAX);
+ puts("PASS start failure never fabricates CLEAN or exit code; privacy/counter bounds");
+}
+int main(void){starting_cancel();revoked_catalog();same_tick_ready();invalid_expired_or_missing_ready();normal_drain();actual_exit();eof_and_frame();start_deadline();index_exit();index_eof();json_privacy();return 0;}

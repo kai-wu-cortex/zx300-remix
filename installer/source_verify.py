@@ -23,7 +23,9 @@ CATALOG_HELPERS = tuple(BASE + 'network/' + name for name in
                         ('sony-stream-catalog-reader', 'sony-catalog-indexer'))
 # Explicit experiment only. Keep old archive indices and generated scripts intact.
 ENTRY_CATALOG_PATHS = ENTRY_PATHS[:-2] + CATALOG_HELPERS + ENTRY_PATHS[-2:]
-LAYOUTS = (PATHS, PAN_PATHS, ENTRY_PATHS, ENTRY_PAN_PATHS, ENTRY_CATALOG_PATHS)
+PLATFORM='system/vendor/sony/plugins/platforms/libqeglfs.so'
+PLATFORM_PATHS=ENTRY_PATHS[:-2]+(PLATFORM,)+ENTRY_PATHS[-2:]
+LAYOUTS = (PATHS, PAN_PATHS, ENTRY_PATHS, ENTRY_PAN_PATHS, ENTRY_CATALOG_PATHS, PLATFORM_PATHS)
 
 
 def row_paths(rows):
@@ -55,7 +57,7 @@ def absent_backup(ident, index, path):
     return ('ZXS-ABSENT1\n%s\n%d\n%s\n' % (ident, index, path)).encode('ascii')
 
 
-def generate(ident, commit, previous, paths, boot_before, challenge, sources=(), *, restores=()):
+def generate(ident, commit, previous, paths, boot_before, challenge, sources=(), *, restores=(), platform=None):
     """Return ASCII shell code. The predecessor must be verified before use."""
     _hex(ident, 16)
     _hex(commit, 40)
@@ -73,10 +75,19 @@ def generate(ident, commit, previous, paths, boot_before, challenge, sources=(),
     from portable_upgrade import verify_previous
     previous = verify_previous(previous)
     prior = previous['prior']
+    import source_platform as platform_api
+    import source_retained as retained_api
+    import source_upgrade as upgrade_api
+    interfaces=platform_api.inherited(upgrade_api,previous,sources)
+    if platform is not None:
+        platform_api.descriptor(upgrade_api,previous,platform)
+        if interfaces or paths!=PLATFORM_PATHS or platform["id"]!=ident or platform["source_commit"]!=commit:
+            raise ValueError("Unexpected current platform transition")
+    elif paths==PLATFORM_PATHS:raise ValueError("Missing current platform transition")
     profile = previous['profile']
     if (previous['version'] != '1.3.0' or prior['id'] == ident or
             prior['nonce'] == challenge or
-            not (set(paths) - set(CATALOG_HELPERS)) <= previous['files'].keys()):
+            not (set(paths) - set(CATALOG_HELPERS) - ({PLATFORM} if platform else set())) <= previous['files'].keys()):
         raise ValueError('Expected a distinct upgrade from portable 1.3')
     old = prior['id']
     boot = profile['normal']['/emmc@bootimg']
@@ -97,6 +108,8 @@ def generate(ident, commit, previous, paths, boot_before, challenge, sources=(),
     # but always check each transaction's original backup numbering.
     before = {path: previous['files'][path]['sha256']
               for path in (*ENTRY_PAN_PATHS, *CATALOG_HELPERS) if path in previous['files']}
+    if interfaces or platform:
+        before[PLATFORM]=(interfaces[0] if interfaces else platform)["before"]["sha256"]
     missing_backups = []
     seen = {ident, old}
     for link in sources:
@@ -124,7 +137,7 @@ def generate(ident, commit, previous, paths, boot_before, challenge, sources=(),
             else:
                 proofs[tx + '/backup/%d' % index] = before[path]
             before[path] = _hex(row['after'])
-    additions = []
+    additions = [PLATFORM] if platform else []
     for index, path in enumerate(paths):
         if path in before:
             proofs['$TX/backup/%d' % index] = before[path]
@@ -146,7 +159,26 @@ def generate(ident, commit, previous, paths, boot_before, challenge, sources=(),
         source_reconcile.linked(dict(id=ident,sources=list(sources),restores=list(restores)))
         values['PROOFS'] += '\n'+'\n'.join(source_reconcile.checks(restores))
     script = _SCRIPT
-    if paths == ENTRY_CATALOG_PATHS or missing_backups:
+    if interfaces or platform:
+        view=platform_api.normal(upgrade_api,previous,sources)
+        if platform:view["/"+PLATFORM]=platform["after"]["sha256"]
+        values["PROOFS"] += "\n"+"\n".join(upgrade_api.hash_guard(path,digest) for path,digest in sorted(view.items()))
+        effective=platform or interfaces[-1]
+        # Runtime inode identity is unknown at build time, so validate
+        # the fixed witness and both real pairs before the normal receipt.
+        if platform:
+            values["PROOFS"] += "\n"+retained_api.verifier_definitions(ident,effective)+"\nri_after"
+        else:
+            for link in sources:
+                if link.get("platform_transition"):
+                    values["PROOFS"] += "\n"+retained_api.committed_guard(upgrade_api,link["platform_transition"],link["id"],link["rows"],link["pending"],link["platform_inodes"])
+        values["PROOFS"] += "\n# PLATFORM-TRANSITION "+upgrade_api.sha(upgrade_api.canonical(effective))
+        for link in sources:
+            if link.get("platform_transition"):
+                backup="/"+BASE+"source-"+link["id"]+"/backup/"+str(len(link["rows"])-3)
+                values["PROOFS"] += "\n"+platform_api.stat_guard(upgrade_api,backup,link["platform_transition"]["before"])
+        if platform:values["PROOFS"] += "\n"+platform_api.stat_guard(upgrade_api,"/"+BASE+"source-"+ident+"/backup/"+str(len(paths)-3),platform["before"])
+    if paths == ENTRY_CATALOG_PATHS or missing_backups or platform:
         values['PROOFS'] += ''.join('\ntest ! -e "%s" && test ! -L "%s"' % (p,p)
                                     for p in missing_backups)
         values['ADDITIONS'] = '\n'.join('    added["/%s"]=1' % path for path in additions)

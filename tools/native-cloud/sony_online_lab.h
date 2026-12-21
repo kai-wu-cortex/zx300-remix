@@ -5,6 +5,7 @@
 #define ZX_SONY_ONLINE_LAB_H
 #include "sony_catalog_controller.h"
 #include "sony_online_clock.h"
+#include "sony_online_diagnostics.h"
 #include "sony_reader_identity.h"
 #include "sony_stream_probe.h"
 #include <sys/statfs.h>
@@ -21,6 +22,17 @@ static struct {
     int jack;
     bool balanced,stopping,quarantine,offline,fixed;
 } online;
+static struct so_diagnostic online_diagnostic;
+static void online_diagnostic_capture(uint32_t result,bool terminal){
+    online_diagnostic.reader=online.control.pipe.diagnostic;
+    online_diagnostic.indexer=online.control.diagnostic;
+    online_diagnostic.observed_at=now();
+    online_diagnostic.stopping=online.stopping;
+    online_diagnostic.stop_pending=online.control.pipe.stop_pending;
+    online_diagnostic.quarantined=online.quarantine;
+    if(result==SP_CLEAN||result==SP_FAILED)online_diagnostic.result=result;
+    if(terminal)online_diagnostic.terminal=true;
+}
 /* Reservation lifetime includes drain and quarantine. stopping revokes new
  * grants, but Sony may still hold a reader fd and the indexer may be exiting.
  * Keep ticking and reject replacement playback until CLEAN clears began;
@@ -154,6 +166,8 @@ static bool online_begin(int progress){
     strcpy(online.id,id);strcpy(online.path,native.stream_path);
     if(!fixed)native_line(native.stream.out,online.announcement,sizeof(online.announcement));
     online.began=now();
+    memset(&online_diagnostic,0,sizeof(online_diagnostic));
+    online_diagnostic.began=online.began;online_diagnostic.observed_at=online.began;
     native.announced=true;
     return true; /* The key loop releases its grab on this tick. */
 }
@@ -161,18 +175,20 @@ static bool online_launch(uint64_t t){
     struct sony_feed feed;
     if(online.fixed){
         int fd=online_final_fd();
-        if(fd<0)return false;
+        if(fd<0){online_diagnostic.reason=SD_ONLINE_SOURCE;return false;}
         bool opened=sony_feed_fixed(&feed,fd,native.total);
         close(fd);
-        if(!opened)return false;
-    }else if(!sony_feed_open(&feed,online.path,native.total))return false;
+        if(!opened){online_diagnostic.reason=SD_ONLINE_SOURCE;return false;}
+    }else if(!sony_feed_open(&feed,online.path,native.total)){
+        online_diagnostic.reason=SD_ONLINE_SOURCE;return false;
+    }
     struct stat file;
     unsigned char magic[4];
     unsigned codec=sony_feed_header(&feed,0,magic,4)&&!memcmp(magic,"fLaC",4)?ZX_SONY_FLAC:ZX_SONY_MP3;
     uint32_t start=sp_audio_start(&feed,codec);
     uint32_t duration=start==UINT32_MAX?0:sp_track_duration(&feed,codec,online.duration);
     bool ok=duration&&!fstat(feed.fd,&file)&&file.st_ino;
-    if(!ok){sony_feed_close(&feed);return false;}
+    if(!ok){online_diagnostic.reason=SD_ONLINE_HEADER;sony_feed_close(&feed);return false;}
     online.duration=duration;
     if(!++native.sony_sequence)native.sony_sequence++;
     struct sc_control *c=&online.control;
@@ -185,7 +201,7 @@ static bool online_launch(uint64_t t){
         ok=sp_catalog_file(&c->pipe,SC_READER,&s,&c->current.view,t,feed.fd);
     }else ok=sp_catalog(&c->pipe,SC_READER,&s,&c->current.view,t);
     sony_feed_close(&feed);
-    if(!ok)return false;
+    if(!ok){online_diagnostic.reason=SD_ONLINE_START_FAILED;return false;}
     c->pipe.attribute=online_reader;
     c->current.source=s;
     c->current.source.grant.duration_ms=online.duration;
@@ -194,6 +210,7 @@ static bool online_launch(uint64_t t){
 static bool online_cancel(void){
     if(!online_busy())return false;
     online.step=0;
+    if(!online_diagnostic.reason)online_diagnostic.reason=SD_ONLINE_CANCEL;
     online.stopping=true;
     if(online.control.pipe.active)sc_drain(&online.control,now());
     return true;
@@ -217,6 +234,7 @@ static bool online_request_step(const char *body,size_t size){
 }
 static void online_end(bool failed){
     if(failed)online.quarantine=true;
+    online_diagnostic_capture(0,true);
     if(online.quarantine){
         online.step=0;
         native.waiting=false;native.decoder_error=true;
@@ -270,12 +288,16 @@ static void online_tick(void){
     }
     if(!online.stopping&&c->pipe.finalized&&progress!=1)online_cancel();
     if(!c->pipe.active&&!c->terminal){
-        if(online.stopping||t-online.began>2000){online_end(false);return;}
+        if(online.stopping||t-online.began>2000){
+            if(!online.stopping)online_diagnostic.reason=SD_ONLINE_IDLE_EXPIRED;
+            online_end(false);return;
+        }
         if(native.stream.pid&&(progress==1||native.received==native.total))return;
         if(!online_released()){online.idle=0;return;}
         if(!online.idle){online.idle=t;return;}
         if(t-online.idle<150)return;
         if(!online_launch(t))online_end(false);
+        else online_diagnostic_capture(SP_WAIT,false);
         return;
     }
     if(!online.stopping&&!c->slot.consumed&&(!online_released()||
@@ -291,6 +313,7 @@ static void online_tick(void){
         uint64_t at=now();
         bool valid=!online.stopping&&sc_clock_observe(&online.clock,&c->slot,at,&clock);
         int r=sc_poll(c,SC_INDEXER,at,valid?&clock:NULL,&e);
+        online_diagnostic_capture(r,false);
         sc_clock_event(&online.clock,&c->slot,now(),r,&e);
         if(r==SP_WAIT)break;
         if(r==SP_CLEAN&&online.step){

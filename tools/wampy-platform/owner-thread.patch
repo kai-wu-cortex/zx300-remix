@@ -1,0 +1,673 @@
+--- a/server/armv5-unknown-linux-gnueabihf/wampy.cpp
++++ b/server/armv5-unknown-linux-gnueabihf/wampy.cpp
+@@ -3,8 +3,8 @@
+ 
+ #if SECOND_PASS == 1
+ 
+-#include "/Version.h"
+-#include <future>
++#include "Version.h"
++#include "OwnerThreadStart.h"
+ 
+ // clang-format off
+ #include "server.moc"
+@@ -13,13 +13,12 @@
+ void Start() {
+     DLOG("ver %s\n", SOFTWARE_VERSION);
+ 
+-    auto exec = []() {
+-        auto server = new WampyServer();
++    static std::atomic<bool> scheduled(false);
++    QObject *app = QCoreApplication::instance();
++    queueOwnerStart(app, scheduled, [app]() {
++        auto server = new WampyServer(app);
+         server->Serve();
+-    };
+-
+-    std::thread t(exec);
+-    t.detach();
++    });
+ }
+ 
+ #else
+--- a/server/armv5-unknown-linux-gnueabihf/server.cpp
++++ b/server/armv5-unknown-linux-gnueabihf/server.cpp
+@@ -6,22 +6,29 @@
+ #include <QThread>
+ #include <QtNetwork/QLocalSocket>
+ #include <stdio.h>
+-#include <thread>
++#include <QCoreApplication>
+ 
+ #include "command.pb.h"
+ 
+ WampyServer::~WampyServer() {}
+ 
+-WampyServer::WampyServer(QObject *parent) {}
++WampyServer::WampyServer(QObject *parent) : QObject(parent), initializationRetry(this) {
++    initializationRetry.setSingleShot(true);
++    QObject::connect(&initializationRetry, SIGNAL(timeout()), this, SLOT(Serve()), Qt::QueuedConnection);
++}
+ 
+ void WampyServer::newConnection() {
+     //    DLOG("new connection\n");
+     auto localSocket = server.nextPendingConnection();
++    if (!localSocket) return;
++    QObject::connect(localSocket, SIGNAL(disconnected()), localSocket, SLOT(deleteLater()), Qt::UniqueConnection);
+     QObject::connect(localSocket, SIGNAL(readyRead()), this, SLOT(read()), Qt::UniqueConnection);
++    if (localSocket->state() == QLocalSocket::UnconnectedState) localSocket->deleteLater();
+ }
+ 
+ void WampyServer::read() {
+-    QLocalSocket *senderSocket = (QLocalSocket *)sender();
++    QLocalSocket *senderSocket = qobject_cast<QLocalSocket *>(sender());
++    if (!senderSocket) return;
+     auto bytes = senderSocket->readAll();
+     //    DLOG("received %d bytes\n", bytes.count());
+     auto data = handle(bytes);
+@@ -36,17 +43,19 @@
+ }
+ 
+ void WampyServer::Serve() {
+-    std::this_thread::sleep_for(std::chrono::milliseconds(10 * 1000));
+-    DLOG("serving\n");
+-
+-    while (!controller.Ready()) {
+-        if (controller.Initialize() != 0) {
+-            DLOG("initialize failed\n");
+-        }
++    // A queued retry only waits for real Sony objects; it is not a race delay.
++    QCoreApplication *app = QCoreApplication::instance();
++    if (!app || QThread::currentThread() != app->thread() ||
++        QThread::currentThread() != thread()) return;
++    if (server.isListening()) return;
++    if (!controller.Ready() && controller.Initialize() != 0) {
++        if (++initializationAttempts < 240) initializationRetry.start(250);
++        else DLOG("owner-thread initialization did not become ready\n");
++        return;
+     }
+-
+-    auto t = controller.provider.thread();
+-    this->moveToThread(t);
++    if (!controller.Ready() || controller.provider.thread() != thread()) return;
++    initializationRetry.stop();
++    DLOG("serving on owner thread\n");
+ 
+     QFile sockFile(WAMPY_SOCKET);
+     if (sockFile.exists()) {
+@@ -54,7 +63,6 @@
+     }
+ 
+     server.listen(WAMPY_SOCKET);
+-    server.moveToThread(controller.provider.thread());
+     QObject::connect(&server, SIGNAL(newConnection()), this, SLOT(newConnection()), Qt::QueuedConnection);
+ 
+     DLOG("listening: %d, %p %p\n", server.isListening(), controller.provider.thread(), server.thread());
+--- a/server/armv5-unknown-linux-gnueabihf/server.moc
++++ b/server/armv5-unknown-linux-gnueabihf/server.moc
+@@ -10,9 +10,9 @@
+ 
+     ~WampyServer();
+ 
++  public slots:
++
+     void Serve();
+-
+-  public slots:
+ 
+     void newConnection();
+ 
+@@ -21,6 +21,9 @@
+     void respond(QLocalSocket *socket, QByteArray data);
+ 
+   private:
++    QTimer initializationRetry;
++    unsigned int initializationAttempts = 0;
++
+     Controller controller{};
+ 
+     QLocalServer server{};
+--- a/server/armv5-unknown-linux-gnueabihf/Controller.cpp
++++ b/server/armv5-unknown-linux-gnueabihf/Controller.cpp
+@@ -1,10 +1,14 @@
+ #include "Controller.moc"
+ #include "moc_Controller.cpp"
+ 
+-#include "../qt/qtbase/src/corelib/kernel/qobject_p.h"
++#include <QtCore/private/qobject_p.h>
+ #include "command.pb.h"
+ #include "helpers.h"
+ #include <QVector>
++#include <QCoreApplication>
++#include <QThread>
++#include <QDateTime>
++#include <QDir>
+ 
+ // main screen with icons is `gridArea -> MusicPlayerTop`, 93, qrc:/sid_0901_library/Contents.qml
+ 
+@@ -158,6 +162,9 @@
+ }
+ 
+ int Controller::Initialize() {
++    QCoreApplication *app = QCoreApplication::instance();
++    if (!app || QThread::currentThread() != app->thread() ||
++        QThread::currentThread() != thread()) return -1;
+     if (initialized) {
+         return 0;
+     }
+@@ -186,9 +193,12 @@
+ 
+     auto swipeItem = qvariant_cast<QQuickItem *>(res);
+ 
++    if (!swipeItem || swipeItem->thread() != QThread::currentThread()) return -1;
++    auto first = swipeItem->childItems();
++    if (first.isEmpty() || first[0]->childItems().isEmpty()) return -1;
+     FrameWork = swipeItem->parent();
+ 
+-    auto gridArea = swipeItem->childItems()[0]->childItems()[0];
++    auto gridArea = first[0]->childItems()[0];
+     int s = gridArea->childItems().size();
+     DLOG("looking for DAC and MusicPlayerModel\n");
+     for (int i = 0; i < s; i++) {
+@@ -232,6 +242,11 @@
+         }
+     }
+ 
++    // Discovery may precede Sony's Loader completion. No partial hook setup.
++    if (!MusicPlayerModel || MusicPlayerModel->thread() != QThread::currentThread()) return -1;
++    // Direct model signals can fire while later QML discovery evaluates.
++    // Publish valid shared state before connecting any Provider slot.
++    if (!provider.Start()) return -1;
+     if (MusicPlayerModel != nullptr) {
+         getFromModelManager();
+         connectFromModelManager();
+@@ -239,14 +254,14 @@
+         getMusicWindow();
+         initBasicPlayerControls();
+         getAudioSourceMgr();
++        initNavBar();
+         connectVolumeSlot();
+     }
+ 
+-    if (AudioSourceMgr == nullptr) {
+-        bpcTimer = new QTimer();
++    if (!MusicWindow || !BasicPlayerControls || !AudioSourceMgr || !NavBar) {
++        bpcTimer = new QTimer(this);
+         bpcTimer->setInterval(1000);
+-        QObject::connect(bpcTimer, SIGNAL(timeout()), this, SLOT(WaitForAudioSource()), Qt::DirectConnection);
+-        bpcTimer->moveToThread(MusicPlayerModel->thread());
++        QObject::connect(bpcTimer, SIGNAL(timeout()), this, SLOT(WaitForAudioSource()), Qt::AutoConnection);
+         bpcTimer->start();
+         DLOG("started timer\n");
+     }
+@@ -262,8 +277,6 @@
+ 
+     initialized = true;
+ 
+-    provider.Start();
+-
+     if (DACViewModel != nullptr) {
+         provider.FromDAC(DACViewModel); // first volume pull
+     } else {
+@@ -281,10 +294,13 @@
+ }
+ 
+ void Controller::WaitForAudioSource() {
++    // Revisit the lazy QML window before looking for its dependent controls.
++    // Do not rerun Initialize or its volume/feature setup after Ready().
++    getMusicWindow();
+     initBasicPlayerControls();
+     getAudioSourceMgr();
+     initNavBar();
+-    if (AudioSourceMgr != nullptr && NavBar != nullptr) {
++    if (MusicWindow && BasicPlayerControls && AudioSourceMgr && NavBar) {
+         bpcTimer->stop();
+         DLOG("stopped timer\n");
+     }
+@@ -309,6 +325,7 @@
+         return;
+     }
+     auto swipeItem = qvariant_cast<QQuickItem *>(res);
++    if (!swipeItem) return;
+ 
+     for (int i = 0; i < swipeItem->childItems().size(); i++) {
+         auto loader = swipeItem->childItems().at(i);
+@@ -321,7 +338,7 @@
+     }
+ 
+     if (MusicWindow != nullptr) {
+-        auto h = QObject::connect(MusicWindow, SIGNAL(destroyed()), this, SLOT(StopRunning()), Qt::DirectConnection);
++        auto h = QObject::connect(MusicWindow, SIGNAL(destroyed()), this, SLOT(StopRunning()), Qt::AutoConnection);
+         if (!bool(h)) {
+             DLOG("connect failed\n");
+         }
+@@ -501,7 +518,7 @@
+         }
+ 
+         Pause(c);
+-        seekAfterPause = QObject::connect(player, SIGNAL(playingChanged()), this, SLOT(SeekToZero()), Qt::DirectConnection);
++        seekAfterPause = QObject::connect(player, SIGNAL(playingChanged()), this, SLOT(SeekToZero()), Qt::AutoConnection);
+         if (!seekAfterPause) {
+             DLOG("connection failed\n");
+             return;
+@@ -577,7 +594,9 @@
+ 
+     auto pun = rs.at(0); // proxyUpdateNotifier
+ 
++    if (!pun) return;
+     auto ModelManager = pun->parent();
++    if (!ModelManager) return;
+     DLOG("ModelManager children: %d\n", ModelManager->children().size());
+ 
+     for (const auto &kid : ModelManager->children()) {
+@@ -708,19 +727,18 @@
+     DLOG("\n");
+     QMetaObject::Connection h;
+     if (MusicPlayerModel != nullptr) {
+-        h = QObject::connect(MusicPlayerModel, SIGNAL(modifyEntryId()), &provider, SLOT(UpdateEntryID()), Qt::DirectConnection);
++        h = QObject::connect(MusicPlayerModel, SIGNAL(modifyEntryId()), &provider, SLOT(UpdateEntryID()), Qt::AutoConnection);
+         if (!(bool)h) {
+             DLOG("failed to connect modifyEntryId\n");
+         }
+ 
+-        h = QObject::connect(MusicPlayerModel, SIGNAL(playingChanged()), &provider, SLOT(UpdateElapsed()), Qt::DirectConnection);
++        h = QObject::connect(MusicPlayerModel, SIGNAL(playingChanged()), &provider, SLOT(UpdateElapsed()), Qt::AutoConnection);
+         if (!(bool)h) {
+             DLOG("failed to connect playingChanged (currently_playing_time)\n");
+         }
+ 
+         DLOG("connected music player model\n");
+ 
+-        provider.moveToThread(MusicPlayerModel->thread());
+ 
+         provider.UpdateEntryID();
+     }
+@@ -768,7 +786,9 @@
+ 
+     if (!QMetaObject::invokeMethod(VptViewModel, "VptModeNameChanged", Qt::DirectConnection, Q_ARG(int, p))) {
+         DLOG("invoke failed\n");
+-    }
++        return -1;
++    }
++    return 0;
+ }
+ 
+ void Controller::SetVPTPreset(Command::Command *c) {
+@@ -841,7 +861,9 @@
+ 
+     if (!QMetaObject::invokeMethod(DcPhaseLinearizerModel, "DcPhaseLinearizerTypeNameChanged", Qt::DirectConnection, Q_ARG(int, p))) {
+         DLOG("invoke failed\n");
+-    }
++        return -1;
++    }
++    return 0;
+ }
+ 
+ void Controller::SetDCPhasePreset(Command::Command *c) {
+@@ -1098,6 +1120,7 @@
+ 
+     QQuickItem *bpcQ = nullptr;
+     auto mq = qobject_cast<QQuickItem *>(MusicWindow);
++    if (!mq) return;
+     for (auto v : mq->childItems()) {
+         if (QString(v->metaObject()->className()).startsWith("BasicPlayerControls_QMLTYPE_")) {
+             bpcQ = v;
+@@ -1139,7 +1162,7 @@
+         return;
+     }
+ 
+-    auto h = QObject::connect(BasicPlayerControls, SIGNAL(updated()), &provider, SLOT(UpdateBasicControls()), Qt::DirectConnection);
++    auto h = QObject::connect(BasicPlayerControls, SIGNAL(updated()), &provider, SLOT(UpdateBasicControls()), Qt::AutoConnection);
+     if (!(bool)h) {
+         DLOG("failed to connect updated\n");
+     }
+@@ -1156,13 +1179,16 @@
+         DLOG("no dac\n");
+     }
+ 
+-    auto h = QObject::connect(DAC, SIGNAL(volumeChanged()), &provider, SLOT(VolumeSlot()), Qt::DirectConnection);
++    auto h = QObject::connect(DAC, SIGNAL(volumeChanged()), &provider, SLOT(VolumeSlot()), Qt::AutoConnection);
+     DLOG("dac connected: %d\n", (bool)h);
+     //    provider.moveToThread(DAC->thread());
+ }
+ 
+ void Controller::getAudioSourceMgr() {
+     DLOG("\n");
++    // A later NavigationBar discovery can keep the existing timer running.
++    // Do not add another play-state connection to an already-bound source.
++    if (AudioSourceMgr != nullptr) return;
+     if (BasicPlayerControls == nullptr) {
+         DLOG("no basic player controls\n");
+         return;
+@@ -1330,7 +1356,7 @@
+     if ((bool)updateTitleWithArtistBigCover == false) {
+         // this might fail on single track repeat
+         updateTitleWithArtistBigCover =
+-            QObject::connect(MusicPlayer, SIGNAL(meta_dataChanged()), this, SLOT(UpdateTitleWithArtist()), Qt::DirectConnection);
++            QObject::connect(MusicPlayer, SIGNAL(meta_dataChanged()), this, SLOT(UpdateTitleWithArtist()), Qt::AutoConnection);
+         if ((bool)updateTitleWithArtistBigCover == false) {
+             DLOG("connection failed\n");
+         }
+@@ -1472,7 +1498,7 @@
+ 
+     timer->setInterval(1000 * CLOCK_UPDATE_INTERVAL_SECONDS);
+     if ((bool)timeInHeader == false) {
+-        timeInHeader = QObject::connect(timer, SIGNAL(timeout()), this, SLOT(UpdateTime()), Qt::DirectConnection);
++        timeInHeader = QObject::connect(timer, SIGNAL(timeout()), this, SLOT(UpdateTime()), Qt::AutoConnection);
+         if ((bool)timeInHeader == false) {
+             DLOG("failed to connect\n");
+             return;
+--- a/server/armv5-unknown-linux-gnueabihf/Controller.moc
++++ b/server/armv5-unknown-linux-gnueabihf/Controller.moc
+@@ -2,6 +2,7 @@
+ #include <QQmlContext>
+ #include <QQuickItem>
+ #include <QWindow>
++#include <QPointer>
+ 
+ #include "Provider.moc"
+ #include "QTimer"
+@@ -69,33 +70,33 @@
+     int setVinylMode(int);
+     void initializeVolumeValue();
+ 
+-    QWindow *window = nullptr;
+-    QQmlContext *context = nullptr;
+-    QObject *FrameWork = nullptr;
+-    QObject *DAC = nullptr;
+-    QObject *MSCViewModel = nullptr;           // dmpapp::MSCViewModel
+-    QObject *MusicPlayer = nullptr;            // MusicPlayerDefault_QMLTYPE_
+-    QObject *MusicWindow = nullptr;            // PlayerWindow_QMLTYPE_
+-    QObject *BasicPlayerControls = nullptr;    // dmpapp::BasicPlayerControls
+-    QObject *NavBar = nullptr;                 // dmpapp::NavigationBarForSettings
+-    QObject *DACViewModel = nullptr;           // dmpapp::DACViewModel
+-    QObject *MusicPlayerModel = nullptr;       // dmpapp::MusicPlayerDefaultViewModel
+-    QObject *SettingTopViewModel = nullptr;    // dmpapp::SettingTopViewModel
+-    QObject *EqualizerViewModel = nullptr;     // dmpapp::EqualizerViewModel
+-    QObject *VptViewModel = nullptr;           // dmpapp::VptViewModel
+-    QObject *DseeAiViewModel = nullptr;        // dmpapp::DseeAiViewModel, no mode change, nw-a50
+-    QObject *DcPhaseLinearizerModel = nullptr; // dmpapp::DcPhaseLinearizerViewModel
+-    QObject *VinylProcessorModel = nullptr;    // dmpapp::VinylProcessorViewModel
+-    QObject *AudioSourceMgr = nullptr;         // dmpapp::AudioSourceMgr
+-    QObject *ToneControlViewModel = nullptr;   // dmpapp::ToneControlViewModel
+-    QObject *DseeHxViewModel = nullptr;        // dmpapp::DseeHxViewModel, this one allows changing mode, wm1a/z+?
+-    QObject *AudioAnalyzer = nullptr;          // dmpapp::AudioAnalyzer
++    QPointer<QWindow> window;
++    QPointer<QQmlContext> context;
++    QPointer<QObject> FrameWork;
++    QPointer<QObject> DAC;
++    QPointer<QObject> MSCViewModel;           // dmpapp::MSCViewModel
++    QPointer<QObject> MusicPlayer;            // MusicPlayerDefault_QMLTYPE_
++    QPointer<QObject> MusicWindow;            // PlayerWindow_QMLTYPE_
++    QPointer<QObject> BasicPlayerControls;    // dmpapp::BasicPlayerControls
++    QPointer<QObject> NavBar;                 // dmpapp::NavigationBarForSettings
++    QPointer<QObject> DACViewModel;           // dmpapp::DACViewModel
++    QPointer<QObject> MusicPlayerModel;       // dmpapp::MusicPlayerDefaultViewModel
++    QPointer<QObject> SettingTopViewModel;    // dmpapp::SettingTopViewModel
++    QPointer<QObject> EqualizerViewModel;     // dmpapp::EqualizerViewModel
++    QPointer<QObject> VptViewModel;           // dmpapp::VptViewModel
++    QPointer<QObject> DseeAiViewModel;        // dmpapp::DseeAiViewModel, no mode change, nw-a50
++    QPointer<QObject> DcPhaseLinearizerModel; // dmpapp::DcPhaseLinearizerViewModel
++    QPointer<QObject> VinylProcessorModel;    // dmpapp::VinylProcessorViewModel
++    QPointer<QObject> AudioSourceMgr;         // dmpapp::AudioSourceMgr
++    QPointer<QObject> ToneControlViewModel;   // dmpapp::ToneControlViewModel
++    QPointer<QObject> DseeHxViewModel;        // dmpapp::DseeHxViewModel, this one allows changing mode, wm1a/z+?
++    QPointer<QObject> AudioAnalyzer;          // dmpapp::AudioAnalyzer
+     QTimer *bpcTimer = nullptr;
+     QTimer *aaTimer = nullptr;
+ 
+-    QObject *MusicPlayerDigitalLevelMeterModel = nullptr; // dmpapp::MusicPlayerDigitalLevelMeterViewModel
+-    QObject *MusicPlayerLevelMeterModel = nullptr;        // dmpapp::MusicPlayerLevelMeterViewModel
+-    QObject *MusicPlayerSpectrumModel = nullptr;          // dmpapp::MusicPlayerSpectrumViewModel
++    QPointer<QObject> MusicPlayerDigitalLevelMeterModel; // dmpapp::MusicPlayerDigitalLevelMeterViewModel
++    QPointer<QObject> MusicPlayerLevelMeterModel;        // dmpapp::MusicPlayerLevelMeterViewModel
++    QPointer<QObject> MusicPlayerSpectrumModel;          // dmpapp::MusicPlayerSpectrumViewModel
+ 
+     QMetaObject::Connection transitionToDetailsPopup{};      // screen transition happened (want only player screen)
+     QMetaObject::Connection popupParentChildrenChanged{};    // popup added/removed
+@@ -105,7 +106,7 @@
+     QList<QMetaObject::Connection> popupReadyConnections{};  // list of popup "ready" signal connections
+     QMetaObject::Connection timeInHeader{};                  // updates time in header on timer
+ 
+-    QQuickItem *volumeValueInHeader = nullptr;
++    QPointer<QQuickItem> volumeValueInHeader;
+     QTimer *timer = nullptr;
+     QString regularTitle{}; // title without artist, used to restore title on disabling huge cover
+ 
+--- a/server/armv5-unknown-linux-gnueabihf/helpers.cpp
++++ b/server/armv5-unknown-linux-gnueabihf/helpers.cpp
+@@ -1,6 +1,11 @@
+ #include "helpers.h"
++#include <QThread>
++#include <QQmlEngine>
++#include <QQmlContext>
+ 
+ QWindow *getWindow() {
++    QCoreApplication *app = QCoreApplication::instance();
++    if (!app || QThread::currentThread() != app->thread()) return nullptr;
+     QWindowList wl = QGuiApplication::allWindows();
+     if (wl.length() == 0) {
+         DLOG("no windows\n");
+@@ -76,17 +81,20 @@
+ }
+ 
+ QVariant jsExpr(const char *text, QQmlContext *context, QObject *window) {
+-    if (context == nullptr) {
+-        DLOG("tried to execute %s, but context is null\n", text);
++    if (!context || !window ||
++        QThread::currentThread() != context->thread() ||
++        QThread::currentThread() != window->thread()) {
++        DLOG("QML evaluation rejected: unavailable owner context\n");
+         return {};
+     }
++    QQmlEngine *engine = context->engine();
++    if (!engine || QThread::currentThread() != engine->thread()) return {};
+ 
+-    auto expr = new QQmlExpression(context, window, text);
++    QQmlExpression expr(context, window, text);
++    auto res = expr.evaluate();
+ 
+-    auto res = expr->evaluate();
+-
+-    if (expr->hasError()) {
+-        DLOG("err: %s\n", qPrintable(expr->error().toString()));
++    if (expr.hasError()) {
++        DLOG("err: %s\n", qPrintable(expr.error().toString()));
+         return {}; // invalid
+     }
+ 
+--- a/server/armv5-unknown-linux-gnueabihf/helpers.h
++++ b/server/armv5-unknown-linux-gnueabihf/helpers.h
+@@ -11,12 +11,11 @@
+ 
+ #if SECOND_PASS == 1
+ 
+-#include <QApplication>
+ #include <QJSValue>
+ #include <QQmlExpression>
+ #include <QQuickItem>
+ #include <QQuickWindow>
+-#include <QtQml>
++#include <QtQml/qqml.h>
+ 
+ void inspectObject(QObject *o, int depth);
+ 
+--- a/server/armv5-unknown-linux-gnueabihf/Provider.cpp
++++ b/server/armv5-unknown-linux-gnueabihf/Provider.cpp
+@@ -9,8 +9,10 @@
+ #include <fcntl.h>
+ #include <sys/mman.h>
+ #include <unistd.h>
+-
+-#include "../qt/qtbase/src/corelib/kernel/qobject_p.h"
++#include <QThread>
++#include <QMetaObject>
++
++#include <QtCore/private/qobject_p.h>
+ 
+ class QObjectConnectionListVector : public QVector<QObjectPrivate::ConnectionList> {
+   public:
+@@ -30,34 +32,36 @@
+ 
+ Provider::Provider() = default;
+ 
+-void Provider::Start() {
+-    int fd;
+-
++bool Provider::Start() {
++    if (status != nullptr) return true;
+     shm_unlink(HAGOROMO_STATUS_SHM_PATH);
+-
+-    fd = shm_open(HAGOROMO_STATUS_SHM_PATH, O_CREAT | O_EXCL | O_RDWR, 0600);
++    int fd = shm_open(HAGOROMO_STATUS_SHM_PATH, O_CREAT | O_EXCL | O_RDWR, 0600);
+     if (fd == -1) {
+         DLOG("shm_open: %s\n", strerror(errno));
+-        return;
+-    }
+-
+-    if (ftruncate(fd, sizeof(struct HagoromoStatus)) == -1) {
++        return false;
++    }
++    if (ftruncate(fd, sizeof(HagoromoStatus)) == -1) {
+         DLOG("ftruncate: %s\n", strerror(errno));
+-        return;
+-    }
+-
+-    /* Map the object into the caller's address space. */
+-
+-    status = static_cast<HagoromoStatus *>(mmap(nullptr, sizeof(*status), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0));
+-    if (status == MAP_FAILED) {
+-        DLOG("mmap: %s\n", strerror(errno));
+-        return;
+-    }
+-
+-    if (sem_init(&status->sem1, 1, 0) == -1) {
+-        DLOG("sem_init-sem1: %s\n", strerror(errno));
+-        return;
+-    }
++        close(fd);
++        shm_unlink(HAGOROMO_STATUS_SHM_PATH);
++        return false;
++    }
++    void *mapped = mmap(nullptr, sizeof(HagoromoStatus), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++    close(fd);
++    if (mapped == MAP_FAILED) {
++        DLOG("mmap failed\n");
++        shm_unlink(HAGOROMO_STATUS_SHM_PATH);
++        return false;
++    }
++    HagoromoStatus *ready = static_cast<HagoromoStatus *>(mapped);
++    if (sem_init(&ready->sem1, 1, 0) == -1) {
++        DLOG("sem_init: %s\n", strerror(errno));
++        munmap(mapped, sizeof(HagoromoStatus));
++        shm_unlink(HAGOROMO_STATUS_SHM_PATH);
++        return false;
++    }
++    status = ready;
++    return true;
+ }
+ 
+ void Provider::notifyUpdate() const {
+@@ -397,6 +401,21 @@
+ }
+ 
+ void Provider::CurrentPlayState(PlayState play_state) const {
++    // Keep the existing Sony callback ABI. Never register a replacement for
++    // Sony's enum: only the scalar already received by this slot is queued.
++    if (QThread::currentThread() != thread()) {
++        if (!QMetaObject::invokeMethod(const_cast<Provider *>(this), "OwnerPlayState", Qt::QueuedConnection,
++                                      Q_ARG(int, static_cast<int>(play_state)))) {
++            DLOG("owner play-state delivery unavailable\n");
++        }
++        return;
++    }
++    OwnerPlayState(static_cast<int>(play_state));
++}
++
++void Provider::OwnerPlayState(int play_state) const {
++    // Check the thread before inspecting shared status, including nullness.
++    if (QThread::currentThread() != thread() || !status) return;
+     DLOG("new state is %d\n", play_state);
+     status->playState = static_cast<PlayStateE>(play_state);
+     notifyUpdate();
+--- a/server/armv5-unknown-linux-gnueabihf/Provider.moc
++++ b/server/armv5-unknown-linux-gnueabihf/Provider.moc
+@@ -3,6 +3,7 @@
+ #include <QQmlContext>
+ #include <QQuickItem>
+ #include <QWindow>
++#include <QPointer>
+ 
+ #include "hagoromoStatus.h"
+ 
+@@ -18,7 +19,7 @@
+     Q_OBJECT
+ 
+   private:
+-    QQuickItem *gridArea = nullptr;
++    QPointer<QQuickItem> gridArea;
+ 
+     static void updatePlaylist(QObject *trackSequenceView);
+ 
+@@ -31,9 +32,9 @@
+     int maxVolume = HAGOROMO_DEFAULT_VOLUME_MAX;
+     bool usbMounted{};
+ 
+-    QObject *MusicPlayerDefaultModel{};
++    QPointer<QObject> MusicPlayerDefaultModel;
+ 
+-    void Start();
++    bool Start();
+ 
+     void GetPlaylist();
+ 
+@@ -47,6 +48,8 @@
+ 
+     void CurrentPlayState(PlayState play_state) const;
+ 
++    void OwnerPlayState(int play_state) const;
++
+     void MSCSlot();
+ 
+     void UpdateElapsed();
+--- /dev/null
++++ b/server/armv5-unknown-linux-gnueabihf/OwnerThreadStart.h
+@@ -0,0 +1,38 @@
++// Source-only draft: Qt 5.3 APIs, not installed or linked into a device plugin.
++#ifndef WAMPY_OWNER_THREAD_START_H
++#define WAMPY_OWNER_THREAD_START_H
++#include <atomic>
++#include <functional>
++#include <QCoreApplication>
++#include <QMetaObject>
++#include <QObject>
++#include <QThread>
++#include <QTimer>
++
++// Construct the complete server on its owner thread, not just its outer QObject.
++// The timer carries only a callback; it never reads a QML object or context.
++inline bool queueOwnerStart(QObject *owner, std::atomic<bool> &scheduled,
++                            const std::function<void()> &start) {
++    if (!owner || owner != QCoreApplication::instance() ||
++        QCoreApplication::closingDown() || !start) return false;
++    bool expected = false;
++    if (!scheduled.compare_exchange_strong(expected, true)) return true;
++
++    QTimer *dispatch = new QTimer();
++    dispatch->setSingleShot(true);
++    dispatch->moveToThread(owner->thread());
++    QObject::connect(owner, &QObject::destroyed, dispatch, &QObject::deleteLater,
++                     Qt::DirectConnection);
++    QObject::connect(dispatch, &QTimer::timeout, owner, [dispatch, owner, start]() {
++        dispatch->deleteLater();
++        if (QThread::currentThread() != owner->thread()) return;
++        start();
++    }, Qt::QueuedConnection);
++    if (!QMetaObject::invokeMethod(dispatch, "start", Qt::QueuedConnection, Q_ARG(int, 0))) {
++        dispatch->deleteLater();
++        scheduled.store(false);
++        return false;
++    }
++    return true;
++}
++#endif

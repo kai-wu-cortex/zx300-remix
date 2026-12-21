@@ -31,6 +31,7 @@ PRELUDE = r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "sony_diagnostics.h"
 #include "playback_session.h"
 #define NCACHE "/fake/cache"
 #define NETEASE_MUSIC_ROOT "/fake/music"
@@ -260,6 +261,9 @@ class OnlineRoute(unittest.TestCase):
         playback = (NATIVE / "playback_engine.h").read_text(encoding="utf-8")
         lab = (NATIVE / "sony_online_lab.h").read_text(encoding="utf-8")
         code = PRELUDE + '\n#include "stock_route.h"\n'
+        diagnostic = (NATIVE / "sony_online_diagnostics.h").read_text(encoding="utf-8")
+        code += diagnostic[diagnostic.index("struct so_diagnostic {"):diagnostic.index("\n};") + 3]
+        code += "\nstatic struct so_diagnostic online_diagnostic;\n"
         code += "\n#ifdef ZX_SONY_CATALOG_LAB\n" + "\n".join(
             function(lab, name) for name in ("online_busy", "online_begin")) + "\n#endif\n"
         tick = function(playback, "native_playback_tick")

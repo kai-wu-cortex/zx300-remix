@@ -37,12 +37,14 @@ PRELUDE = r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "sony_diagnostics.h"
 
 enum { SP_WAIT=10, SP_CLEAN, SP_FAILED };
 enum { SC_NEXT=4, SC_PREVIOUS, SC_END };
-struct sp_parent { bool active,finalized,armed; };
+struct sp_parent { bool active,finalized,armed,stop_pending; struct sd_diagnostic diagnostic; };
 struct sc_control {
     struct sp_parent pipe;
+    struct sd_diagnostic diagnostic;
     struct { unsigned ticket,duration; bool consumed; } slot;
     struct { struct { int producer_pid; } source; } current;
     bool terminal;
@@ -113,6 +115,7 @@ static bool native_should_wake(void) { return false; }
 CASES = r'''
 static void setup(void) {
     memset(&online,0,sizeof(online));memset(&native,0,sizeof(native));
+    memset(&online_diagnostic,0,sizeof(online_diagnostic));
     memset(&catalog,0,sizeof(catalog));memset(&batch,0,sizeof(batch));
     polls=drains=downloads=launches=steps=0;step_direction=99;
     time_ms=2000;result=SP_WAIT;progress=0;
@@ -125,6 +128,8 @@ static void setup(void) {
     strcpy(online.id,"123");online.began=1000;online.jack=1;
     online.control.pipe.active=true;
     online.control.current.source.producer_pid=42;
+    online_diagnostic.began=online.began;
+    online.control.pipe.diagnostic.frames=7;online.control.diagnostic.frames=3;
 }
 static void tick(void) {
     /* Same lifecycle gate as native_playback_tick. */
@@ -143,6 +148,9 @@ static void drain_keeps_reservation(void) {
     result=SP_CLEAN;time_ms+=50;tick();
     assert(!online_busy()&&!online.began&&!online.stopping);
     assert(!online_cancel()&&native.stream.pid==42&&!native.waiting);
+    assert(online_diagnostic.terminal&&online_diagnostic.result==SP_CLEAN);
+    assert(online_diagnostic.reader.frames==7&&online_diagnostic.indexer.frames==3);
+    assert(online_diagnostic.reason==SD_ONLINE_CANCEL&&!online_diagnostic.quarantined);
     assert(strstr(native.message,"Sony")!=NULL);
 }
 static void indexer_reap_is_part_of_clean(void) {
@@ -155,6 +163,7 @@ static void indexer_reap_is_part_of_clean(void) {
 static void quarantine_keeps_reservation(void) {
     setup();online_cancel();result=SP_FAILED;tick();
     assert(online.quarantine&&online_busy()&&native.decoder_error);
+    assert(online_diagnostic.terminal&&online_diagnostic.result==SP_FAILED&&online_diagnostic.quarantined);
     unsigned before=polls;
     assert(online_cancel());tick();
     assert(online_busy()&&online.quarantine&&polls==before&&!launches&&!steps);
@@ -202,15 +211,17 @@ class OnlineLifecycle(unittest.TestCase):
             self.skipTest("Set CC to a host C compiler (for example, zig cc)")
         text = SOURCE.read_text(encoding="utf-8")
         state = text[text.index("static struct {"):text.index("} online;") + len("} online;")]
-        code = PRELUDE + state + "\n" + "\n".join(
+        diagnostic = (SOURCE.parent / "sony_online_diagnostics.h").read_text(encoding="utf-8")
+        diagnostic = diagnostic[diagnostic.index("struct so_diagnostic {"):diagnostic.index("\n};") + 3]
+        code = PRELUDE + diagnostic + "\nstatic struct so_diagnostic online_diagnostic;\n" + state + "\n" + "\n".join(
             function(text, name) for name in (
-                "online_busy", "online_selection", "online_current", "online_released",
+                "online_diagnostic_capture", "online_busy", "online_selection", "online_current", "online_released",
                 "online_cancel", "online_end", "online_tick")) + CASES
         with tempfile.TemporaryDirectory(prefix="sony-lifecycle-") as folder:
             src = Path(folder) / "lifecycle.c"
             exe = Path(folder) / ("lifecycle.exe" if os.name == "nt" else "lifecycle")
             src.write_text(code, encoding="utf-8")
-            built = subprocess.run(compiler + ["-std=c11", "-O0", "-UNDEBUG", str(src), "-o", str(exe)],
+            built = subprocess.run(compiler + ["-std=c11", "-O0", "-UNDEBUG", "-I" + str(SOURCE.parent), str(src), "-o", str(exe)],
                                    capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=15)

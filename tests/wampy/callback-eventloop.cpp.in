@@ -1,0 +1,81 @@
+
+#include <QCoreApplication>
+#include <QObject>
+#include <QThread>
+#include <QMetaObject>
+#include <QPointer>
+#include <QElapsedTimer>
+#include "AlwaysCheck.h"
+#include <cstdio>
+#define DLOG(...) ((void)0)
+typedef int PlayState;
+enum PlayStateE { IDLE=0, PLAYING=1, PAUSED=2, UNUSED=3 };
+struct Status { PlayStateE playState=IDLE; };
+class Provider : public QObject {
+ Q_OBJECT
+public:
+ Status *status; mutable int writes=0;
+ explicit Provider(Status *s):status(s){}
+ void notifyUpdate() const {CHECK(QThread::currentThread()==thread());++writes;}
+public slots:
+ void CurrentPlayState(PlayState play_state) const;
+ void OwnerPlayState(int play_state) const;
+};
+class Emitter : public QObject {
+ Q_OBJECT
+public:
+ void publish(){emit ping();emit state(PAUSED);}
+signals:
+ void ping(); void state(PlayState value);
+};
+class Probe : public QObject {
+ Q_OBJECT
+public:
+ int calls=0; QObject *expected=nullptr;
+public slots:
+ void ping(){CHECK(QThread::currentThread()==thread());CHECK(sender()==expected);++calls;}
+};
+class Worker : public QThread {
+public:
+ Emitter *e; Provider *p;
+ Worker(Emitter *emitter,Provider *provider):e(emitter),p(provider){}
+ void run() override {e->publish();p->OwnerPlayState(UNUSED);}
+};
+@@CURRENT_PLAY_STATE@@
+@@OWNER_PLAY_STATE@@
+
+static void joinWorker(QThread &worker) {
+ const bool joined=worker.wait(2000);
+ CHECK(joined);
+ CHECK(!worker.isRunning());
+ CHECK(worker.isFinished());
+}
+static void testBody(int argc,char **argv){
+ QCoreApplication app(argc,argv); Status status; Provider provider(&status); Emitter emitter; Probe probe;
+ probe.expected=&emitter;
+ const bool pingConnected=QObject::connect(&emitter,SIGNAL(ping()),&probe,SLOT(ping()),Qt::AutoConnection);
+ CHECK(pingConnected);
+ const bool stateConnected=QObject::connect(&emitter,SIGNAL(state(PlayState)),&provider,SLOT(CurrentPlayState(PlayState)),Qt::DirectConnection);
+ CHECK(stateConnected);
+ emitter.publish();CHECK(probe.calls==1 && provider.writes==1 && status.playState==PAUSED);
+ status.playState=PLAYING;
+ Worker worker(&emitter,&provider);worker.start();joinWorker(worker);
+ CHECK(probe.calls==1 && provider.writes==1 && status.playState==PLAYING);
+ QCoreApplication::processEvents();
+ CHECK(probe.calls==2 && provider.writes==2 && status.playState==PAUSED);
+ provider.status=nullptr;worker.start();joinWorker(worker);QCoreApplication::processEvents();
+ CHECK(probe.calls==3 && provider.writes==2);
+ auto transient=new QObject;QPointer<QObject> borrowed=transient;delete transient;CHECK(!borrowed);
+ Status last;auto doomed=new Provider(&last);Emitter second;Worker lastWorker(&second,doomed);
+ const bool doomedConnected=QObject::connect(&second,SIGNAL(state(PlayState)),doomed,SLOT(CurrentPlayState(PlayState)),Qt::DirectConnection);
+ CHECK(doomedConnected);
+ lastWorker.start();joinWorker(lastWorker);CHECK(last.playState==IDLE);delete doomed;QCoreApplication::processEvents();CHECK(last.playState==IDLE);
+ CHECK(!lastWorker.isRunning() && !worker.isRunning());
+}
+int main(int argc,char **argv){
+ checkCanary(argc,argv);
+ testBody(argc,argv);
+ std::puts("CALLBACK_ALWAYS_ON_PASS_AFTER_DESTRUCTION");
+ return 0;
+}
+#include "callback-eventloop.moc"

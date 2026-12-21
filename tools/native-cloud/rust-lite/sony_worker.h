@@ -70,6 +70,10 @@ uint32_t zx_sony_worker_line(struct zx_sony_worker *,uint64_t now_ms,const char 
  * write once, without LF. Keep BOTH pipes open,
  * pin the producer and consume remaining rows. Pause is not a drain. */
 uint32_t zx_sony_worker_drain(struct zx_sony_worker *);
+/* Diagnostic only: 0 inactive, 1 starting, 2 candidate, 3 rejected,
+ * 4 arming, 5 armed, 6 live, 7 draining, 8 drained-await-ack,
+ * 9 acknowledged, 10 failed. Does not advance or authorize the worker. */
+uint32_t zx_sony_worker_phase(const struct zx_sony_worker *);
 /* Consumes this state even on failure. Pass WEXITSTATUS only after clean
  * EOF and reaping the exact child, otherwise -1. Success returns 1. */
 uint32_t zx_sony_worker_finish(struct zx_sony_worker *,int32_t exit_code);

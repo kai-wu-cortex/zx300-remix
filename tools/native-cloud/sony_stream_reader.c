@@ -195,20 +195,21 @@ int main(int argc,char **argv){
     if(catalog)strcpy(root,"/contents/MUSIC/ZXStream-XXXXXX");
 #endif
     umask(077);
-    if(!mkdtemp(root))goto done;
+    if(!mkdtemp(root)){result=40;goto done;}
     struct stat created;
     if(lstat(root,&created)||!S_ISDIR(created.st_mode)){result=17;goto done;}
     s.fuse=open("/dev/fuse",O_RDWR|O_NONBLOCK|O_CLOEXEC);
     if(s.fuse>=0){
         char opts[160];
         snprintf(opts,sizeof(opts),"fd=%d,rootmode=40000,user_id=0,group_id=0,allow_other,default_permissions,max_read=65536",s.fuse);
-        if(!stopping&&getppid()==owner&&
-           !mount("zx-sony-stream",root,"fuse",MS_RDONLY|MS_NOEXEC|MS_NODEV|MS_NOSUID,opts)){
+        if(stopping||getppid()!=owner)result=43;
+        else if(mount("zx-sony-stream",root,"fuse",MS_RDONLY|MS_NOEXEC|MS_NODEV|MS_NOSUID,opts))result=42;
+        else{
             result=serve(&s,root,owner,&drained);
             if(!drained&&umount2(root,MNT_DETACH))result=16;
         }
         close(s.fuse);
-    }
+    }else result=41;
     struct stat current;
     if(lstat(root,&current)||!S_ISDIR(current.st_mode)||current.st_dev!=created.st_dev||
        current.st_ino!=created.st_ino||rmdir(root))result=17;

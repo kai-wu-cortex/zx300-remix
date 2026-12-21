@@ -415,6 +415,20 @@ mod ffi {
         slot.as_mut().and_then(Slot::active).and_then(Worker::request_drain).unwrap_or(0).into()
     }
 
+    /// Diagnostic projection only. The caller serializes this immutable read
+    /// with all mutation of the same live slot; it grants no control capability.
+    #[no_mangle]
+    pub unsafe extern "C" fn zx_sony_worker_phase(slot: *const Slot) -> u32 {
+        let Some(slot)=slot.as_ref() else {return 0;};
+        if slot.live!=LIVE {return 0;}
+        match slot.inner.assume_init_ref().phase {
+            Phase::Starting=>1, Phase::Candidate=>2, Phase::Rejected=>3,
+            Phase::Arming=>4, Phase::Armed=>5, Phase::Live=>6,
+            Phase::Draining(false)=>7, Phase::Draining(true)=>8,
+            Phase::Acknowledged=>9, Phase::Failed=>10,
+        }
+    }
+
     /// # Safety
     /// Same exclusive, caller-owned slot as init. Reap the child first.
     #[no_mangle]
@@ -438,6 +452,51 @@ mod ffi {
             output: 44, codec: 2, total: 262149, audio_start: 8192,
         };
         fn blank() -> Slot { Slot { live: 0, inner: MaybeUninit::uninit() } }
+        #[test]
+        fn diagnostic_starting_cancel_is_not_normal_drain() {
+            let mut slot=blank();
+            let reserved=Grant{entry:0,track:0,tracks:0,duration_ms:0,..GRANT};
+            unsafe {
+                assert_eq!(zx_sony_worker_phase(core::ptr::null()),0);
+                assert_eq!(zx_sony_worker_phase(&slot),0);
+                assert_eq!(zx_sony_worker_stage(&mut slot,&reserved,1000),1);
+                assert_eq!(zx_sony_worker_phase(&slot),1);
+                assert_eq!(zx_sony_worker_drain(&mut slot),0);
+                assert_eq!(zx_sony_worker_phase(&slot),1);
+                assert_eq!(zx_sony_worker_finish(&mut slot,0),0);
+                assert_eq!(zx_sony_worker_phase(&slot),0);
+            }
+        }
+        #[test]
+        fn diagnostic_phase_does_not_relax_ack_or_exit_requirement() {
+            for code in [0,15] {
+                let mut slot=blank();let mut out=EMPTY;
+                unsafe {
+                    assert_eq!(zx_sony_worker_init(&mut slot,&GRANT,1000),1);
+                    assert_eq!(line(&mut slot,1010,READY,null(),&mut out),1);
+                    assert_eq!(zx_sony_worker_phase(&slot),6);
+                    assert_eq!(zx_sony_worker_drain(&mut slot),68);
+                    assert_eq!(zx_sony_worker_phase(&slot),7);
+                    assert_eq!(line(&mut slot,1020,b"draining 0 0\n",null(),&mut out),4);
+                    assert_eq!(zx_sony_worker_phase(&slot),8);
+                    assert_eq!(line(&mut slot,1030,b"drained\n",null(),&mut out),5);
+                    assert_eq!(zx_sony_worker_phase(&slot),9);
+                    assert_eq!(zx_sony_worker_finish(&mut slot,code),u32::from(code==0));
+                    assert_eq!(zx_sony_worker_phase(&slot),0);
+                }
+            }
+        }
+        #[test]
+        fn diagnostic_invalid_stays_terminal() {
+            let mut slot=blank();let mut out=EMPTY;
+            unsafe {
+                assert_eq!(zx_sony_worker_init(&mut slot,&GRANT,1000),1);
+                assert_eq!(line(&mut slot,1010,b"invalid\n",null(),&mut out),0);
+                assert_eq!(zx_sony_worker_phase(&slot),10);
+                assert_eq!(zx_sony_worker_drain(&mut slot),0);
+                assert_eq!(zx_sony_worker_finish(&mut slot,0),0);
+            }
+        }
         fn line(slot: &mut Slot, at: u64, row: &[u8], clock: *const Clock, out: &mut Output) -> u32 {
             unsafe { zx_sony_worker_line(slot, at, row.as_ptr(), row.len(), clock, out) }
         }

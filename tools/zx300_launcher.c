@@ -114,6 +114,7 @@ static pid_t sony_ui_pid;
 #define ZX_SONY_UI_PID sony_ui_pid
 static bool sony_keys_released;
 #define ZX_SONY_KEYS_RELEASED sony_keys_released
+#include "sony_release_keys.h"
 #endif
 #include "native-cloud/analyzer_link.h"
 #ifdef ZX_SONY_CATALOG_LAB
@@ -233,6 +234,9 @@ static void keyboard_lost(int *fd,struct launcher_keys *keys)
      * Give up playback before accepting another input source or session. */
     if(native.active||native.player)native_close();
     launcher_keys_reset(keys,*fd);
+#ifdef ZX_SONY_RELEASE_KEYS_H
+    sr_keys_bind(-1,NULL);
+#endif
     if(*fd>=0)close(*fd);
     *fd=-1;
 }
@@ -326,6 +330,9 @@ int main(void)
                 keyboard_lost(&fd,&keys);
                 continue;
             }
+#ifdef ZX_SONY_RELEASE_KEYS_H
+            sr_keys_bind(fd,&keys);
+#endif
         }
         /* Local cover requests arrive in bursts. Wake on the next pending
          * request instead of charging 50 ms per image. Still accept only one

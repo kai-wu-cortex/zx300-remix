@@ -1,0 +1,59 @@
+{
+  "schema": "WAMPY-PLATFORM-SOURCES1",
+  "wampy_commit": "af5b6ae40fb297d82544e7ce6e9772e5cc2827a3",
+  "wampy_git_blobs": {
+    "server/armv5-unknown-linux-gnueabihf/Controller.cpp": "fb13c13778b9f0ef6ef72e666ee2cc102ce8e16d",
+    "server/armv5-unknown-linux-gnueabihf/Controller.moc": "a7bb780e3274ec4e8d3333d4d866ca046c101346",
+    "server/armv5-unknown-linux-gnueabihf/Provider.cpp": "f3db84c1d4d78dc502537d3c03372c8c8535cf6f",
+    "server/armv5-unknown-linux-gnueabihf/Provider.moc": "82d242872c6961d1062e4808119990373daa61fc",
+    "server/armv5-unknown-linux-gnueabihf/command.proto": "e10f3b8c27409bc4b61dacae1863120c0a146b91",
+    "server/armv5-unknown-linux-gnueabihf/command_names.cpp": "c4fbe9db0cbe9a99177eecdd3f44dc97ba2b455d",
+    "server/armv5-unknown-linux-gnueabihf/command_names.h": "b7c055d1b51bd4a5c12e3dff2161bc1fc4a0d908",
+    "server/armv5-unknown-linux-gnueabihf/hagoromoStatus.h": "04c0c1407bc0b42c83bf465709dddfa55aa7b534",
+    "server/armv5-unknown-linux-gnueabihf/helpers.cpp": "aa88531a473d1ee54629ce8afca8df810c862456",
+    "server/armv5-unknown-linux-gnueabihf/helpers.h": "31c08fe83fd9b3fbb5f2733beec16b5647125945",
+    "server/armv5-unknown-linux-gnueabihf/qeglfshooks_mt8590.cpp": "d8f97c0a4cf6268934815d75d8ab3945e6ff1232",
+    "server/armv5-unknown-linux-gnueabihf/server.cpp": "f535c9327eca2e04162340524c429a500e9899cc",
+    "server/armv5-unknown-linux-gnueabihf/server.moc": "a8730e5262fa044b529d86e66c7c0087115a581c",
+    "server/armv5-unknown-linux-gnueabihf/wampy.cpp": "558d75573c079dea7e4e4f667213bf21694774bd",
+    "server/armv5-unknown-linux-gnueabihf/wampy.h": "be18744eefed3615a7b0693cfff6ec84e5a095dd",
+    "libs/EGL/egl.h": "c58f552bf58d0c75b52a80140a756bfc9eca86f2",
+    "libs/EGL/eglext.h": "9932ebeec55cd9b38638e4f51fda01e2d6015a25",
+    "libs/EGL/eglplatform.h": "6786afd90b685895efa25b302afba68fc8296941",
+    "libs/GLES2/gl2.h": "a646e80cf3fd5ccecbb1dac95c27f5b2c375e0b7",
+    "libs/GLES2/gl2ext.h": "32caaf960466a4114de1dc76d51ab59d2d7b8a40",
+    "libs/GLES2/gl2platform.h": "8a7cb1e768668585090a25dd3caa8917ddb7ee32",
+    "libs/glad/include/KHR/khrplatform.h": "01646449caedc958effc3b450360aefd260671ab"
+  },
+  "patch_sha256": "dc150fe8dff3a9b5e2b23bcb01d1073043fab1d6a52d069d02034c38be41ee00",
+  "patched_sha256": {
+    "server/armv5-unknown-linux-gnueabihf/wampy.cpp": "6244fda639da62c656f3a876d063c60549882f369bf29ab00a77ce0cf6ed0d50",
+    "server/armv5-unknown-linux-gnueabihf/server.cpp": "a6a09afa79d1a913af9e8bb1884cb17f9734f4e72a1750392278e08e57cdb2df",
+    "server/armv5-unknown-linux-gnueabihf/server.moc": "7579d8cd8d5d355563730d49486db59e71ebe1c87a630e76dca16c5bd1a3edbe",
+    "server/armv5-unknown-linux-gnueabihf/Controller.cpp": "9d6cb07ab872a20c34f492ee3205c4f8fac3475d1831aba659d30cce5134e38b",
+    "server/armv5-unknown-linux-gnueabihf/Controller.moc": "80df0621f0d084619dd24a762f5ece94e31a0e281f77b7438bdba3273348f64e",
+    "server/armv5-unknown-linux-gnueabihf/helpers.cpp": "37a05b153f9fc38e9393cfa8587cabdec55d924424f88583754327293ff34a7c",
+    "server/armv5-unknown-linux-gnueabihf/helpers.h": "567f9c0c1f2e8cd519190e3384df857365cf91cc0592a4c3b49c0d8c9fc93675",
+    "server/armv5-unknown-linux-gnueabihf/Provider.cpp": "de6b0ca157ca90908c4d79b8764f946c97c2be0a7346e0afb3c23a3acbd9a613",
+    "server/armv5-unknown-linux-gnueabihf/Provider.moc": "1bfc993b4afdc067f547681e42f8f2b5d8d67ee8527325a982cb1d3a6a7330ae",
+    "server/armv5-unknown-linux-gnueabihf/OwnerThreadStart.h": "ab7d3813f6c4d99ecd45a48c034f6f964869c408440460a27a2266da6ec72133"
+  },
+  "qt_archive_sha256": "754e4f92448aa10d7646f5afbe215d6ca246b3259e049c3dd6229f9d49c7956c",
+  "protobuf_archive_sha256": "d594b561fb41bf243233d8f411c7f2b7d913e5c9c1be4ca439baf7e48384c893",
+  "tool_sha256": {
+    "moc": "f07ffb97dabae37ebf766edca55fc8ee4cc1447d9139d3de0ee83e731921f615",
+    "rcc": "cc95adfe96bb754e570563cb3377bde3bd03b668dd4357b110bb2921f51012cb",
+    "protoc": "95442031f9e21e6fa73bdc8c4f846aec936a9cfa5db6723eddca22c8e964223c"
+  },
+  "protobuf_commit": "f0dc78d7e6e331b8c6bb2d5283e06aa26883ca7c",
+  "zig_sha256": "1ddf230367e07738c4a769eae66c1db7469e37bd520e81c86356453d0db2b9fd",
+  "runtime_sha256": {
+    "libQt5Quick.so.5": "c1a785ef393c6a237f7e23a6db06b0b3f3e90a49bd6437762d5f364835b6a6a5",
+    "libQt5Qml.so.5": "276e5bdf83cbc34c077c40c8e04921a8701d309fa018645db9ffb2d518a34af4",
+    "libQt5Gui.so.5": "a6b901864fbc31a371c3f6c69a0be87a7bdaaae9f86f4b63f54b9503cac14841",
+    "libQt5Core.so.5": "75f5aa5ad59f72df0a01384f88edaf923aa4f37b131b0ce4565a7af47895f229",
+    "libMali_linux.so": "cbef162e52586057674bcaf1048e09912a7be023ee40826fa7a1fcf25fe33722",
+    "libQt5Network.so.5": "c4317be8e6fff20dd73035d7b697ecb38f1a631e3ec82a874903f2d6f5bc1d59"
+  },
+  "zig_archive_sha256": "554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c"
+}

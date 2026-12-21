@@ -1,0 +1,189 @@
+/* SPDX-License-Identifier: MIT. Exact production headers and extracted
+ * decoder/audio predicates; only OS observations are substituted. */
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include "cJSON.h"
+#include "sony_release_observation.h"
+struct launcher_keys {bool grabbed,passing_power,dropped;};
+struct test_stat {unsigned st_mode;uint64_t st_dev,st_ino,st_rdev;};
+struct pollfd {int fd;short events,revents;};
+#define POLLIN 1
+#define POLLERR 8
+#define POLLHUP 16
+#define POLLNVAL 32
+#define EVIOCGNAME(n) (1000+(n))
+#define S_ISCHR(m) ((m)==2)
+static struct test_stat key_stat={2,3,4,5};
+static int key_error,key_poll_error,key_events,key_name_error;
+static const char *key_name="icx_key";
+static int test_fstat(int fd,struct test_stat *s){assert(fd==7);*s=key_stat;return key_error;}
+static int test_poll(struct pollfd *p,unsigned count,int timeout){assert(count==1&&p->fd==7&&timeout==0);p->revents=(short)key_events;return key_poll_error?-1:0;}
+static int test_ioctl(int fd,int command,void *buf){assert(fd==7&&command==EVIOCGNAME(128));strcpy(buf,key_name);return key_name_error?-1:(int)strlen(key_name)+1;}
+#define stat test_stat
+#define fstat test_fstat
+#define poll test_poll
+#define ioctl test_ioctl
+#include "sony_release_keys.h"
+#undef stat
+#undef fstat
+#undef poll
+#undef ioctl
+struct mock_file {int kind,line;};
+static struct mock_file file;
+static int missing_pcm=-1,net_missing,net_error,net_busy,net_long,net_empty,net_malformed,pcm_busy=-1,pcm_error=-1,close_error;
+static int optional_error=ENOENT,empty_pcm=-1;
+static struct mock_file *test_fopen(const char *path,const char *mode){
+ assert(!strcmp(mode,"r"));file.line=0;
+ if(!strcmp(path,"/proc/net/unix")){file.kind=-1;return net_missing?NULL:&file;}
+ int n=-1;assert(sscanf(path,"/proc/asound/card0/pcm%dp/sub0/status",&n)==1&&n>=0&&n<8);
+ if(n==missing_pcm){errno=optional_error;return NULL;}file.kind=n;return &file;
+}
+static char *test_fgets(char *dst,int len,struct mock_file *f){
+ if(f->kind==-1){
+  if(net_error||net_empty)return NULL;
+  if(f->line++==0){snprintf(dst,(size_t)len,"Num RefCount Protocol Flags Type St Inode Path\n");return dst;}
+  if(f->line>2)return NULL;
+  if(net_long){memset(dst,'x',(size_t)len-1);dst[len-1]=0;return dst;}
+  if(net_malformed){
+   const char *bad=net_malformed==1?"bad row\n":net_malformed==2?"garbage 1 0 0 1 3 garbage\n":
+    net_malformed==3?"a: 1 0 0 1 3 18446744073709551616\n":
+    net_malformed==4?"a: -1 0 0 1 3 9\n":net_malformed==5?"a: 1 0 0 1 3 9 /path extra\n":"\n";
+   snprintf(dst,(size_t)len,"%s",bad);return dst;
+  }
+  snprintf(dst,(size_t)len,"a: 1 0 0 1 3 9 %s\n",net_busy?"@pst::services::bttransmitterservice":"/other");return dst;
+ }
+ if(f->line++)return NULL;
+ if(f->kind==empty_pcm)return NULL;
+ snprintf(dst,(size_t)len,"%s\n",f->kind==pcm_busy?"RUNNING":"closed");return dst;
+}
+static int test_ferror(struct mock_file *f){return f->kind==-1?net_error:f->kind==pcm_error;}
+static int test_fclose(struct mock_file *f){(void)f;return close_error;}
+#define FILE struct mock_file
+#define fopen test_fopen
+#define fgets test_fgets
+#define ferror test_ferror
+#define fclose test_fclose
+@AUDIO_PREDICATE@
+static struct {bool active,pcm4_open,pcm4_restore_idle;int player,player_in,player_out;} native;
+static struct {bool active;} decoder_mode_lease;
+static bool decoder_mode_blocked;
+@DECODER_PREDICATES@
+static struct {bool pending;uint64_t since;} sony_exit;
+static bool sony_keys_released;
+#define ZX_SONY_KEYS_RELEASED sony_keys_released
+@EXIT_PREDICATE@
+static uint64_t clock_value,clock_step;
+static int clock_error;
+static int test_clock_gettime(int kind,struct timespec *t){
+ assert(kind==CLOCK_MONOTONIC);t->tv_sec=(time_t)(clock_value/1000);
+ t->tv_nsec=(long)(clock_value%1000*1000000);clock_value+=clock_step;return clock_error;
+}
+#define clock_gettime test_clock_gettime
+#include "sony_release_observer.h"
+#undef clock_gettime
+#undef FILE
+#undef fopen
+#undef fgets
+#undef ferror
+#undef fclose
+static struct launcher_keys keys;
+static void reset(void){
+ memset(&sr_keys,0,sizeof(sr_keys));sr_keys.fd=-1;
+ memset(&sr_release_history,0,sizeof(sr_release_history));memset(&keys,0,sizeof(keys));
+ memset(&native,0,sizeof(native));native.player_in=native.player_out=-1;
+ decoder_mode_lease.active=decoder_mode_blocked=false;sony_exit.pending=false;sony_exit.since=0;
+ key_stat=(struct test_stat){2,3,4,5};key_error=key_poll_error=key_events=key_name_error=0;key_name="icx_key";
+ missing_pcm=pcm_busy=pcm_error=empty_pcm=-1;optional_error=ENOENT;
+ net_missing=net_error=net_busy=net_long=net_empty=net_malformed=close_error=clock_error=0;clock_value=1000;clock_step=0;
+ sony_keys_released=true;sr_keys_bind(7,&keys);
+}
+static cJSON *sample(uint64_t t,bool unavailable){
+ clock_value=t;char *text=sony_release_observer_json(unavailable);assert(text);
+ assert(strlen(text)<1024&&!strstr(text,"icx_key")&&!strstr(text,"/proc")&&!strstr(text,"token")&&!strstr(text,"uri"));
+ cJSON *j=cJSON_Parse(text);free(text);assert(j);
+ assert(cJSON_GetObjectItemCaseSensitive(j,"schema")->valueint==1);
+ return j;
+}
+static bool flag(cJSON *j,const char *key){cJSON *v=cJSON_GetObjectItemCaseSensitive(j,key);assert(cJSON_IsBool(v));return cJSON_IsTrue(v);}
+static unsigned number(cJSON *j,const char *key){cJSON *v=cJSON_GetObjectItemCaseSensitive(j,key);assert(cJSON_IsNumber(v));return (unsigned)v->valuedouble;}
+static void keys_lifetime(void){
+ reset();assert(sr_keys_known());uint32_t g=sr_keys.generation;
+ sr_keys_bind(-1,NULL);assert(!sr_keys_known()&&sr_keys.generation!=g);
+ sr_keys_bind(7,&keys);assert(sr_keys_known()&&sr_keys.generation>g);
+ key_stat.st_ino++;assert(!sr_keys_known());key_stat.st_ino--;
+ key_error=1;assert(!sr_keys_known());key_error=0;
+ key_events=POLLHUP;assert(!sr_keys_known());key_events=0;
+ key_events=POLLIN;assert(!sr_keys_known());key_events=0;
+ key_poll_error=1;assert(!sr_keys_known());key_poll_error=0;
+ key_name="other";assert(!sr_keys_known());key_name="icx_key";
+ key_name_error=1;assert(!sr_keys_known());key_name_error=0;
+ keys.dropped=true;assert(!sr_keys_known());keys.dropped=false;
+ keys.grabbed=true;cJSON *j=sample(1000,false);assert(flag(j,"keysKnown")&&!flag(j,"keysReleased")&&!flag(j,"released"));cJSON_Delete(j);
+ keys.grabbed=false;keys.passing_power=true;j=sample(1200,false);assert(!flag(j,"keysReleased"));cJSON_Delete(j);
+ sr_keys.generation=UINT32_MAX-1;sr_keys_bind(7,&keys);assert(!sr_keys_known());
+ puts("PASS keys identity/loss/reuse/unknown");
+}
+static void state_time(void){
+ struct sr_history h={0};struct sr_observation a=sr_observe(&h,5,SR_ALL,1000,1000);
+ assert(a.valid&&!a.released);a=sr_observe(&h,5,SR_ALL,1150,1150);assert(sr_fresh(&a,1200,5,1));
+ assert(!sr_fresh(&a,1200,6,1)&&!sr_fresh(&a,1401,5,1)&&!sr_fresh(&a,1149,5,1)&&!sr_fresh(&a,1200,5,a.sequence));
+ a=sr_observe(&h,6,SR_ALL,1200,1200);assert(!a.released);
+ a=sr_observe(&h,6,SR_ALL,1451,1451);assert(!a.released);
+ a=sr_observe(&h,6,SR_ALL,1601,1601);assert(a.released);
+ a=sr_observe(&h,6,SR_ALL,1600,1600);assert(!a.valid&&!a.released);
+ a=sr_observe(&h,6,SR_ALL,1800,1851);assert(!a.valid&&!a.released);
+ a=sr_observe(&h,6,SR_ALL^SR_KEYS_KNOWN,1900,1900);assert(!a.valid&&!a.released);
+ h.sequence=UINT32_MAX-1;a=sr_observe(&h,6,SR_ALL,2000,2000);assert(!a.valid&&!a.released);
+ puts("PASS freshness/generation/order/budget/sequence");
+}
+static void decoder_facts(void){
+ reset();cJSON *j=sample(1000,false);assert(flag(j,"valid")&&!flag(j,"released"));cJSON_Delete(j);
+ j=sample(1150,false);assert(flag(j,"released")&&flag(j,"decoderDetached")&&flag(j,"powerClear"));
+ assert(number(j,"validForMs")==250&&number(j,"stableMs")==150&&number(j,"sequence")==2);cJSON_Delete(j);
+ native.player=123;j=sample(1200,false);assert(!flag(j,"released")&&!flag(j,"playerAbsent")&&!flag(j,"decoderDetached"));cJSON_Delete(j);native.player=0;
+ native.player_in=9;j=sample(1250,false);assert(!flag(j,"decoderDetached")&&!flag(j,"released"));cJSON_Delete(j);native.player_in=-1;
+ native.player_out=9;j=sample(1300,false);assert(!flag(j,"decoderDetached")&&!flag(j,"released"));cJSON_Delete(j);native.player_out=-1;
+ native.pcm4_open=true;j=sample(1350,false);assert(!flag(j,"pcmClosed")&&!flag(j,"released"));cJSON_Delete(j);native.pcm4_open=false;
+ decoder_mode_lease.active=true;j=sample(1400,false);assert(!flag(j,"powerClear"));cJSON_Delete(j);decoder_mode_lease.active=false;
+ decoder_mode_blocked=true;j=sample(1450,false);assert(!flag(j,"powerClear"));cJSON_Delete(j);decoder_mode_blocked=false;
+ native.pcm4_restore_idle=true;j=sample(1500,false);assert(!flag(j,"powerClear"));cJSON_Delete(j);native.pcm4_restore_idle=false;
+ native.active=true;j=sample(1550,false);assert(!flag(j,"nativeInactive")&&!flag(j,"released"));cJSON_Delete(j);native.active=false;
+ j=sample(1600,false);assert(!flag(j,"released"));cJSON_Delete(j);j=sample(1750,false);assert(flag(j,"released"));cJSON_Delete(j);
+ puts("PASS actual decoder/power/active predicates");
+}
+static void audio_errors(void){
+ reset();assert(sr_audio_observe()==SR_AUDIO_CLEAR&&audio_idle_checked(true));
+ net_missing=1;assert(sr_audio_observe()==SR_AUDIO_UNKNOWN);net_missing=0;
+ net_busy=1;assert(sr_audio_observe()==SR_AUDIO_BUSY);net_busy=0;
+ net_error=1;assert(audio_idle_checked(true));assert(sr_audio_observe()==SR_AUDIO_UNKNOWN);
+ cJSON *j=sample(1000,false);assert(!flag(j,"valid")&&!flag(j,"audioIdle")&&!flag(j,"released"));cJSON_Delete(j);net_error=0;
+ net_long=1;assert(sr_audio_observe()==SR_AUDIO_UNKNOWN);net_long=0;
+ net_empty=1;assert(sr_audio_observe()==SR_AUDIO_UNKNOWN);net_empty=0;
+ for(net_malformed=1;net_malformed<=6;net_malformed++)assert(sr_audio_observe()==SR_AUDIO_UNKNOWN);net_malformed=0;
+ missing_pcm=4;assert(sr_audio_observe()==SR_AUDIO_UNKNOWN);missing_pcm=7;assert(sr_audio_observe()==SR_AUDIO_CLEAR);
+ optional_error=EACCES;assert(sr_audio_observe()==SR_AUDIO_UNKNOWN);missing_pcm=-1;
+ pcm_busy=4;assert(sr_audio_observe()==SR_AUDIO_BUSY);pcm_busy=-1;
+ pcm_error=4;assert(sr_audio_observe()==SR_AUDIO_UNKNOWN);pcm_error=-1;
+ empty_pcm=4;assert(sr_audio_observe()==SR_AUDIO_UNKNOWN);empty_pcm=-1;
+ close_error=1;assert(sr_audio_observe()==SR_AUDIO_UNKNOWN);
+ puts("PASS bounded audio I/O failures distinct from idle");
+}
+static void latched_is_not_live(void){
+ reset();sony_exit.pending=true;assert(sony_exit_wait(1000));assert(!sony_exit_wait(1150));
+ native.player=123;assert(!sony_exit_wait(1200));cJSON *j=sample(1200,false);assert(!flag(j,"exitBarrierPending")&&!flag(j,"released"));cJSON_Delete(j);
+ native.player=0;sony_exit.pending=true;uint64_t old_since=sony_exit.since;
+ j=sample(1250,false);cJSON_Delete(j);assert(sony_exit.pending&&sony_exit.since==old_since);
+ j=sample(1400,false);assert(flag(j,"released")&&flag(j,"exitBarrierPending"));cJSON_Delete(j);
+ j=sample(1450,true);assert(!flag(j,"valid")&&!flag(j,"released"));cJSON_Delete(j);
+ j=sample(1500,false);assert(!flag(j,"released"));cJSON_Delete(j);
+ clock_error=-1;j=sample(1700,false);assert(!flag(j,"clockKnown")&&!flag(j,"valid")&&!flag(j,"released"));cJSON_Delete(j);clock_error=0;
+ clock_step=51;j=sample(1800,false);assert(!flag(j,"valid")&&!flag(j,"released"));cJSON_Delete(j);
+ puts("PASS history separate / observer has no teardown side effects");
+}
+int main(void){keys_lifetime();state_time();decoder_facts();audio_errors();latched_is_not_live();puts("5 release observation groups passed");return 0;}

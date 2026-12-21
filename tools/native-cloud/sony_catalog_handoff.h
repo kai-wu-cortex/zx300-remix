@@ -28,7 +28,7 @@ struct sc_slot {
 };
 static inline bool sc_match(struct sc_slot *c,uint64_t now,struct sc_observation *o){
     struct sp_parent *p=c->reader;
-    if(!p->active||!p->armed||p->draining||p->failed||p->eof||p->ready||
+    if(!p->active||!p->armed||p->stop_pending||p->draining||p->failed||p->eof||p->ready||
        now<c->issued||now-c->issued>=SC_TICKET_MS||!c->read(c->owner,o))return false;
     const struct zx_sony_approval *g=&o->source.grant;
     char expected[48];
@@ -56,7 +56,8 @@ static inline bool sc_current(struct sc_slot *c,uint64_t now,struct sc_observati
 static inline bool sc_offer(struct sc_slot *c,struct sp_parent *reader,void *owner,
                             bool (*readback)(void *,struct sc_observation *),uint64_t now){
     struct sc_observation o={0};
-    if(!c||c->reader||!reader||!owner||!readback||!readback(owner,&o))return false;
+    if(!c||c->reader||c->revoked||!reader||reader->stop_pending||reader->draining||reader->failed||
+       !owner||!readback||!readback(owner,&o))return false;
     const struct zx_sony_approval *g=&o.source.grant;
     const char *id=o.source.song_id,*uri=o.view.readback.uri;
     static const char prefix[]="/contents/MUSIC/ZXStream-";
@@ -85,7 +86,7 @@ static inline bool sc_offer(struct sc_slot *c,struct sp_parent *reader,void *own
  * A failed transition never falls through to the other decoder. */
 static inline bool sc_transition(struct sc_slot *c,struct sp_parent *p,int event,void *owner,
                                  bool (*readback)(void *,struct sc_observation *),uint64_t now){
-    if(!p||!p->active||p->draining||p->failed||p->ready)return false;
+    if(!p||!p->active||p->stop_pending||p->draining||p->failed||p->ready)return false;
     if(c&&!c->reader&&!c->revoked&&owner&&readback){
         if(event==ZX_SONY_CANDIDATE&&!c->bound_revision){
             struct sc_observation current={0};
