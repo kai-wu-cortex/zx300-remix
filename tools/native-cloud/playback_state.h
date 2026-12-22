@@ -5,7 +5,7 @@
 #define ZX_STOCK_DIRECT 1
 #include "stock_route.h"
 #endif
-struct native_job {pid_t pid;char kind[24],arg[300],out[160],err[160];};
+struct native_job {pid_t pid;char kind[24],arg[300],out[160],err[160],quality[24];};
 static struct playback_service_state {
  bool output_resume,transport_lost;uint64_t output_deadline,reconnect_deadline,reconnect_after;unsigned start_seek,reconnect_attempt,reconnect_position;
  bool download_recovering;uint64_t download_retry_at,download_deadline;unsigned download_attempt;

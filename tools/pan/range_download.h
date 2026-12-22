@@ -1,10 +1,15 @@
 /* SPDX-License-Identifier: MIT. Single persistent HTTPS connection; demand first.
  * Included by cloud_music.c after the sequential downloader. */
 #include "../native-cloud/stream_ranges.h"
+#include <stdlib.h>
 struct range_transfer {
  FILE*file;struct stream_ranges map;uint64_t start,pos,end,published,checked,prefix;
- long status;bool valid,redirected,io_error;
+ long status;bool valid,redirected,io_error,paused;
+ const char *hold;
 };
+static bool range_held(const struct range_transfer *r){
+ return r->hold&&*r->hold&&!access(r->hold,F_OK);
+}
 static uint64_t range_clock(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 /* One monotonic budget per track, including seeks, reconnects and backoff.
  * Allow 24 KiB/s plus two minutes of overhead, within 30 min to 6 h.
@@ -63,6 +68,9 @@ static uint64_t range_demand(const struct range_transfer*r){
 static int range_progress(void*opaque,curl_off_t dt,curl_off_t dn,curl_off_t ut,curl_off_t un){
  (void)dt;(void)dn;(void)ut;(void)un;struct range_transfer*r=opaque;if(cancelled)return 1;
  uint64_t now=range_clock();if(now-r->checked<50)return 0;r->checked=now;
+ /* Close this transfer cooperatively. Holding a TLS connection or suspending
+  * the whole worker can keep a lock busy and consume a network timeout. */
+ if(range_held(r)){r->paused=true;return 1;}
  uint64_t p=range_demand(r);
  /* A decoder asks for whole blocks. The current one may begin before
   * the exact HTTP retry offset and still be served by this transfer. */
@@ -74,7 +82,8 @@ static int range_progress(void*opaque,curl_off_t dt,curl_off_t dn,curl_off_t ut,
 static int fetch_ranges(const char*url,FILE*file,size_t total){
  struct range_transfer r={.file=file};if(!ranges_init(&r.map,total)||!ranges_save(stream_path,&r.map))return 0;
  CURL*c=curl_easy_init();if(!c)return 0;int ok=0;unsigned failures=0;
- const uint64_t deadline=range_clock()+range_budget_ms(total);
+ r.hold=getenv("ZX300_STREAM_PAUSE");
+ uint64_t deadline=range_clock()+range_budget_ms(total);
  curl_easy_setopt(c,CURLOPT_URL,url);
 #ifndef CLOUD_HOST_TEST
  pan_download_socket(c,stream_flac);
@@ -89,6 +98,13 @@ static int fetch_ranges(const char*url,FILE*file,size_t total){
  curl_easy_setopt(c,CURLOPT_WRITEFUNCTION,range_receive);curl_easy_setopt(c,CURLOPT_WRITEDATA,&r);
  curl_easy_setopt(c,CURLOPT_XFERINFOFUNCTION,range_progress);curl_easy_setopt(c,CURLOPT_XFERINFODATA,&r);
  while(!cancelled&&range_clock()<deadline){
+  if(r.paused||range_held(&r)){
+   uint64_t since=range_clock();
+   while(!cancelled&&range_held(&r))usleep(100000);
+   deadline+=range_clock()-since;
+   r.paused=false;
+   if(cancelled)break;
+  }
   uint64_t demand=range_demand(&r);
   uint64_t block=ranges_next(&r.map,demand<total?demand:r.pos);
   if(block==total){ok=1;break;}
@@ -109,7 +125,7 @@ static int fetch_ranges(const char*url,FILE*file,size_t total){
   }
   CURLcode result=curl_easy_perform(c);
   if(r.io_error){err="cache_write_failed";break;}
-  if(r.redirected)continue;
+  if(r.paused||r.redirected)continue;
   if(result==CURLE_OK&&r.status==206&&r.valid){
    if(r.pos==r.end){failures=0;continue;}
    /* A short Content-Length can end cleanly before Content-Range does. */

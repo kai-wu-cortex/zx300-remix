@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT. Called in the cache worker under .write.lock. */
 #include "music_library.h"
 #include "music_tags.h"
+#include "lrc_format.h"
 #ifndef _WIN32
 #include <sys/syscall.h>
 #endif
@@ -63,24 +64,69 @@ static int library_install(const char *part,const char *path){
 }
 static bool library_filename(char *name,const char *artist,const char *title,
                              const char *ext,unsigned copy){
-    char a[81],t[137],suffix[8]="";
+    char a[81],t[137],suffix[16]="";
     library_text(a,artist,sizeof(a)-1,"未知歌手");library_text(t,title,sizeof(t)-1,"未命名歌曲");
     if(copy>1)snprintf(suffix,sizeof(suffix)," (%u)",copy);
     int len=snprintf(name,LIBRARY_NAME_SIZE,"%s - %s%s.%s",a,t,suffix,ext);
     return len>0&&len<LIBRARY_NAME_SIZE&&library_safe_name(name);
+}
+/* Publish only complete, non-empty lyrics beside the final audio, on the
+ * same pinned volume. A missing companion never invalidates saved audio.
+ * The no-replace install also protects a lyric added during publication. */
+static void library_lyric_sidecar(const char *part,const char *dst,const char *id){
+    char src[512],tmp[544];
+    int n=snprintf(src,sizeof(src),NCACHE "/%s.lrc",id);
+    if(n<0||(size_t)n>=sizeof(src))return;
+    n=snprintf(tmp,sizeof(tmp),"%s.lrc",part);
+    if(n<0||(size_t)n>=sizeof(tmp))return;
+    int fd=open(src,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    if(fd<0)return;
+    struct stat st;
+    char *text=NULL;
+    if(!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_size>0&&st.st_size<=(off_t)ZX_LRC_MAX){
+        size_t bytes=(size_t)st.st_size;
+        char *raw=malloc(bytes+1);
+        if(raw&&tag_read(fd,0,raw,bytes)&&!memchr(raw,0,bytes)){
+            raw[bytes]=0;
+            if(raw[strspn(raw," \t\r\n")])text=zx_lrc_two_digit(raw);
+        }
+        free(raw);
+    }
+    close(fd);
+    if(!text)return;
+    int out=open(tmp,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0600);
+    if(out>=0){
+        bool ok=tag_write(out,text,strlen(text))&&!fsync(out);
+        if(close(out))ok=false;
+        if(!ok||library_install(tmp,dst))unlink(tmp);
+    }
+    free(text);
 }
 static bool library_publish(int source,const char *part,const char *directory,const char *id,const char *quality,
                             const char *artist,const char *title,unsigned bytes,char *name){
     const char *ext=library_extension(source);
     if(!ext||!cloud_quality_valid(quality)||(!directory&&!library_dirs(true)))return false;
     if(!library_marked(source,id))return false;
-    char path[512];
+    char path[512],lyric[512];
     for(unsigned copy=1;copy<=99;copy++){
         if(!library_filename(name,artist,title,ext,copy))return false;
-        snprintf(path,sizeof(path),"%s/%s",directory?directory:LIBRARY_DIR,name);
-        if(!library_install(part,path))return true;
-        if(errno!=EEXIST)return false;
-        if(library_identical(source,path,bytes))return true;
+        int n=snprintf(path,sizeof(path),"%s/%s",directory?directory:LIBRARY_DIR,name);
+        if(n<0||(size_t)n>=sizeof(path))return false;
+        memcpy(lyric,path,(size_t)n+1);
+        strcpy(strrchr(lyric,'.'),".lrc");
+        struct stat st;
+        if(!lstat(lyric,&st)){
+            /* An existing user lyric reserves the whole basename. */
+            if(library_identical(source,path,bytes))return true;
+            continue;
+        }
+        if(errno!=ENOENT)return false;
+        if(library_install(part,path)){
+            if(errno!=EEXIST)return false;
+            if(!library_identical(source,path,bytes))continue;
+        }
+        library_lyric_sidecar(part,lyric,id);
+        return true;
     }
     return false;
 }

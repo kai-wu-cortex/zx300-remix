@@ -22,6 +22,16 @@ Rectangle {
  property var history: []
  property var rows: []
  property var lyrics: []
+ readonly property string lyricTranslationPrefix:"〔译〕"
+ property int lyricFontSize:42
+ readonly property int lyricTranslationFontSize:Math.max(22,Math.round(lyricFontSize*0.78))
+ function changeLyricSize(step){
+  var size=Math.max(28,Math.min(60,lyricFontSize+step));
+  if(size===lyricFontSize)return;
+  lyricFontSize=size;
+  action("lyric-size",String(size));
+ }
+ onLyricFontSizeChanged:if(lyricReady&&page==="lyrics"&&!lyricAnimating&&lyricFollowing)enterLyrics(false)
  property int activeLine: -1
  property bool lyricReady: false
  property bool lyricEntering: false
@@ -44,7 +54,7 @@ Rectangle {
   onStopped:if(page==="lyrics"&&!lyricTransitionPending){if(lyricRefreshPending){lyricRefreshPending=false;lyricRows=lyrics;enterLyrics(false);}else updateActiveLyric();}
  }
  Component.onCompleted: {lyricReady=true;if(page==="lyrics")enterLyrics();}
- onPageChanged: {cancelCatalog();if(page!=="connection")forgetTarget=null;if(page!=="headphones"){audioScanPending=false;scanState="idle";}if(page!=="player"){capsuleMotion.stop();playerReveal=1;}if(page==="player"||page==="lyrics")ensureArt(true);if(!lyricReady)return;if(page==="lyrics")enterLyrics(true);else{lyricEntry.stop();lyricReturn.stop();lyricPageMotion.stop();lyricTransitionPending=false;lyricReveal=1;lyricEntering=false;resetLyricVisuals();if(lyricRefreshPending){lyricRefreshPending=false;lyricRows=lyrics;}updateActiveLyric();}}
+ onPageChanged: {cancelCatalog();cancelBrowse();if(page!=="connection")forgetTarget=null;if(page!=="headphones"){audioScanPending=false;scanState="idle";}if(page!=="player"){capsuleMotion.stop();playerReveal=1;}if(page==="player"||page==="lyrics")ensureArt(true);if(!lyricReady)return;if(page==="lyrics")enterLyrics(true);else{lyricEntry.stop();lyricReturn.stop();lyricPageMotion.stop();lyricTransitionPending=false;lyricReveal=1;lyricEntering=false;resetLyricVisuals();if(lyricRefreshPending){lyricRefreshPending=false;lyricRows=lyrics;}updateActiveLyric();}}
  onLyricsChanged: {lyricPreparedLine=-2;if(lyricAnimating){lyricRefreshPending=true;return;}lyricRefreshPending=false;lyricRows=lyrics;if(lyricReady){updateActiveLyric();if(page==="lyrics")enterLyrics();}}
  function resetLyricVisuals(){playerMetadata.y=0;coverPosition.y=0;playerControls.opacity=1;lyricList.y=480;lyricList.opacity=0;emptyLyrics.opacity=0;}
  function updateActiveLyric(){
@@ -102,6 +112,9 @@ Rectangle {
  property bool polling: false
  property bool opening: false
  property bool pending: false
+ property var actionQueue: []
+ property int actionEpoch: 0
+ function resetActions(){actionEpoch++;actionQueue=[];pending=false;singleCachePending=false;}
  property var inflight: []
  // Old Qt can omit DONE on abort; release request state before aborting.
  Timer {interval:500;running:inflight.length>0;repeat:true;onTriggered:expireRequests(Date.now())}
@@ -440,7 +453,7 @@ Rectangle {
  property string badArtSeen: ""
  property var imageRetries:({})
  property var imageRetryQueue:[]
- function queueArtRetry(id){id=String(id||"");if(!/^\d+$/.test(id)||(imageRetries[id]||0)>=2||imageRetryQueue.indexOf(id)>=0||imageRetryQueue.length>=20)return;imageRetryQueue=imageRetryQueue.concat([id]);}
+ function queueArtRetry(id){id=String(id||"");if(!/^(?:[as])?\d{1,18}$/.test(id)||(imageRetries[id]||0)>=2||imageRetryQueue.indexOf(id)>=0||imageRetryQueue.length>=20)return;imageRetryQueue=imageRetryQueue.concat([id]);}
  function cancelArtRetry(id){
   var index=imageRetryQueue.indexOf(String(id));if(index<0)return;
   var queue=imageRetryQueue.slice();queue.splice(index,1);imageRetryQueue=queue;
@@ -463,7 +476,7 @@ Rectangle {
  Timer {id:volumeHide;interval:1600;onTriggered:app.volumeVisible=false}
  function ensureArt(reenter){
   var id=String(song.id||""),t=Date.now();
-  if(!api||!id||!networkConnected||sessionData.artState==="ready")return;
+  if(!api||!id||song.local||song.localPath||!networkConnected||sessionData.artState==="ready")return;
   // The service owns this attempt. A failure should not start a second
   // download on the next status poll. Reopening the page can still retry.
   if(sessionData.artState==="loading"){
@@ -493,10 +506,10 @@ Rectangle {
  }
  function cachedArt(track){
   if(!track||!track.id)return "";
-  var id=String(track.id);
-  if(track.artLocal===false&&!thumbnailVersion(id)&&
+  var id=String(track.id),key=coverKey(track);
+  if(track.artLocal===false&&!thumbnailVersion(key)&&
      !(id===String(song.id)&&sessionData.artState==="ready"))return "";
-  return art(id);
+  return art(key);
  }
  function cacheTrack(id){
   var bank=catalogWindow;
@@ -508,9 +521,9 @@ Rectangle {
   return null;
  }
  function fetchThumbnail(track,t){
-  if(!track)return false;
-  var id=String(track.id);
-  if(id===String(song.id)||thumbnailVersions[id]||!/^\d{1,18}$/.test(id)||
+  if(!track||track.local||track.localPath)return false;
+  var id=coverKey(track);
+  if(id===String(song.id)||thumbnailVersions[id]||!/^(?:[as])?\d{1,18}$/.test(id)||
      (track.artLocal===true&&!(imageRetries[id]>=2))||t<(thumbnailTried[id]||0))return false;
   if(!thumbnailTried[id]){
    if(thumbnailTrialOrder.length>=128)delete thumbnailTried[thumbnailTrialOrder.shift()];
@@ -650,14 +663,38 @@ Rectangle {
    var q=sessionData.queue||[];
    if(!q.length){notice="播放队列为空";return;}
    go("flow","封面浏览",q,player.offlineOnly?"cached":"queue",player.index);
-  }else if(listing==="playlists")notice="请先打开一个歌单";
+  }else if(albumList||playlistList)notice=albumList?"请先打开一张专辑":"请先打开一个歌单";
   else if(rows.length)go("flow","封面浏览",rows,listing,0);
   else notice="暂无可浏览的歌曲";
+ }
+ // The action endpoint accepts 24,000 UTF-8 bytes. Local rows may carry
+ // long paths and several full-size tags. Keep all 20 playable identities
+ // and trim only the duplicate display metadata in oversized requests.
+ function localPlayQueue(list){
+  var text=JSON.stringify(list),bytes=text.length;
+  for(var i=0;i<text.length&&bytes<=23500;i++){
+   var c=text.charCodeAt(i);
+   if(c>=128)bytes+=c<2048||(c>=0xd800&&c<=0xdfff)?1:2;
+  }
+  if(bytes<=23500)return list;
+  function label(value){
+   var name=String(value||"");
+   if(name.length<=72)return name;
+   var last=name.charCodeAt(70);
+   return name.slice(0,last>=0xd800&&last<=0xdbff?70:71)+"…";
+  }
+  var compact=[];
+  for(var j=0;j<list.length;j++){
+   var t=list[j];
+   compact.push({id:t.id,name:label(t.name),artist:label(t.artist),duration:t.duration,
+                 local:t.local===true,localPath:t.localPath,artLocal:t.artLocal});
+  }
+  return compact;
  }
  function playFlow(i){
   if(i<0||i>=rows.length||catalogJob)return;
   var fromQueue=page==="queue";
-  var offline=fromQueue?!!player.offlineOnly:listing==="cached";
+  var offline=fromQueue?!!player.offlineOnly:listing==="cached"||listing==="local";
   var ticket=fromQueue?player.catalog:rows.catalog;
   if(offline&&ticket){
    var absolute=fromQueue?player.catalogIndex-player.index+i:i;
@@ -672,9 +709,11 @@ Rectangle {
   }else{
    // Legacy and online lists use the bounded queue protocol.
    var first=rows.length>20?Math.min(Math.max(0,i-3),rows.length-20):0;
-   action("play","",{queue:rows.length<=20?rows:rows.slice(first,first+20),index:i-first,offline:offline});
+   var list=rows.length<=20?rows:rows.slice(first,first+20);
+   if(offline&&list.some(function(row){return !!row.local;}))list=localPlayQueue(list);
+   go("player","正在播放");
+   action("play","",{queue:list,index:i-first,offline:offline});
   }
-  go("player","正在播放");
  }
  property bool fullscreen: page === "player" || page === "lyrics" || page === "login" || page === "flow" || coverList
  // Keep the uncommitted suffix: a candidate may consume one syllable or a phrase.
@@ -763,7 +802,7 @@ Rectangle {
  }
  function openApp(){
   if(opening)return;
-  outputMenu=false;volumeSeen=-1;volumeVisible=false;artRequested="";opening=true;
+  resetActions();outputMenu=false;volumeSeen=-1;volumeVisible=false;artRequested="";opening=true;
   request("POST","open",{},function(code){
    opening=false;
    if(code!==202){notice="请先暂停 Sony 播放，再打开网易云音乐";return;}
@@ -826,7 +865,7 @@ Rectangle {
  MouseArea {anchors.fill:parent;z:999;visible:app.closing;enabled:visible}
  function closeApp(){
   if(closing)return;
-  closing=true;resetPoll();
+  closing=true;cancelBrowse();resetActions();resetPoll();
   forgetTarget=null;cancelRestore();firstStatus=false;accountAfterConnect=false;cachePrompt=null;exitCacheSelection();closeAnalyzer();clearCacheConfirm=false;coverMode=false;loginPolling=false;keyboard=false;
   // Keep the Sony controls covered until the service confirms audio release.
   function finish(ok){
@@ -854,7 +893,49 @@ Rectangle {
    verifyRelease();
   });
  }
+ // Serialize action POSTs, not status polls or background artwork. Never
+ // carry an old seek across a track change or replay an old session's taps.
  function action(cmd,arg,extra){
+  if(closing)return;
+  var body=extra||{};body.command=cmd;body.arg=arg||"";
+  if(cmd==="seek"){
+   body.arg=String(song.id||"");
+   if(validQueueRevision(sessionData.queueRevision))body.queueRevision=sessionData.queueRevision;
+  }
+  if(!pending){dispatchAction(body);return;}
+  // Confirmations are tied to the dialog just shown. Do not delay them
+  // behind another request whose outcome may invalidate that confirmation.
+  if(body.confirm||cmd==="local-folder"||cmd==="download-folder"){
+   showToast("请等当前操作结束后重试");return;
+  }
+  var next=actionQueue.slice();
+  for(var i=next.length-1;i>=0;i--){
+   var key=next[i].body.command;
+   if(key===cmd&&(cmd==="volume"||cmd==="seek"||cmd==="lyric-size"))next.splice(i,1);
+   if(cmd==="play"&&key==="play"&&i===next.length-1)next.pop();
+  }
+  if(next.length>=8){showToast("操作较多，请稍后再试");return;}
+  var scoped=["albums","album","playlists","playlist","favorites","daily","search","login","verify","login-poll"].indexOf(cmd)>=0;
+  next.push({body:JSON.parse(JSON.stringify(body)),until:Date.now()+12000,view:scoped?browseEpoch:-1});
+  actionQueue=next;
+ }
+ function advanceAction(){
+  while(actionQueue.length){
+   var next=actionQueue[0];actionQueue=actionQueue.slice(1);
+   if(next.view>=0&&next.view!==browseEpoch)continue;
+   var body=next.body;
+   if(body.command==="seek"&&(body.arg!==String(song.id||"")||
+      body.queueRevision!==sessionData.queueRevision))continue;
+   if(Date.now()>=next.until){
+    if(body.command==="daily")dailyRequest=-1;
+    showToast("操作已超时，请重试");continue;
+   }
+   dispatchAction(body);return;
+  }
+  pending=false;
+ }
+ function dispatchAction(body){
+  var cmd=body.command,arg=body.arg,epoch=actionEpoch,view=browseEpoch;
   if(["connect","disconnect","forget-phone","scan","select-phone","scan-headphones","select-headphone","audio-output","cancel"].indexOf(cmd)>=0)cancelRestore();
   if(cmd==="logout"||cmd==="login"||cmd==="verify")accountAfterConnect=false;
   if(cmd==="audio-output"||cmd==="scan-headphones"||cmd==="select-headphone"){accountAfterConnect=false;networkReturnPending=false;}
@@ -862,16 +943,33 @@ Rectangle {
   if(cmd==="disconnect"||cmd==="forget-phone"){accountAfterConnect=false;networkReturnPending=false;}
   var phoneRequest=phonePanel&&(cmd==="scan"||cmd==="select-phone"||cmd==="connect"||cmd==="disconnect");
   if(phoneRequest){phoneJob=cmd;notice="";}
-  var body=extra||{};body.command=cmd;body.arg=arg||"";pending=true;
+  pending=true;
   request("POST","action",body,function(code){
-   pending=false;
+   if(epoch!==actionEpoch)return;
+   try{finishAction(code);}finally{if(epoch===actionEpoch)advanceAction();}
+  });
+  function finishAction(code){
    if(code===202){
+    if(cmd==="local-folder"||cmd==="download-folder"){
+     if(view===browseEpoch&&page==="folders"&&cmd===folderTarget+"-folder")back();
+     if(cmd==="local-folder"&&localList){
+      rows=[];offset=total=0;localMore=false;localCurrent=arg;fetchLocal(0);
+     }
+     showToast("已选择 "+folderLabel(arg));
+    }
+    if(cmd==="cache-current"){
+     singleCachePending=true;showToast("已开始缓存，轻点进度环查看任务");
+    }
     if(cmd==="play-mode")showToast(modeLabel(arg));
     if(cmd==="cache-location")showToast(arg==="sd"?"新缓存将保存到 SD 卡":"新缓存将保存到机身");
     poll();return;
    }
-   if(code===422&&(cmd==="cache-location"||cmd==="cache-batch")){showToast("请插入可写的 SD 卡");return;}
-   if(cmd==="play-mode"||cmd==="cache-location"){
+   if(cmd==="local-folder"||cmd==="download-folder"){
+    showToast(code===409?"正在写入缓存，请稍后重试":"目录不可用，请检查存储后再试");return;
+   }
+   if(code===422&&(cmd==="cache-location"||cmd==="cache-batch"||cmd==="cache-current")){showToast("请插入可写的 SD 卡");return;}
+   if(cmd==="cache-current"){showToast("未能缓存，请检查当前歌曲和网络");return;}
+   if(cmd==="play-mode"||cmd==="cache-location"||cmd==="next-cache"||cmd==="auto-cache"||cmd==="lyric-size"){
     showToast(code===507?"设置未保存，请检查机身存储":"当前任务未完成，请稍后再试");return;
    }
    if(cmd==="remix-dsp"){
@@ -881,6 +979,10 @@ Rectangle {
    if(cmd==="daily"){
     if(dailyList&&dailyRequest>=0){dailyRequest=-1;notice="每日推荐暂时不可用，请稍后重试";}
     return;
+   }
+   if(cmd==="play"&&body.queue&&body.queue[body.index]&&body.queue[body.index].local&&code===409){
+    if(view===browseEpoch&&page==="player")back();
+    notice="本地歌曲不可用，请检查文件夹或存储卡";return;
    }
    if(cmd==="play"&&body.catalog&&code===409){notice="缓存目录已更新，请重新打开已缓存音乐";return;}
    if(phoneRequest){
@@ -892,7 +994,7 @@ Rectangle {
    if(cmd==="connect")networkReturnPending=false;
    if(cmd==="audio-output")requestedOutput="";if(cmd==="quality")requestedQuality="";
    if(cmd==="scan-headphones"||(cmd==="audio-output"&&audioScanPending)){audioScanPending=false;scanState="error";scanError=notice;}
-  });
+  }
  }
  function syncSharedNetwork(s){
   if(s.active&&s.network==="connected"&&sessionData.network!=="connected"&&page!=="login"&&page!=="headphones"&&!audioScanPending)wantAccount();
@@ -901,7 +1003,7 @@ Rectangle {
  function go(p,title,items,kind,startIndex){
   coverMode=false;
   history=history.concat([{page:page,title:pageTitle,rows:rows,listing:listing,offset:offset,total:total,playlistId:playlistId,
-                           scroll:cachedList?results.contentY-results.originY:0,waveIndex:waveActive&&waveView.item?waveView.item.selected:0}]);
+                           scroll:(cachedList||albumList||localList||listing==="album")?results.contentY-results.originY:0,waveIndex:waveActive&&waveView.item?waveView.item.selected:0}]);
   if(p==="flow"){
    waveStartIndex=startIndex>=0&&startIndex<items.length?startIndex:0;
    listing=kind;rows=items;
@@ -912,11 +1014,20 @@ Rectangle {
  function back(){
   navigateBack();
  }
- function navigateBack(){if(forgetTarget){forgetTarget=null;return;}if(waveWide){waveView.item.wide=false;return;}if(cachePrompt){cachePrompt=null;return;}if(selectingCache){exitCacheSelection();return;}if(analysisOpen){analyzerLoader.item.closeView();return;}if(outputMenu){outputMenu=false;return;}if(playerMenu){playerMenu=false;return;}if(clearCacheConfirm){clearCacheConfirm=false;return;}if(coverMode){coverMode=false;return;}keyboard=false;modal=false;loginPolling=false;if(history.length){var h=history.slice(),last=h.pop();history=h;waveStartIndex=last.waveIndex||0;page=last.page;pageTitle=last.title;rows=last.rows;listing=last.listing;offset=last.offset;total=last.total;playlistId=last.playlistId;if(cachedList&&last.scroll)results.contentY=results.originY+last.scroll;}else{page="home";pageTitle="网易云音乐";}motion=-1;transition.restart();}
+ function navigateBack(){if(forgetTarget){forgetTarget=null;return;}if(waveWide){waveView.item.wide=false;return;}if(cachePrompt){cachePrompt=null;return;}if(selectingCache){exitCacheSelection();return;}if(analysisOpen){analyzerLoader.item.closeView();return;}if(outputMenu){outputMenu=false;return;}if(playerMenu){playerMenu=false;return;}if(clearCacheConfirm){clearCacheConfirm=false;return;}if(coverMode){coverMode=false;return;}keyboard=false;modal=false;loginPolling=false;if(history.length){var h=history.slice(),last=h.pop();history=h;waveStartIndex=last.waveIndex||0;page=last.page;pageTitle=last.title;rows=last.rows;listing=last.listing;offset=last.offset;total=last.total;playlistId=last.playlistId;if((cachedList||albumList||localList||listing==="album")&&last.scroll)results.contentY=results.originY+last.scroll;}else{page="home";pageTitle="网易云音乐";}motion=-1;transition.restart();}
  function chooseTab(t){playerMenu=false;clearCacheConfirm=false;coverMode=false;tab=t;history=[];keyboard=false;loginPolling=false;notice="";rows=[];page=["home","search","library","settings"][t];pageTitle=["网易云音乐","搜索","我的音乐","设置"][t];motion=1;transition.restart();if(t===2&&networkConnected&&!clockNeedsSync&&!pending&&!sessionData.busy&&sessionData.savedAccount!==false&&!sessionData.accountExpired){wantAccount();restoreSession(sessionData,false);}}
  function time(ms){var s=Math.max(0,Math.floor((ms||0)/1000));return Math.floor(s/60)+":"+(s%60<10?"0":"")+(s%60);}
  function artVersion(id){return String(id)===String(song.id)?sessionData.artRevision||0:thumbnailVersion(id);}
  function art(id){return id && api ? api+"art/"+id+"?v="+artVersion(id)+"r"+(imageRetries[id]||0) : "";}
+ function coverKey(track){
+  if(!track||track.id===undefined||track.id===null||String(track.id)==="")return "";
+  var id=String(track.id);
+  if(page==="list"&&listing==="albums")return "a"+id;
+  if(page==="list"||page==="search"){
+   if(listing==="daily"||listing==="playlist"||listing==="album"||listing==="favorites"||listing==="search")return "s"+id;
+  }
+  return id;
+ }
  function load(kind,title,id){cancelCatalog();catalogRefreshTried=false;go("list",title);listing=kind;playlistId=id||"";rows=[];offset=0;total=0;fetchRows();}
  readonly property bool dailyList:page==="list"&&listing==="daily"
  readonly property string dailyHint:!networkConnected?"连接手机热点后查看":clockNeedsSync?"请先校准播放器时间":
@@ -944,11 +1055,101 @@ Rectangle {
   if(!header||Number(header[1])!==expected){notice="每日推荐读取失败，请重试";return;}
   parseRows(text);results.positionViewAtBeginning();
  }
- function fetchRows(){if(listing==="cached"){fetchCache();return;}action(listing,listing==="playlist"?playlistId+":"+offset:String(offset));}
- function playAt(i){if(listing==="playlists"){load("playlist",rows[i].name,rows[i].id);return;}playFlow(i);}
+ function fetchRows(){
+  if(listing==="cached"){fetchCache();return;}
+  if(listing==="local"){localCurrent="";localMore=false;fetchLocal(offset);return;}
+  action(listing,(listing==="playlist"||listing==="album")?playlistId+":"+offset:String(offset));
+ }
+ function playAt(i){
+  if(i<0||i>=rows.length)return;
+  if(playlistList||albumList){load(albumList?"album":"playlist",rows[i].name,rows[i].id);return;}
+  playFlow(i);
+ }
  // consume() treats the first status as a baseline. A scan that completes
  // before then would be mistaken for the preceding session's last result.
  function fetchCache(){cancelCatalog();if(firstStatus||pending||sessionData.busy){cacheFetchPending=true;notice="正在读取缓存…";return;}cacheFetchPending=false;action("cached","0");}
+ // Folder lists and tracks are independent, short-lived scans. Never let a
+ // delayed reply replace another page, even after opening the same folder.
+ readonly property string localFolder:sessionData.localFolder||"i:"
+ readonly property string downloadFolder:sessionData.downloadFolder||(cacheToSd?"sd:NetEase":"i:NetEase")
+ property string localCurrent:""
+ property bool localMore:false
+ property int browseEpoch:0
+ property bool browseBusy:false
+ property var folderRows:[]
+ property bool foldersTruncated:false
+ property string folderTarget:""
+ property string folderBrowse:""
+ Timer {id:browseRetry;interval:600;property var retry:null
+  onTriggered:{var f=retry;retry=null;if(f)f();}
+ }
+ function cancelBrowse(){
+  browseEpoch++;browseBusy=false;browseRetry.stop();browseRetry.retry=null;
+  if(page!=="folders"||!visible)folderRows=[];
+ }
+ function browse(route,accept){
+  cancelBrowse();browseBusy=true;notice="";
+  var epoch=browseEpoch,attempt=0;
+  function read(){
+   request("GET",route,null,function(code,text){
+    if(epoch!==browseEpoch)return;
+    if(code===202&&++attempt<50){browseRetry.retry=read;browseRetry.restart();return;}
+    browseBusy=false;
+    if(code===200){
+     try{if(accept(JSON.parse(text)))return;}catch(e){}
+    }
+    notice=code===202?"扫描超时，请重新打开目录":"目录读取失败，请检查存储";
+   });
+  }
+  read();
+ }
+ function fetchLocal(start){
+  browse("local-tracks?offset="+start,function(data){
+   if(!localList||!Array.isArray(data.items)||data.items.length>20||data.offset!==start)return false;
+   localCurrent=data.folder||localFolder;localMore=data.more===true&&data.items.length===20;
+   rows=data.items;offset=start;total=Math.max(Number(data.total)||0,start+rows.length);
+   results.positionViewAtBeginning();
+   return true;
+  });
+ }
+ function folderLabel(key){
+  var prefix=key.indexOf("sd:")===0?"SD 卡 MUSIC":"机身 MUSIC";
+  var path=key.replace(/^(sd|i):/,"");
+  return prefix+(path?"/"+path:"");
+ }
+ function folderName(key){
+  if(!key)return "选择存储";
+  if(key==="i:"||key==="sd:")return folderLabel(key);
+  return key.slice(Math.max(key.indexOf(":")+1,key.lastIndexOf("/")+1));
+ }
+ function folderParent(key){
+  var split=key.lastIndexOf("/");
+  if(split>=0)return key.slice(0,split);
+  var root=key.slice(0,key.indexOf(":")+1);
+  return key===root?"":root;
+ }
+ function folderChildren(key,all){
+  var items=[];
+  for(var i=0;i<all.length;i++){
+   var f=all[i];
+   if(typeof f==="string"&&/^(i|sd):/.test(f)&&folderParent(f)===key)items.push(f);
+  }
+  return items.sort();
+ }
+ function openFolder(target){
+  folderTarget=target;folderBrowse="";folderRows=[];foldersTruncated=false;
+  go("folders",target==="local"?"本地音乐文件夹":"下载文件夹");
+  browse(target+"-folders",function(data){
+   if(page!=="folders"||!Array.isArray(data.folders))return false;
+   folderRows=data.folders;foldersTruncated=data.truncated===true;
+   return true;
+  });
+ }
+ function chooseFolder(){
+  if(page!=="folders"||!folderBrowse||browseBusy||pending||folderRows.indexOf(folderBrowse)<0)return;
+  if(folderTarget==="download"&&batchRunning){showToast("请先停止批量缓存");return;}
+  action(folderTarget+"-folder",folderBrowse);
+ }
  function cacheSize(n){return (n/1048576).toFixed(1)+" MB";}
  function clearPlaybackCache(){clearCacheConfirm=false;action("clear-cache","",{confirm:true});}
  function parseRows(text){var a=[],lines=text.split("\n");total=0;for(var i=0;i<lines.length;i++){var s=lines[i].split("\t");if(s[0]==="page"){offset=Number(s[1]);total=Number(s[2]);}else if(s.length>=4 && /^\d+$/.test(s[0]))a.push({id:s[0],duration:Number(s[1]),name:s[2],artist:s[3]});}rows=a;}
@@ -963,13 +1164,13 @@ Rectangle {
   if(typeof sessionData.lyricRevision!=="number"||sessionData.lyricRevision===lyricSeen)return;
   lyricSeen=sessionData.lyricRevision;
   var raw=sessionData.lyrics||"",cues=sessionData.lyricCues;
-  if(!cues){lyrics=parseLyrics(raw,false);return;}
+  if(!cues){lyrics=groupLyricTranslations(parseLyrics(raw,false));return;}
   var rows=[],stride=raw.length+1;
   for(var i=0;i<cues.length;i++){
    var cue=cues[i];
    rows.push({at:Math.floor(cue/stride),text:lyricAt(raw,cue%stride)});
   }
-  lyrics=rows;
+  lyrics=groupLyricTranslations(rows);
  }
  // Validate only a newly published index. A malformed optional index must
  // not suppress the raw LRC, or be carried across a lyric revision.
@@ -990,8 +1191,8 @@ Rectangle {
   // its millisecond time and source line offset; the service caps LRC at 64 KiB.
   // Sorting also handles shared lines, out-of-order tags and duplicate times.
   var a=[],stride=text.length+1,re=/\[(\d+):(\d+(?:\.\d+)?)\]/g;
-  for(var start=0;start<text.length;start=end+1){
-   var end=text.indexOf("\n",start);
+  for(var start=0,end;start<text.length;start=end+1){
+   end=text.indexOf("\n",start);
    if(end<0)end=text.length;
    var line=text.substring(start,end),words=lyricWords(line),m;
    if(!words)continue;
@@ -1003,13 +1204,46 @@ Rectangle {
   }
   return compact?a.sort(function(a,b){return a-b;}):a.sort(function(a,b){return a.at-b.at;});
  }
- function lyricOffset(index,stride,elapsed){
-  var lo=0,hi=index.length,limit=(Math.floor(elapsed)+1)*stride;
+ function lyricIsTranslation(text){return text.indexOf(app.lyricTranslationPrefix)===0;}
+ function lyricPlain(text){return lyricIsTranslation(text)?text.substring(app.lyricTranslationPrefix.length).trim():text;}
+ // Pair same-timestamp 〔译〕 lines with their original line so neither the
+ // full-screen list nor the compact player shows translations as stray rows.
+ function groupLyricTranslations(rows){
+  var out=[],trans={};
+  for(var i=0;i<rows.length;i++){
+   var r=rows[i],text=r.text||"";
+   if(!text)continue;
+   if(lyricIsTranslation(text)){
+    var body=lyricPlain(text);
+    if(body&&trans[r.at]===undefined)trans[r.at]=body;
+   }else out.push(r);
+  }
+  for(var j=0;j<out.length;j++)if(trans[out[j].at]!==undefined)out[j].translation=trans[out[j].at];
+  return out;
+ }
+ // The compact player keeps only a numeric cue index. Decode the selected
+ // timestamp group once to recover both its original and its translation.
+ function compactLyric(raw,index,elapsed){
+  var empty={text:"",translation:"",at:0};
+  if(!raw||!index||!index.length)return empty;
+  var stride=raw.length+1,lo=0,hi=index.length,limit=(Math.floor(elapsed)+1)*stride;
   while(lo<hi){
    var mid=Math.floor((lo+hi)/2);
    if(index[mid]<limit)lo=mid+1;else hi=mid;
   }
-  return lo?index[lo-1]%stride:-1;
+  if(!lo)return empty;
+  var at=Math.floor(index[lo-1]/stride),first=lo-1,last=lo;
+  while(first>0&&Math.floor(index[first-1]/stride)===at)first--;
+  while(last<index.length&&Math.floor(index[last]/stride)===at)last++;
+  var original="",translation="";
+  for(var i=first;i<last;i++){
+   var words=lyricAt(raw,index[i]%stride);
+   if(!words)continue;
+   if(lyricIsTranslation(words)){if(!translation)translation=lyricPlain(words);}
+   else original=words;
+  }
+  if(!original)translation="";
+  return {text:original,translation:translation,at:at};
  }
  function lyricAt(text,start){
   if(start<0)return "";
@@ -1038,12 +1272,19 @@ Rectangle {
    }
    thumbnailSeen=s.thumbnailRevision;
   }
+  if(!pending&&typeof s.lyricSize==="number"&&s.lyricSize>=28&&s.lyricSize<=60)
+   lyricFontSize=Math.round(s.lyricSize);
   var vr=typeof s.volumeRevision==="number"?s.volumeRevision:0;
   if(dspWaiting>=0&&s.dspRequested===dspWaiting){
    dspWaiting=-1;dspTimeout.stop();
    showToast(s.dspPersistent===true?"已保存 · 下次播放生效":"下次播放生效");
   }
   if(volumeSeen>=0&&vr!==volumeSeen&&s.active)showVolume(s.player.volume);
+  if(!firstStatus&&s.batch&&s.batch.current&&!s.batch.running&&
+     (singleCachePending||batchRunning||s.batch.status!==cacheBatch.status)){
+   singleCachePending=false;
+   showToast(batchCaption(s.batch));
+  }
   var refreshAfterBatch=cachedList&&batchRunning&&(!s.batch||!s.batch.running);
   if(refreshAfterBatch)cacheFetchPending=true;
   var first=firstStatus;firstStatus=false;
@@ -1104,6 +1345,9 @@ Rectangle {
   }
   else if(k==="account")consumeAccount(s,r);
   else if(k==="daily")acceptDaily(r,!!s.message);
+  else if(k==="albums"||k==="album"){
+   if(k===listing&&page==="list"&&!s.message){parseRows(r);results.positionViewAtBeginning();}
+  }
   else if(k==="search"||k==="favorites"||k==="playlists"||k==="playlist"){if(k===listing && (page==="list"||page==="search"))parseRows(r);}
   else if(k==="cached"||k==="clear-cache"||k==="delete-cache"){
    applyCacheResult(k,r);
@@ -1122,9 +1366,11 @@ Rectangle {
  property bool resyncStatus:true
  function resetPoll(){pollEpoch++;polling=false;resyncStatus=true;deferredSession=null;}
  function poll(){if(!polling&&visible&&api&&!closing)requestStatus();}
+ function validQueueRevision(n){
+  return typeof n==="number"&&n>=0&&n<=4294967295&&Math.floor(n)===n;
+ }
  function hasQueueCursor(s){
-  return typeof s.queueRevision==="number"&&s.queueRevision>=0&&s.queueRevision<=4294967295&&
-         Math.floor(s.queueRevision)===s.queueRevision&&Array.isArray(s.queue)&&s.queue.length===s.queueCount&&s.queueCount<=20;
+  return validQueueRevision(s.queueRevision)&&Array.isArray(s.queue)&&s.queue.length===s.queueCount&&s.queueCount<=20;
  }
  // The client owns the acknowledged snapshot. Never carry a song over a
  // missing queue edit, a lost reply, a conflicting identity or a reopen.
@@ -1256,7 +1502,7 @@ Rectangle {
   asynchronous:true;cache:false;fillMode:Image.PreserveAspectCrop
   // A temporary visibility edge during reparenting must not reload the file.
   readonly property string targetArt:app.visible&&app.mediaPage&&app.boundedArtwork&&!app.analysisOpen&&
-       (!!app.player.catalog||(app.streamingFlac&&app.sessionData.artState==="ready"))&&app.song.id?app.art(app.song.id):""
+       (!!app.player.catalog||app.sessionData.artState==="ready")&&app.song.id?app.art(app.song.id):""
   property int pressure:2
   property int decodePixels:0
   property int generation:0
@@ -1424,15 +1670,18 @@ Rectangle {
    MouseArea {objectName:"CloudOutputShortcut";anchors.fill:parent;onClicked:outputMenu=!outputMenu}
   }
   Item {id:cacheRing;objectName:"ZX300CacheRing";x:388;y:4;width:64;height:72;scale:0.74;transformOrigin:Item.TopRight
-   property int percent:app.cachePercent
-   property real visualPercent:Math.max(0,app.cachePercent)
+   readonly property bool manual:app.batchRunning&&app.cacheBatch.current===true
+   readonly property bool held:!manual&&app.player.paused===true&&
+     (app.cacheInfo.target==="next"||!app.player.offline)&&["connecting","retrying","downloading"].indexOf(app.cacheInfo.phase)>=0
+   property int percent:manual?Math.round(100*app.batchProgress(app.cacheBatch)):app.cachePercent
+   property real visualPercent:Math.max(0,percent)
    Behavior on visualPercent {NumberAnimation {duration:220;easing.type:Easing.OutCubic}}
    readonly property bool drawing:visible&&!app.coverMode&&!app.analysisOpen
-   readonly property bool failed:app.cacheInfo.phase==="failed"
+   readonly property bool failed:!manual&&app.cacheInfo.phase==="failed"
    onDrawingChanged:if(drawing)ring.requestPaint()
    onFailedChanged:if(drawing)ring.requestPaint()
    onVisualPercentChanged:if(drawing)ring.requestPaint()
-   property bool spinning:app.cachePending
+   property bool spinning:!manual&&!held&&app.cachePending
    onSpinningChanged:if(drawing)ring.requestPaint()
    property real angle:0
    onAngleChanged:if(drawing)ring.requestPaint()
@@ -1441,8 +1690,12 @@ Rectangle {
     c.strokeStyle=cacheRing.failed?app.dangerInk:app.accent;var start=-Math.PI/2+(cacheRing.spinning?cacheRing.angle*Math.PI/180:0);var span=cacheRing.spinning?Math.PI*.6:Math.max(0,Math.min(100,cacheRing.visualPercent))*Math.PI*2/100;
     if(span>0){c.beginPath();c.arc(27,27,24,start,start+span);c.stroke();}
    }}
-   Text {font.family:app.uiFont;x:0;y:17;width:64;text:app.cachePercent>=0?app.cachePercent+"%":app.cachePending?"…":"—";color:primary;font.pixelSize:app.cachePercent===100?16:18;horizontalAlignment:Text.AlignHCenter}
-   Text {font.family:app.uiFont;x:-4;y:54;width:72;text:app.cacheInfo.phase==="retrying"?"重试中":app.cacheInfo.phase==="failed"?"缓存失败":app.sessionData.audioReconnecting?"重连中":app.sessionData.outputSwitching?"切换中":app.cachePending?"连接中":app.cacheInfo.target==="next"?"下首":app.fillingAudio?"缓冲中":"当前";color:secondary;font.pixelSize:13;horizontalAlignment:Text.AlignHCenter}
+   Text {font.family:app.uiFont;x:0;y:17;width:64;text:cacheRing.percent>=0?cacheRing.percent+"%":cacheRing.spinning?"…":"—";color:primary;font.pixelSize:cacheRing.percent===100?16:18;horizontalAlignment:Text.AlignHCenter}
+   MouseArea {objectName:"CloudCacheRingAction";anchors.fill:parent
+    enabled:app.mediaPage&&!app.coverMode&&!app.analysisOpen&&!pending&&(app.batchRunning||app.canCacheTrack)
+    Accessible.role:Accessible.Button;Accessible.name:app.batchRunning?"查看缓存任务":"缓存当前歌曲"
+    onClicked:if(app.batchRunning)app.load("cached","已缓存音乐");else app.offerCurrentCache()}
+   Text {objectName:"CloudCacheRingLabel";font.family:app.uiFont;x:-4;y:54;width:72;text:cacheRing.manual?"保存中":cacheRing.held?"已暂停":app.cacheInfo.phase==="retrying"?"重试中":app.cacheInfo.phase==="failed"?"缓存失败":app.sessionData.audioReconnecting?"重连中":app.sessionData.outputSwitching?"切换中":app.cachePending?"连接中":app.cacheInfo.target==="next"?"下首":app.fillingAudio?"缓冲中":"当前";color:secondary;font.pixelSize:13;horizontalAlignment:Text.AlignHCenter}
   }
  }
  Item {id:content;visible:!mediaPage&&page!=="flow";x:contentInset;y:coverList?76:96;width:480-contentInset*2;height:(coverList?800:(song.id?658:718))-y;clip:true
@@ -1473,17 +1726,20 @@ Rectangle {
      }
     }
     Text {x:18;font.family:app.uiFont;text:"收藏与发现";color:secondary;font.pixelSize:app.sectionType}
-    Rectangle {width:432;height:234;radius:app.groupRadius;color:menuSurface;border.width:1;border.color:menuEdge
+    Rectangle {width:432;height:390;radius:app.groupRadius;color:menuSurface;border.width:1;border.color:menuEdge
      Column {width:432
-      Repeater {model:[{name:"每日推荐",symbol:"daily",kind:"daily"},{name:"我的歌单",detail:"创建和收藏的歌单",symbol:"library",kind:"playlists"},{name:"发现歌曲",detail:"搜索歌曲与歌手",symbol:"search",kind:"search"}]
+      Repeater {model:[{name:"每日推荐",symbol:"daily",kind:"daily"},{name:"我的歌单",detail:"创建和收藏的歌单",symbol:"library",kind:"playlists"},
+                       {name:"收藏的专辑",detail:"按专辑浏览收藏",symbol:"coverflow",kind:"albums"},
+                       {name:"本地音乐",detail:app.folderLabel(app.localFolder),symbol:"music",kind:"local"},
+                       {name:"发现歌曲",detail:"搜索歌曲与歌手",symbol:"search",kind:"search"}]
        Item {width:432;height:78
         Rectangle {anchors.fill:parent;radius:app.groupRadius;color:homeHit.pressed?menuPressed:"transparent"}
         Loader {x:18;y:25;width:28;height:28;sourceComponent:glyph;property string symbol:modelData.symbol;property color ink:symbol==="daily"?app.accent:app.primary}
         Text {font.family:app.uiFont;x:60;y:11;text:modelData.name;color:primary;font.pixelSize:app.rowType}
-        Text {font.family:app.uiFont;x:60;y:43;text:modelData.kind==="daily"?app.dailyHint:modelData.detail;color:secondary;font.pixelSize:app.detailType}
+        Text {font.family:app.uiFont;x:60;y:43;width:322;elide:Text.ElideMiddle;textFormat:Text.PlainText;text:modelData.kind==="daily"?app.dailyHint:modelData.detail;color:secondary;font.pixelSize:app.detailType}
         Loader {x:394;y:29;width:20;height:20;sourceComponent:glyph;property string symbol:"chevron";property color ink:secondary}
-        Rectangle {x:60;y:77;width:354;height:1;color:line;visible:index<2}
-        MouseArea {id:homeHit;objectName:modelData.kind==="daily"?"CloudDailyEntry":"";anchors.fill:parent;onClicked:modelData.kind==="daily"?app.openDaily(0):modelData.kind==="search"?chooseTab(1):load(modelData.kind,modelData.name)}
+        Rectangle {x:60;y:77;width:354;height:1;color:line;visible:index<4}
+        MouseArea {id:homeHit;objectName:modelData.kind==="daily"?"CloudDailyEntry":modelData.kind==="albums"?"CloudAlbumsEntry":modelData.kind==="local"?"CloudLocalEntry":"";anchors.fill:parent;onClicked:modelData.kind==="daily"?app.openDaily(0):modelData.kind==="search"?chooseTab(1):load(modelData.kind,modelData.name)}
        }
       }
      }
@@ -1504,7 +1760,7 @@ Rectangle {
     Text {font.family:app.uiFont;width:432;horizontalAlignment:Text.AlignHCenter;text:app.networkConnected?"轻点上方搜索框输入关键词":"请在设置中连接手机热点";color:secondary;font.pixelSize:app.detailType}
    }
   }
-  Text {font.family:app.uiFont;visible:page==="list"&&!dailyList&&!sessionData.busy&&rows.length===0&&!notice&&!catalogJob;y:150;width:parent.width;horizontalAlignment:Text.AlignHCenter;lineHeight:1.3;text:listing==="cached"?"暂无完整缓存的歌曲\n联网播放并缓存完成后，会自动保留在这里":"这里还没有内容\n可先搜索歌曲，或登录后查看收藏";color:secondary;font.pixelSize:20;wrapMode:Text.Wrap}
+  Text {font.family:app.uiFont;visible:page==="list"&&!dailyList&&!sessionData.busy&&rows.length===0&&!notice&&!catalogJob&&!browseBusy;y:150;width:parent.width;horizontalAlignment:Text.AlignHCenter;lineHeight:1.3;text:app.localList?"这个文件夹没有可播放的歌曲\n请选择存放 MP3 或 FLAC 的文件夹":listing==="cached"?"暂无完整缓存的歌曲\n联网播放并缓存完成后，会自动保留在这里":"这里还没有内容\n可先搜索歌曲，或登录后查看收藏";color:secondary;font.pixelSize:20;wrapMode:Text.Wrap}
   Column {visible:dailyList&&!rows.length;anchors.horizontalCenter:parent.horizontalCenter;y:148;spacing:20;z:1
    Text {objectName:"CloudDailyStatus";anchors.horizontalCenter:parent.horizontalCenter;font.family:app.uiFont;font.pixelSize:21;color:secondary
     text:dailyRequest>=0?"正在获取今日推荐…":!app.networkConnected||!app.accountSaved||clockNeedsSync?dailyHint:notice?"暂时无法获取每日推荐":"今天暂无推荐歌曲"}
@@ -1519,7 +1775,7 @@ Rectangle {
    Text {x:18;y:10;width:316;text:app.batchCaption(cacheBatch);textFormat:Text.PlainText;elide:Text.ElideRight;color:primary;font.family:app.uiFont;font.pixelSize:20;font.bold:true}
    Text {x:18;y:40;width:316;text:app.batchSummary(cacheBatch);elide:Text.ElideRight;color:secondary;font.family:app.uiFont;font.pixelSize:16}
    Rectangle {x:18;y:67;width:300;height:3;radius:2;color:menuEdge
-    Rectangle {width:cacheBatch.total?parent.width*Math.min(1,app.batchCount(cacheBatch)/cacheBatch.total):0;height:3;radius:2;color:primary}
+    Rectangle {width:parent.width*app.batchProgress(cacheBatch);height:3;radius:2;color:primary}
    }
    Rectangle {x:338;y:16;width:88;height:46;radius:23;color:stopTap.pressed?menuPressed:menuSurface
     Text {anchors.centerIn:parent;color:primary;font.family:app.uiFont;font.pixelSize:18;text:batchRunning?"停止":"收起"}
@@ -1616,9 +1872,9 @@ Rectangle {
    onOriginYChanged:if(listBank&&!catalogScroll.running)catalogScroll.start()
    onHeightChanged:if(listBank&&!catalogScroll.running)catalogScroll.start()
    header:Item {width:results.width;height:page==="headphones"?166:page==="network"?124:app.coverList?54:0;visible:height>0&&(!app.dailyList||app.rows.length>0)
-    Text {visible:page!=="headphones"&&page!=="network";font.family:app.uiFont;x:24;y:13;width:app.cachedList||app.batchList?180:310;elide:Text.ElideRight
-     text:app.selectingCache?"已选 "+selectedCacheIds.length+" 首":app.cachedList?"离线 · "+(total||rows.length)+" 首":app.playlistList?"我的与收藏的歌单":app.dailyList&&total>20?(offset+1)+"–"+(offset+rows.length)+" / "+total+" 首":(app.batchList?total||rows.length:rows.length)+" 首歌曲";color:secondary;font.pixelSize:18}
-    Rectangle {x:198;y:2;width:140;height:44;radius:22;visible:app.dailyList
+    Text {visible:page!=="headphones"&&page!=="network";font.family:app.uiFont;x:24;y:13;width:app.cachedList||app.batchList||app.dailyList||app.localList||listing==="album"?168:310;elide:Text.ElideRight
+     text:app.selectingCache?"已选 "+selectedCacheIds.length+" 首":app.cachedList?"离线 · "+(total||rows.length)+" 首":app.playlistList?"我的与收藏的歌单":app.albumList?(total||rows.length)+" 张专辑":app.localList?app.folderName(app.localCurrent||app.localFolder):(app.dailyList||listing==="album")&&total>20?(offset+1)+"–"+(offset+rows.length)+" / "+total+" 首":(app.batchList?total||rows.length:rows.length)+" 首歌曲";color:secondary;font.pixelSize:18}
+    Rectangle {x:198;y:2;width:140;height:44;radius:22;visible:app.dailyList||(page==="list"&&listing==="album"&&rows.length>0)
      color:dailyPlay.pressed?menuPressed:menuSurface;border.color:menuEdge;border.width:1
      Loader {x:14;y:11;width:22;height:22;active:parent.visible;sourceComponent:glyph;property string symbol:"play";property color ink:app.accent}
      Text {anchors.centerIn:parent;anchors.horizontalCenterOffset:12;font.family:app.uiFont;font.pixelSize:18;color:primary;text:total>20?"播放本页":"播放全部"}
@@ -1651,7 +1907,11 @@ Rectangle {
            sessionData.network==="failed"&&rows.length?"上次连接失败，请检查蓝牙网络共享后重新选择手机。":
            "开启手机蓝牙网络共享，保持蓝牙设置页亮屏。选择后请在手机上确认配对。")}
     }
-    Rectangle {visible:app.coverList&&listing!=="playlists"&&!app.selectingCache&&!catalogJob;x:parent.width-130;y:2;width:108;height:44;radius:22;color:"#18ffffff";Text {font.family:app.uiFont;anchors.centerIn:parent;text:"封面浏览";color:primary;font.pixelSize:18}MouseArea {objectName:"CloudFlowEntry";anchors.fill:parent;onClicked:openFlow()}}
+    Rectangle {visible:app.localList;x:198;y:2;width:140;height:44;radius:22;color:localPick.pressed?menuPressed:menuSurface;border.color:menuEdge;border.width:1
+     Text {font.family:app.uiFont;anchors.centerIn:parent;text:"选择文件夹";color:primary;font.pixelSize:18}
+     MouseArea {id:localPick;objectName:"CloudLocalFolderEntry";anchors.fill:parent;onClicked:app.openFolder("local")}
+    }
+    Rectangle {visible:app.coverList&&!app.playlistList&&!app.albumList&&!app.selectingCache&&!catalogJob;x:parent.width-130;y:2;width:108;height:44;radius:22;color:"#18ffffff";Text {font.family:app.uiFont;anchors.centerIn:parent;text:"封面浏览";color:primary;font.pixelSize:18}MouseArea {objectName:"CloudFlowEntry";anchors.fill:parent;onClicked:openFlow()}}
     Column {visible:page==="headphones";x:18;width:396;spacing:12
      Text {width:396;font.family:app.uiFont;font.pixelSize:24;color:primary;text:audioScanPending?"正在准备蓝牙…":scanState==="scanning"?"正在搜索耳机…":scanState==="error"?"搜索未完成":rows.length?"附近的设备":"未发现耳机"}
      Text {width:396;font.family:app.uiFont;font.pixelSize:app.detailType;color:secondary;wrapMode:Text.Wrap;text:scanState==="error"?scanError:"请让耳机进入配对状态，并靠近播放器。搜索通常需 10–15 秒，请只选择你的耳机。";maximumLineCount:3;elide:Text.ElideRight}
@@ -1705,15 +1965,15 @@ Rectangle {
      Image {id:rowImage
       objectName:"CloudRowArt"+index;anchors.fill:parent;visible:page!=="network"&&page!=="headphones"
       source:visible&&results.visible&&(!app.cachedList||inViewport)?
-        (results.indexed?admittedCover:app.cachedList?app.cachedArt(rowData):art(rowData.id)):""
+        (results.indexed?admittedCover:app.cachedArt(rowData)):""
       fillMode:Image.PreserveAspectCrop;asynchronous:true
       cache:!results.indexed&&(!app.cachedList||app.rows.length<=20)
       sourceSize:Qt.size(coverPixels,coverPixels)
-      onStatusChanged:if(status===Image.Error)queueArtRetry(rowData.id)
+      onStatusChanged:if(status===Image.Error)queueArtRetry(app.coverKey(rowData))
      }
     }
-    Text {font.family:app.uiFont;x:app.coverList?230:80;y:app.coverList?38:17;width:app.coverList?(app.cachedList||app.playlistList?174:230):272;text:rowData.name;textFormat:Text.PlainText;color:primary;font.pixelSize:app.coverList?22:23;font.bold:app.coverList||rowData.id===song.id;elide:Text.ElideRight}
-    Text {font.family:app.uiFont;x:app.coverList?230:80;y:app.coverList?76:54;width:app.coverList?(app.cachedList||app.playlistList?174:230):272;text:page==="network"?(rowData.id===sessionData.phone?(app.networkConnected?"当前热点":"已保存的手机"):"轻点连接"):(rowData.artist||"");color:secondary;font.pixelSize:app.detailType;textFormat:Text.PlainText;elide:Text.ElideRight}
+    Text {font.family:app.uiFont;x:app.coverList?230:80;y:app.coverList?38:17;width:app.coverList?(app.cachedList||app.playlistList?174:230):272;text:rowData.name||"";textFormat:Text.PlainText;color:primary;font.pixelSize:app.coverList?22:23;font.bold:app.coverList||rowData.id===song.id;elide:Text.ElideRight}
+    Text {font.family:app.uiFont;x:app.coverList?230:80;y:app.coverList?76:54;width:app.coverList?(app.cachedList||app.playlistList?174:230):272;text:page==="network"?(rowData.id===sessionData.phone?(app.networkConnected?"当前热点":"已保存的手机"):"轻点连接"):(rowData.artist||"")+(app.albumList&&rowData.duration?" · "+rowData.duration+" 首":app.localList&&rowData.album?" · "+rowData.album:"");color:secondary;font.pixelSize:app.detailType;textFormat:Text.PlainText;elide:Text.ElideRight}
     Loader {objectName:"CloudCachedBadge"+index;visible:listing==="cached"&&!!rowData.id;active:results.indexed||visible;x:app.coverList?230:80;y:app.coverList?102:80;width:88;height:24;sourceComponent:results.indexed?compactBadge:qualityBadge;property var badgeStyle:app.sourceBadgeStyle(rowData.quality||{})}
     Rectangle {visible:page!=="network"&&page!=="headphones";x:app.coverList?172:80;y:parent.height-1;width:parent.width-x;height:1;color:line}
     // A recycled physical slot must never forward a stale press to a new song.
@@ -1723,7 +1983,7 @@ Rectangle {
     MouseArea {id:rowHit;objectName:"CloudTrackRow"+index;anchors.fill:parent;enabled:!!rowData.id&&(page==="network"?!app.phoneControlsBusy:page!=="headphones"||(!pending&&!sessionData.busy&&!scanBusy))
      onPressed:{pressedIndex=index;pressedId=String(rowData.id);}
      onClicked:{if(!samePress)return;if(app.cachedList&&app.selectingCache)app.toggleCacheId(rowData.id);else if(page==="network")app.selectPhone(rowData.id);else if(page==="headphones")action("select-headphone",rowData.id);else if(page==="queue")playFlow(index);else playAt(index);}
-     onPressAndHold:{if(!samePress)return;if(app.cachedList&&!app.batchRunning){app.selectingCache=true;app.toggleCacheId(rowData.id);}else if(listing!=="playlists"&&page!=="network"&&page!=="headphones"){selectedSong=rowData;modal=true;}}
+     onPressAndHold:{if(!samePress)return;if(app.cachedList&&!app.batchRunning){app.selectingCache=true;app.toggleCacheId(rowData.id);}else if(!app.playlistList&&!app.albumList&&!rowData.local&&!rowData.localPath&&page!=="network"&&page!=="headphones"){selectedSong=rowData;modal=true;}}
     }
     MouseArea {
      id:trackTool;objectName:"CloudTrackTool"+index
@@ -1752,7 +2012,17 @@ Rectangle {
    }
    }
    footer:Item {width:results.width;visible:height>0;height:app.coverList?150:(page==="network"||page==="headphones"||paged)?80:0
-    property bool paged:(page==="search"||page==="list")&&!app.cachedList&&total>20
+    property bool paged:(page==="search"||page==="list")&&!app.cachedList&&!app.localList&&total>20
+    Row {visible:app.localList&&(app.localMore||offset>0);x:24;y:4;spacing:12
+     Repeater {model:2
+      Rectangle {width:210;height:60;radius:app.groupRadius;color:localPage.pressed?menuPressed:menuSurface;opacity:localPage.enabled?1:0.4
+       Text {anchors.centerIn:parent;font.family:app.uiFont;color:primary;font.pixelSize:21;text:index?"下一页":"上一页"}
+       MouseArea {id:localPage;objectName:index?"CloudLocalNext":"CloudLocalPrevious";anchors.fill:parent
+        enabled:!app.browseBusy&&(index?app.localMore:app.offset>0)
+        onClicked:app.fetchLocal(index?app.offset+app.rows.length:Math.max(0,app.offset-20))}
+      }
+     }
+    }
     Text {opacity:scanAgainHit.enabled?1:0.4;font.family:app.uiFont;visible:parent.paged||page==="network"||page==="headphones";anchors.horizontalCenter:parent.horizontalCenter;y:18;text:(page==="network"||page==="headphones")?(page==="headphones"?"重新扫描附近耳机":"重新扫描附近手机"):(offset+rows.length<total?"加载下一页":"返回第一页");color:accent;font.pixelSize:23}
     MouseArea {id:scanAgainHit;objectName:"CloudScanAgain";anchors.fill:parent;enabled:page==="network"?!app.phoneControlsBusy:!pending&&!sessionData.busy&&!scanBusy&&dailyRequest<0&&(parent.paged||page==="headphones");onClicked:{if(page==="headphones")scanHeadphones();else if(page==="network")app.networkAction("scan");else if(app.dailyList)app.openDaily(offset+rows.length<total?offset+20:0);else{offset=offset+rows.length<total?offset+20:0;fetchRows();}}}
    }
@@ -1788,7 +2058,7 @@ Rectangle {
    Column {id:settingsColumn;width:432;spacing:12
     Repeater {model:[
      {label:"设备与服务",items:[{key:"connection",name:"蓝牙联网",detail:app.networkConnected?app.hotspotTitle+" · 已连接":app.hotspotName?app.hotspotName+" · "+app.hotspotState:"选择手机热点",symbol:"bluetooth"},{key:"account",name:"网易云账号",detail:app.accountLabel,symbol:"user"}]},
-     {label:"聆听",items:[{key:"output",name:"音频输出",detail:outputName(sessionData.audioOutput),symbol:"volume"},{key:"quality",name:"音源与音质",detail:qualityName(sessionData.quality||"default"),symbol:"music"},{key:"cache",name:"播放缓存",detail:app.cacheToSd?"SD 卡 / NetEase":"MUSIC / NetEase",symbol:"download"}]}
+     {label:"聆听",items:[{key:"output",name:"音频输出",detail:outputName(sessionData.audioOutput),symbol:"volume"},{key:"quality",name:"音源与音质",detail:qualityName(sessionData.quality||"default"),symbol:"music"},{key:"cache",name:"播放缓存",detail:app.folderLabel(app.downloadFolder),symbol:"download"}]}
     ]
      Column {id:settingsGroup;width:432;spacing:8;property var group:modelData
       Text {x:18;font.family:app.uiFont;text:settingsGroup.group.label;color:secondary;font.pixelSize:18}
@@ -1980,7 +2250,35 @@ Rectangle {
 
   }
   }
-  Column {visible:page==="cache-settings";width:432;spacing:14
+  Column {visible:page==="folders";width:432;spacing:10
+   Text {width:432;font.family:app.uiFont;font.pixelSize:19;color:secondary;textFormat:Text.PlainText;elide:Text.ElideMiddle
+    text:folderBrowse?folderLabel(folderBrowse):"当前 · "+folderLabel(folderTarget==="local"?localFolder:downloadFolder)}
+   Row {visible:!!folderBrowse;spacing:12
+    Repeater {model:2
+     Rectangle {width:210;height:60;radius:app.groupRadius;color:folderNav.pressed?menuPressed:index?accent:menuSurface
+      Text {anchors.centerIn:parent;font.family:app.uiFont;color:index?baseInk:primary;font.pixelSize:21;text:index?"选择此文件夹":"上一级"}
+      MouseArea {id:folderNav;objectName:index?"CloudFolderSelect":"CloudFolderUp";anchors.fill:parent;enabled:!pending
+       onClicked:if(index)app.chooseFolder();else app.folderBrowse=app.folderParent(app.folderBrowse)}
+     }
+    }
+   }
+   Text {visible:app.foldersTruncated;x:2;font.family:app.uiFont;font.pixelSize:17;color:secondary
+    text:"文件夹较多，仅显示部分目录"}
+   ListView {id:folders;objectName:"CloudFolderList";width:432;height:content.height-y-8;clip:true;boundsBehavior:Flickable.StopAtBounds
+    model:visible?app.folderChildren(app.folderBrowse,app.folderRows):[]
+    onModelChanged:positionViewAtBeginning()
+    delegate:Rectangle {width:432;height:72;color:folderHit.pressed?menuPressed:menuSurface
+     Text {x:18;width:352;anchors.verticalCenter:parent.verticalCenter;font.family:app.uiFont;color:primary;font.pixelSize:22;textFormat:Text.PlainText;text:app.folderName(modelData);elide:Text.ElideMiddle}
+     Loader {x:394;y:26;width:20;height:20;sourceComponent:glyph;property string symbol:"chevron";property color ink:secondary}
+     Rectangle {x:18;y:71;width:396;height:1;color:line}
+     MouseArea {id:folderHit;objectName:"CloudFolderRow"+index;anchors.fill:parent;enabled:!pending;onClicked:app.folderBrowse=modelData}
+    }
+    Text {visible:!app.browseBusy&&!folders.count&&!app.notice;width:432;y:80;horizontalAlignment:Text.AlignHCenter;font.family:app.uiFont;color:secondary;font.pixelSize:20
+     text:app.folderBrowse?(app.foldersTruncated?"未列出子文件夹":"没有子文件夹"):"没有可用的音乐目录"}
+   }
+  }
+  Flickable {objectName:"CloudCacheSettings";visible:page==="cache-settings";anchors.fill:parent;contentHeight:cacheColumn.height+16;clip:true;boundsBehavior:Flickable.StopAtBounds;flickDeceleration:2000
+   Column {id:cacheColumn;width:432;spacing:14
    Text {x:18;font.family:app.uiFont;font.pixelSize:app.sectionType;color:secondary;text:"本地音乐"}
    Rectangle {width:432;height:106;radius:app.groupRadius;color:cachedHit.pressed?menuPressed:menuSurface;border.color:menuEdge;border.width:1
     Loader {x:18;y:38;width:30;height:30;sourceComponent:glyph;property string symbol:"download";property color ink:accent}
@@ -2000,12 +2298,32 @@ Rectangle {
      Accessible.role:Accessible.CheckBox;Accessible.name:"缓存到 SD 卡";Accessible.checked:app.cacheToSd
      onClicked:app.toggleSd()}
    }
-   Text {font.family:app.uiFont;x:18;width:396;text:"新歌曲保存到所选存储的 MUSIC/NetEase。切换不会迁移旧歌曲，播放临时文件仍使用机身空间。";color:secondary;font.pixelSize:app.detailType;wrapMode:Text.Wrap;lineHeight:1.26}
+   Rectangle {width:432;height:82;radius:app.groupRadius;color:downloadFolderTap.pressed?menuPressed:menuSurface;border.width:1;border.color:menuEdge
+    Text {x:18;y:10;font.family:app.uiFont;font.pixelSize:22;color:primary;text:"下载文件夹"}
+    Text {x:18;y:43;width:355;font.family:app.uiFont;font.pixelSize:18;color:secondary;text:app.folderLabel(app.downloadFolder);textFormat:Text.PlainText;elide:Text.ElideMiddle}
+    Loader {x:394;y:31;width:20;height:20;sourceComponent:glyph;property string symbol:"chevron";property color ink:secondary}
+    MouseArea {id:downloadFolderTap;objectName:"CloudDownloadFolderEntry";anchors.fill:parent;enabled:!pending;onClicked:app.openFolder("download")}
+   }
+   Text {font.family:app.uiFont;x:18;width:396;text:"切换机身和 SD 卡会恢复默认的 NetEase 文件夹，已保存的歌曲不会移动。临时文件仍使用机身空间。";color:secondary;font.pixelSize:app.detailType;wrapMode:Text.Wrap;lineHeight:1.26}
+   Repeater {model:2
+    Rectangle {width:432;height:86;radius:app.groupRadius;color:cacheToggle.pressed?menuPressed:menuSurface;border.width:1;border.color:menuEdge
+     readonly property bool checked:index?app.sessionData.nextCache!==false:app.sessionData.autoCache!==false
+     Text {id:cacheLabel;x:18;y:10;font.family:app.uiFont;font.pixelSize:22;color:primary;text:index?"预缓存下一首":"播放时自动保存"}
+     Text {x:18;y:46;width:398;font.family:app.uiFont;font.pixelSize:18;color:secondary;text:index?"提前缓冲，减少切歌等待":"关闭后可轻点播放页的进度环手动缓存"}
+     Rectangle {x:354;y:10;width:58;height:32;radius:16;color:parent.checked?accent:line
+      Rectangle {x:parent.parent.checked?29:3;y:3;width:26;height:26;radius:13;color:primary}
+     }
+     MouseArea {id:cacheToggle;objectName:index?"CloudNextCacheToggle":"CloudAutoCacheToggle";anchors.fill:parent;enabled:!pending
+      Accessible.role:Accessible.CheckBox;Accessible.name:cacheLabel.text;Accessible.checked:parent.checked
+      onClicked:app.action(index?"next-cache":"auto-cache",parent.checked?"0":"1")}
+    }
+   }
    Rectangle {width:432;height:64;radius:app.groupRadius;color:clearHit.pressed?dangerWash:menuSurface;border.color:menuEdge;border.width:1
     Text {font.family:app.uiFont;anchors.centerIn:parent;text:"清除临时缓存";color:dangerInk;font.pixelSize:app.rowType}
     MouseArea {id:clearHit;objectName:"CloudClearTemporary";anchors.fill:parent;enabled:!pending&&!sessionData.busy&&!batchRunning;onClicked:clearCacheConfirm=true}
    }
    Text {x:18;width:396;font.family:app.uiFont;font.pixelSize:app.detailType;color:secondary;wrapMode:Text.Wrap;text:"清理时会停止播放，已保存的歌曲会保留。"}
+  }
   }
   Flickable {objectName:"CloudConnectionPage";visible:page==="connection";anchors.fill:parent;contentHeight:connectionColumn.height+24;clip:true;boundsBehavior:Flickable.StopAtBounds;flickDeceleration:2000
    Column {id:connectionColumn;width:432;spacing:14
@@ -2079,19 +2397,36 @@ Rectangle {
    onPressAndHold:{held=true;coverMode=true;}
    onReleased:{if(held)return;if(Math.abs(mouse.x-sx)<16&&Math.abs(mouse.y-sy)<16)openLyrics();else if(mouse.y-sy< -65&&page==="player")openLyrics();}
   }
+  Row {objectName:"CloudLyricSizeControls";visible:page==="lyrics"&&!app.coverMode&&!app.analysisOpen;x:356;y:80;spacing:6;z:6
+   Repeater {model:2
+    Rectangle {width:46;height:46;radius:23;color:sizeTap.pressed?menuPressed:"#91191a1f";border.width:1;border.color:menuEdge
+     Text {anchors.centerIn:parent;font.family:app.uiFont;font.pixelSize:19;color:primary;text:index?"A+":"A−"}
+     MouseArea {id:sizeTap;objectName:index?"CloudLyricSizeUp":"CloudLyricSizeDown";anchors.fill:parent
+      Accessible.role:Accessible.Button;Accessible.name:index?"放大歌词":"缩小歌词"
+      onClicked:app.changeLyricSize(index?4:-4)}
+    }
+   }
+  }
   Item {id:playerMetadata;objectName:"CloudPlayerMetadata";width:480;height:520
   Text {id:playerTitle;font.family:app.uiFont;x:34;y:444;width:345;text:song.name||"未知歌曲";textFormat:Text.PlainText;color:"white";font.pixelSize:29;font.bold:true;elide:Text.ElideRight}
   Text {id:playerArtist;objectName:"CloudPlayerArtist";font.family:app.uiFont;x:34;y:483;width:345;textFormat:Text.PlainText;text:app.fillingAudio?app.bufferingText():(song.artist||"")+(player.offline?" · 离线":"");color:"#ccffffff";font.pixelSize:21;elide:Text.ElideRight}
-  Text {id:playerLyric;objectName:"CloudPlayerLyric";x:34;y:512;width:412;height:25
+  Text {id:playerLyric;objectName:"CloudPlayerLyric";x:34;y:508;width:412;height:22
    visible:page==="player"&&!app.analysisOpen&&!app.coverMode&&!!app.song.id
    // Binding the index to the string, rather than the polling object, keeps
    // unchanged lyrics indexed across status deltas. Release it on page exit.
    readonly property string raw:visible&&app.compactLyrics?(app.sessionData.lyrics||""):""
    readonly property var cues:raw?(app.indexedLyrics?app.sessionData.lyricCues:app.parseLyrics(raw,true)):null
-   readonly property int offset:cues?app.lyricOffset(cues,raw.length+1,app.currentPosition):-1
-   text:!visible?"":app.compactLyrics?app.lyricAt(raw,offset):
-        (app.activeLine>=0&&app.activeLine<app.lyrics.length?app.lyrics[app.activeLine].text:"")
-   font.family:app.uiFont;font.pixelSize:19;color:"#eeffffff";textFormat:Text.PlainText
+   readonly property var compactLine:raw&&cues?app.compactLyric(raw,cues,app.currentPosition):null
+   readonly property var plainLine:app.activeLine>=0&&app.activeLine<app.lyrics.length?app.lyrics[app.activeLine]:null
+   readonly property string translation:compactLine?(compactLine.translation||""):(plainLine&&plainLine.translation?plainLine.translation:"")
+   text:!visible?"":app.compactLyrics?(compactLine?compactLine.text:""):(plainLine?plainLine.text:"")
+   font.family:app.uiFont;font.pixelSize:18;color:"#eeffffff";textFormat:Text.PlainText
+   elide:Text.ElideRight;maximumLineCount:1;verticalAlignment:Text.AlignVCenter
+  }
+  Text {id:playerLyricTranslation;objectName:"CloudPlayerLyricTranslation";x:34;y:529;width:412;height:20
+   visible:playerLyric.visible&&!!playerLyric.translation
+   text:playerLyric.translation
+   font.family:app.uiFont;font.pixelSize:18;color:"#b3ffffff";textFormat:Text.PlainText
    elide:Text.ElideRight;maximumLineCount:1;verticalAlignment:Text.AlignVCenter
   }
   Rectangle {id:playerMore;x:394;y:452;width:50;height:50;radius:25;color:menuSurface
@@ -2104,11 +2439,13 @@ Rectangle {
  MouseArea {id:playerSeek;objectName:"CloudPlayerSeek";x:0;y:-18;width:412;height:44;preventStealing:true;enabled:!!song.id&&app.playbackDuration>0
   property real preview:0
   property string dragSong:""
-  property real displayPosition:pressed&&dragSong===String(song.id)?preview:app.currentPosition
+  property var dragRevision
+  readonly property bool sameTrack:dragSong===String(song.id)&&dragRevision===app.sessionData.queueRevision
+  property real displayPosition:pressed&&sameTrack?preview:app.currentPosition
   function position(px){return Math.round(Math.max(0,Math.min(1,px/width))*Math.max(0,app.playbackDuration));}
-  onPressed:{dragSong=String(song.id);preview=position(mouse.x);}
+  onPressed:{dragSong=String(song.id);dragRevision=app.sessionData.queueRevision;preview=position(mouse.x);}
   onPositionChanged:if(pressed)preview=position(mouse.x)
-  onReleased:{if(dragSong===String(song.id))action("seek","",{value:position(mouse.x)});dragSong="";}
+  onReleased:{if(sameTrack)action("seek","",{value:position(mouse.x)});dragSong="";}
   onCanceled:dragSong=""
  }
    Text {font.family:app.uiFont;y:23;text:time(playerSeek.displayPosition);color:"#ccffffff";font.pixelSize:18}
@@ -2120,7 +2457,7 @@ Rectangle {
     readonly property var badgeStyle:({label:app.stockRateText,ink:"#d2dbe2",tier:1,decoder:true})
    }
    Repeater {model:["heart","previous",app.transportPlaying?"pause":"play","next","queue"]
-    Item {x:index*83-1;y:66;width:80;height:72
+    Item {x:index*83-1;y:66;width:80;height:72;enabled:index!==0||app.canCacheTrack;opacity:enabled?1:0.35
      Loader {anchors.centerIn:parent;width:index===0||index===4?27:44;height:44;sourceComponent:glyph;property string symbol:modelData;property color ink:index===0||index===4?"#bfffffff":"white"}
      MouseArea {objectName:"CloudTransport"+index;anchors.fill:parent;onClicked:{if(index===0)action(player.liked?"unlike":"like",song.id);else if(index===2)action("toggle");else if(index===4){go("queue","播放队列");rows=sessionData.queue||[];}else action(modelData);}}
     }
@@ -2183,15 +2520,18 @@ Rectangle {
    footer:Item {height:lyricList.height/2;width:1}
    onDraggingChanged:if(dragging){lyricFollowing=false;lyricReturn.stop();}
    onMovementEnded:if(!lyricFollowing)lyricReturn.restart()
-   delegate:Item {objectName:"CloudLyricRow"+index;width:412;height:Math.max(94,lyricText.implicitHeight+32)
+   delegate:Item {objectName:"CloudLyricRow"+index;width:412;height:Math.max(94,lyricContent.implicitHeight+32)
     property bool active:index===activeLine
     opacity:active?1:0.3
     Behavior on opacity {enabled:app.visible&&page==="lyrics"&&!lyricEntering&&!lyricAnimating;NumberAnimation {duration:360;easing.type:Easing.InOutQuad}}
-    Text {font.family:app.uiFont;id:lyricText;width:360;anchors.verticalCenter:parent.verticalCenter;text:modelData.text;textFormat:Text.PlainText;color:"white";font.pixelSize:42;font.bold:true;wrapMode:Text.Wrap
-     transform:Translate {x:active?0:8;y:active?0:6
-      Behavior on x {enabled:app.visible&&page==="lyrics"&&!lyricEntering&&!lyricAnimating;NumberAnimation {duration:420;easing.type:Easing.OutCubic}}
-      Behavior on y {enabled:app.visible&&page==="lyrics"&&!lyricEntering&&!lyricAnimating;NumberAnimation {duration:420;easing.type:Easing.OutCubic}}
+    Column {id:lyricContent;width:360;anchors.verticalCenter:parent.verticalCenter;spacing:6
+     Text {font.family:app.uiFont;id:lyricText;width:360;text:modelData.text;textFormat:Text.PlainText;color:"white";font.pixelSize:app.lyricFontSize;font.bold:true;wrapMode:Text.Wrap
+      transform:Translate {x:active?0:8;y:active?0:6
+       Behavior on x {enabled:app.visible&&page==="lyrics"&&!lyricEntering&&!lyricAnimating;NumberAnimation {duration:420;easing.type:Easing.OutCubic}}
+       Behavior on y {enabled:app.visible&&page==="lyrics"&&!lyricEntering&&!lyricAnimating;NumberAnimation {duration:420;easing.type:Easing.OutCubic}}
+      }
      }
+     Text {objectName:"CloudLyricTranslationRow"+index;font.family:app.uiFont;visible:!!modelData.translation;width:360;text:modelData.translation||"";textFormat:Text.PlainText;color:"#b3ffffff";font.pixelSize:app.lyricTranslationFontSize;wrapMode:Text.Wrap}
     }
     MouseArea {anchors.fill:parent;onClicked:{lyricReturn.stop();lyricFollowing=true;action("seek","",{value:Math.round(modelData.at)});}}
    }
@@ -2239,12 +2579,15 @@ Rectangle {
   Text {font.family:app.uiFont;x:32;y:658;width:416;text:flowSong.artist||"";textFormat:Text.PlainText;color:secondary;font.pixelSize:19;horizontalAlignment:Text.AlignHCenter;elide:Text.ElideRight}
   Rectangle {x:156;y:708;width:168;height:52;radius:26;color:"#25ffffff";border.width:1;border.color:"#20ffffff";Text {font.family:app.uiFont;anchors.centerIn:parent;text:app.flowVertical?"切换横向浏览":"切换纵向浏览";color:primary;font.pixelSize:18}MouseArea {objectName:app.waveActive?"QueueFlowOrientation":"CloudFlowOrientation";anchors.fill:parent;onClicked:app.flowVertical=!app.flowVertical}}
  }
+ readonly property bool localList:page==="list"&&listing==="local"
  property bool cachedList:page==="list"&&listing==="cached"
  property bool batchList:page==="list"&&(listing==="playlist"||listing==="favorites")
+ readonly property bool albumList:page==="list"&&listing==="albums"
  property bool playlistList:page==="list"&&listing==="playlists"
  property bool selectingCache:false
  property var selectedCacheIds:[]
  property var cachePrompt:null
+ property bool singleCachePending:false
  property var cacheBatch:sessionData.batch||({})
  property bool batchRunning:!!cacheBatch.running
  property bool showBatch:!!cacheBatch.status&&(cachedList||batchList||playlistList)&&!selectingCache
@@ -2306,20 +2649,38 @@ Rectangle {
   if(!list&&listing!=="favorites"){notice="歌单信息不完整，请重新打开";return;}
   cachePrompt={kind:"batch",list:String(list||""),title:title,count:count};
  }
+ readonly property bool canCacheTrack:!!song.id&&!song.local&&!song.localPath
+ function offerCurrentCache(){
+  if(!canCacheTrack||pending)return;
+  if(batchRunning){load("cached","已缓存音乐");return;}
+  if(sessionData.busy){showToast("当前任务未完成，请稍后再试");return;}
+  if(sessionData.audioOutput==="sony-bluetooth"){showToast("请切换到有线输出后再缓存");return;}
+  if(cacheToSd&&!sdReady){showToast("请插入可写的 SD 卡");return;}
+  cachePrompt={kind:"track",title:song.name||"当前歌曲",id:String(song.id)};
+ }
  function confirmCachePrompt(){
   var p=cachePrompt;
   cachePrompt=null;
   if(!p||pending||sessionData.busy)return;
   if(p.kind==="delete")action("delete-cache","",{ids:p.ids,offset:offset,confirm:true});
-  else action("cache-batch",p.list,{confirm:true});
+  else if(p.kind==="track"){
+   if(!canCacheTrack||p.id!==String(song.id)){showToast("歌曲已切换，请重新选择");return;}
+   action("cache-current",p.id,{confirm:true});
+  }else action("cache-batch",p.list,{confirm:true});
  }
  function batchCaption(b){
   var labels={"reading":"正在读取歌单","waiting":"等待播放缓冲完成","memory":"内存紧张，稍后自动继续","saving":"正在保存","media":"正在补齐封面和歌词","downloading":"正在缓存","stopping":"正在完成当前保存","cancelled":"已停止缓存","done":"批量缓存完成","space":"存储空间不足","storage":"保存失败，请检查存储","network":"下载中断，请检查网络","list-error":"歌单读取失败，请重试"};
+  if(b.current&&b.status==="done")return b.failed?"未能缓存歌曲":b.skipped?"歌曲已缓存":"缓存完成";
   return (labels[b.status]||"批量缓存")+(b.running&&b.title&&(b.status==="saving"||b.status==="downloading"||b.status==="media")?" · "+b.title:"");
  }
  function batchCount(b){return (b.saved||0)+(b.skipped||0)+(b.failed||0);}
+ function batchProgress(b){
+  if(!b||!b.total)return 0;
+  var part=b.running&&b.percent>0?Math.min(100,b.percent)/100:0;
+  return Math.min(1,(batchCount(b)+part)/b.total);
+ }
  function batchSummary(b){
-  return (b.total?batchCount(b)+" / "+b.total+"  ·  ":"")+"新增 "+(b.saved||0)+"  跳过 "+(b.skipped||0)+"  失败 "+(b.failed||0);
+  return (b.total?Math.floor(100*batchProgress(b))+"%  ·  "+batchCount(b)+" / "+b.total+"  ·  ":"")+"新增 "+(b.saved||0)+"  跳过 "+(b.skipped||0)+"  失败 "+(b.failed||0);
  }
  // The ListView models a count. Keep one generation, not a JS object per
  // track. Fixed-size slots cover a list viewport, or five independent lanes
@@ -2543,7 +2904,7 @@ Rectangle {
   });
  }
  onVisibleChanged:{if(analysisOpen&&visible===!!analysisSony)closeAnalyzer();if(!visible){
-  dspTimeout.stop();dspWaiting=-1;
+  cancelBrowse();resetActions();dspTimeout.stop();dspWaiting=-1;
   cancelCatalog();cacheFetchPending=false;cachePrompt=null;exitCacheSelection();
   history=[];if(rows.catalog)rows=[];
  }}
@@ -2556,16 +2917,16 @@ Rectangle {
  }
  Rectangle {anchors.fill:parent;visible:playerMenu;z:28;color:curtain
   MouseArea {anchors.fill:parent;onClicked:playerMenu=false}
-  Rectangle {x:16;y:788-height;width:448;height:app.directWired?492:428;radius:28;color:sheetInk;border.color:menuEdge;border.width:1
+  Rectangle {x:16;y:788-height;width:448;height:(app.directWired?492:428)+(app.canCacheTrack?64:0);radius:28;color:sheetInk;border.color:menuEdge;border.width:1
    MouseArea {anchors.fill:parent}
    Rectangle {x:201;y:14;width:46;height:5;radius:3;color:"#68ffffff"}
    Column {x:16;y:30;width:416;spacing:4
-   Repeater {model:["播放队列","歌词","封面浏览","音量","分析","查看解码状态","取消"]
-    Rectangle {visible:index!==5||app.directWired;width:416;height:60;radius:app.groupRadius;color:choice.pressed?menuPressed:index===6?menuSurface:"transparent"
-      Loader {visible:index!==6;x:18;y:16;width:28;height:28;sourceComponent:glyph;property string symbol:["queue","lyrics","coverflow","volume","analysis","play","close"][index];property color ink:accent}
-      Text {font.family:app.uiFont;x:index===6?0:64;width:index===6?416:345;horizontalAlignment:index===6?Text.AlignHCenter:Text.AlignLeft;anchors.verticalCenter:parent.verticalCenter;text:modelData;color:primary;font.pixelSize:app.rowType}
+   Repeater {model:["播放队列","歌词","封面浏览","音量","分析","查看解码状态","缓存当前歌曲","取消"]
+    Rectangle {visible:index===6?app.canCacheTrack:index!==5||app.directWired;width:416;height:60;radius:app.groupRadius;color:choice.pressed?menuPressed:index===7?menuSurface:"transparent"
+      Loader {visible:index!==7;x:18;y:16;width:28;height:28;sourceComponent:glyph;property string symbol:["queue","lyrics","coverflow","volume","analysis","play","download","close"][index];property color ink:accent}
+      Text {font.family:app.uiFont;x:index===7?0:64;width:index===7?416:345;horizontalAlignment:index===7?Text.AlignHCenter:Text.AlignLeft;anchors.verticalCenter:parent.verticalCenter;text:index===6&&app.batchRunning?"查看缓存任务":modelData;color:primary;font.pixelSize:app.rowType}
       Rectangle {x:64;y:59;width:334;height:1;color:line;visible:index<5}
-      MouseArea {id:choice;objectName:index===4?"CloudAnalysisAction":index===5?"CloudDecodeStatus":"";anchors.fill:parent;onClicked:{playerMenu=false;if(index===0){go("queue","播放队列");rows=sessionData.queue||[];}else if(index===1)go("lyrics","歌词");else if(index===2)openFlow();else if(index===3)showVolume(player.volume);else if(index===4)app.openAnalyzer(null);else if(index===5)app.showToast(app.stockStatus);}}}
+      MouseArea {id:choice;objectName:index===4?"CloudAnalysisAction":index===5?"CloudDecodeStatus":index===6?"CloudCacheCurrent":"";anchors.fill:parent;onClicked:{playerMenu=false;if(index===0){go("queue","播放队列");rows=sessionData.queue||[];}else if(index===1)go("lyrics","歌词");else if(index===2)openFlow();else if(index===3)showVolume(player.volume);else if(index===4)app.openAnalyzer(null);else if(index===5)app.showToast(app.stockStatus);else if(index===6)app.offerCurrentCache();}}}
    }
    }
   }
@@ -2597,7 +2958,7 @@ Rectangle {
   Text {font.family:app.uiFont;id:noticeText;x:18;y:12;width:396;textFormat:Text.PlainText;text:notice;color:primary;font.pixelSize:20;wrapMode:Text.Wrap}
   MouseArea {anchors.fill:parent;onClicked:notice=""}
  }
- Rectangle {x:170;y:90;width:140;height:34;radius:17;color:sheetInk;border.width:1;border.color:menuEdge;visible:(!!sessionData.busy||!!catalogJob)&&page!=="headphones"&&(!dailyList||rows.length>0)
+ Rectangle {x:170;y:90;width:140;height:34;radius:17;color:sheetInk;border.width:1;border.color:menuEdge;visible:(!!sessionData.busy||!!catalogJob||browseBusy)&&page!=="headphones"&&(!dailyList||rows.length>0)
   Text {font.family:app.uiFont;anchors.centerIn:parent;text:"正在加载";color:primary;font.pixelSize:18}
  }
  Rectangle {
@@ -2633,14 +2994,15 @@ Rectangle {
    MouseArea {anchors.fill:parent}
    Rectangle {x:201;y:14;width:46;height:5;radius:3;color:"#68ffffff"}
    Text {x:24;y:36;color:primary;font.family:app.uiFont;font.bold:true;font.pixelSize:app.titleType
-    text:decision.forgetting?"忽略此热点？":decision.clearing?"清除临时缓存？":decision.removing?"删除本地歌曲？":"缓存全部歌曲？"}
+    text:decision.forgetting?"忽略此热点？":decision.clearing?"清除临时缓存？":decision.removing?"删除本地歌曲？":decision.prompt.kind==="track"?"缓存当前歌曲？":"缓存全部歌曲？"}
    Text {objectName:"CloudConfirmSubject";x:24;y:85;width:400;elide:Text.ElideRight;textFormat:Text.PlainText;color:primary;font.family:app.uiFont;font.pixelSize:22
-    text:decision.forgetting?app.forgetTarget.name:decision.clearing?"MUSIC / NetEase":decision.prompt.title||""}
-   Text {x:24;y:131;width:400;color:secondary;font.family:app.uiFont;font.pixelSize:19;wrapMode:Text.Wrap;lineHeight:1.2
+    text:decision.forgetting?app.forgetTarget.name:decision.clearing?app.folderLabel(app.downloadFolder):decision.prompt.title||""}
+   Text {x:24;y:131;width:400;color:secondary;font.family:app.uiFont;font.pixelSize:19;wrapMode:Text.Wrap;textFormat:Text.PlainText;lineHeight:1.2;maximumLineCount:4;elide:Text.ElideRight
     text:decision.forgetting?
      (app.networkConnected?"将断开热点，":"")+"不再自动连接这台手机。"+(sessionData.audioOutput==="pan-bluetooth"&&app.networkConnected?"实验耳机会随热点断开。":"")+"保留蓝牙配对和网易云登录。":
      decision.clearing?"将停止播放并清除临时下载文件。已保存的歌曲、旧版缓存、账号和收藏都会保留。":
-     decision.removing?"同时删除 MUSIC/NetEase 中对应的歌曲，更新 Sony 音乐库后生效。保留网易云收藏，跳过播放或预加载中的歌曲。":
+     decision.removing?"将删除所选歌曲的本地文件，更新 Sony 音乐库后生效。保留网易云收藏，跳过播放或预加载中的歌曲。":
+     decision.prompt.kind==="track"?qualityName(sessionData.quality||"default")+" · "+(cacheToSd?"SD 卡":"机身")+"\n优先复用已完成的同音质音频。需要下载时将使用手机流量。":
      (decision.prompt.count?"共 "+decision.prompt.count+" 首 · ":"")+qualityName(sessionData.quality||"default")+"\n同时缓存封面和歌词，已有歌曲只补缺项。使用手机流量，退出后停止，已存歌曲保留。"}
    Item {x:22;y:parent.height-93;width:404;height:66
     Repeater {model:2

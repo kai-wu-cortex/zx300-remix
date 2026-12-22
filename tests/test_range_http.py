@@ -35,7 +35,14 @@ class RangeHTTP(unittest.TestCase):
      # A short body can also end cleanly as far as libcurl is concerned.
      size=1234 if case=='resume' and attempt==3 else b-a+1
      self.send_header('Content-Length',str(size));self.end_headers()
-     if interrupted:
+     if case=='pause' and attempt==1:
+      # An active audio connection observes a pause after the first block.
+      # Keep sending slowly until the client closes this transfer.
+      self.wfile.write(DATA[:cut]);self.wfile.flush();time.sleep(.1)
+      (p/'hold').write_bytes(b'')
+      for offset in range(cut,b+1,16384):
+       time.sleep(.1);self.wfile.write(DATA[offset:min(offset+16384,b+1)]);self.wfile.flush()
+     elif interrupted:
       self.wfile.write(DATA[:cut]);self.wfile.flush();self.close_connection=True
      elif case=='good' and attempt==1:
       self.wfile.write(DATA[:65536]);self.wfile.flush()
@@ -70,6 +77,11 @@ static int publish_stream(size_t n,int status){
 /* Inject a decoder request in the first backoff, without timing races. */
 static void retry_pause(unsigned usec){
  (void)usec;
+ if(!demand){
+  const char *hold=getenv("ZX300_STREAM_PAUSE");
+  assert(hold&&published>=STREAM_BLOCK&&!pauses++);
+  assert(!unlink(hold));return;
+ }
  struct stream_ranges m;
  assert(published==STREAM_BLOCK&&ranges_load(stream_path,524292,&m)==1);
  assert(ranges_end(&m,0)==STREAM_BLOCK&&!ranges_has(&m,STREAM_BLOCK));
@@ -81,7 +93,7 @@ int main(int argc,char**argv){
  assert(argc==5);demand=(unsigned)atoi(argv[4]);snprintf(stream_path,sizeof(stream_path),"%s",argv[2]);FILE*f=fopen(stream_path,"w+b");assert(f);
  int ok=fetch_ranges(argv[1],f,524292);assert(ok==atoi(argv[3]));assert(!fclose(f));
  if(ok)assert(published==524292);
- if(demand==3*STREAM_BLOCK)assert(pauses==1);
+ if(!demand||demand==3*STREAM_BLOCK)assert(pauses==1);
  return 0;
 }'''
    (p/'test.c').write_text(code)
@@ -90,13 +102,17 @@ int main(int argc,char**argv){
    exe=p/('test.exe' if os.name=='nt' else 'test')
    try:
     subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=c11','-O1','-UNDEBUG','-DCLOUD_HOST_TEST','-DROOT='+json.dumps(p.as_posix()),'-I'+str(ROOT/'tools/pan')]+includes+[str(p/'test.c')]+libraries+['-o',str(exe)],check=True)
-    for case in ('good','ignored','wrong','resume','seek','bad-retry'):
-     success=case in ('good','resume','seek')
-     demand=3*65536 if case=='seek' else 65536
-     subprocess.run([str(exe),f'https://localhost:{server.server_port}/{case}',str(p/case),str(int(success)),str(demand)],check=True,timeout=25)
+    for case in ('good','ignored','wrong','resume','seek','bad-retry','pause'):
+     success=case in ('good','resume','seek','pause')
+     demand=0 if case=='pause' else 3*65536 if case=='seek' else 65536
+     env=dict(os.environ,ZX300_STREAM_PAUSE=str(p/'hold') if case=='pause' else '')
+     subprocess.run([str(exe),f'https://localhost:{server.server_port}/{case}',str(p/case),str(int(success)),str(demand)],env=env,check=True,timeout=25)
      if success:self.assertEqual((p/case).read_bytes(),DATA)
     self.assertEqual(requests['resume'],[(s,len(DATA)-1) for s in (0,cut,cut,cut+1234)])
     self.assertEqual(requests['seek'][1][0],3*65536)
+    self.assertEqual(len(requests['pause']),2)
+    self.assertGreaterEqual(requests['pause'][1][0],cut)
+    self.assertLess(requests['pause'][1][0],len(DATA))
     self.assertEqual(requests['bad-retry'],[(0,len(DATA)-1),(cut,len(DATA)-1)])
     self.assertEqual((p/'bad-retry').read_bytes(),DATA[:cut])
     self.assertGreaterEqual(len(requests['good']),3)

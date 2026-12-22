@@ -60,6 +60,9 @@ static uint64_t native_art_retry_at(bool spawn_failure){
 }
 static bool native_art_start(void){
  const char*id=nstr(native_song(),"id");
+#ifdef NETEASE_MUSIC_ROOT
+ if(*nstr(native_song(),"localPath"))return false;
+#endif
  if(!native.active||!native_id(id)||native.jobs[1].pid||native.art_attempts>=3||native.art_ready)return false;
 #ifdef NETEASE_KEEP_SONGS
  if(native_bluetooth()||media_waiting(id,MEDIA_ART)||native_memory_busy())return false;

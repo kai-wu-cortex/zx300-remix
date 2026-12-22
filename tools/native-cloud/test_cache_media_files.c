@@ -43,6 +43,13 @@ int main(void){
     const char *song="[00:01.20]缓存歌词\r\n[00:10.50]second line\n";
     write_fixture(lrc,song,strlen(song));
     assert(media_cover("42")&&media_lyrics("42",NULL,0));
+    write_fixture(NCACHE "/a42.jpg",TEST_COVER_JPEG,sizeof(TEST_COVER_JPEG)-1);
+    write_fixture(NCACHE "/s42.jpg",TEST_COVER_JPEG,sizeof(TEST_COVER_JPEG)-1);
+    assert(media_cover("a42")&&media_cover("s42"));
+    assert(artwork_key_valid("a123456789012345678")&&artwork_key_valid("s123456789012345678"));
+    assert(!artwork_key_valid("a1234567890123456789")&&!artwork_key_valid("s")&&!artwork_key_valid("0"));
+    assert(!media_lyrics("s42",NULL,0)&&!media_cover("as42")&&!media_cover("a../42"));
+    assert(!unlink(NCACHE "/a42.jpg")&&!unlink(NCACHE "/s42.jpg"));
     assert(media_lyrics("42",buf,sizeof(buf))&&!strcmp(buf,song));
     assert(!media_lyrics("42",buf,4)&&!*buf);
     assert(!media_cover("../42")&&!media_lyrics("../42",NULL,0));

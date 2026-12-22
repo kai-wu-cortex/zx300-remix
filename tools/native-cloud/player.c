@@ -275,7 +275,11 @@ static int wired_submit(void *data,unsigned frames){
  if(rc==-ETIMEDOUT)puts("{\"pcm4Stalled\":true}");
  return rc;
 }
+/* The validated local descriptor is pinned for this player's lifetime.
+ * It has no .state sidecar and is never a growing stream. */
+static unsigned long direct_bytes;
 static int available(const char *path,unsigned long *bytes,unsigned long *total){
+ if(direct_bytes){*bytes=*total=direct_bytes;return 1;}
  char p[512];snprintf(p,sizeof(p),"%s.state",path);FILE *f=fopen(p,"r");int status=-1;
  if(!f)return -1;int n=fscanf(f,"%lu %lu %d",bytes,total,&status);fclose(f);
  if(n!=3||!*total||*bytes>*total||*total>CLOUD_AUDIO_MAX||
@@ -300,11 +304,20 @@ int main(int argc,char **argv){
  const char *path=argv[1];const char *prefix="/contents/.astrapod-zx300/cloud/stream-";
  const char *offline=OFFLINE "/";
  bool local=false;if(!strncmp(path,offline,strlen(offline))){const char*id=path+strlen(offline);size_t n=strspn(id,"0123456789");local=n>0&&n<=18&&!strcmp(id+n,".mp3");}
- if((!local&&strncmp(path,prefix,strlen(prefix)))||strstr(path,"..")||strlen(path)>450)return 2;
+ bool direct=!local&&strncmp(path,prefix,strlen(prefix));
+ if(!direct&&(strstr(path,"..")||strlen(path)>450))return 2;
  pid_t parent=getppid();if(parent==1||prctl(PR_SET_PDEATHSIG,SIGTERM)||getppid()!=parent)return 2;
  az_connect();
  signal(SIGTERM,stop);signal(SIGINT,stop);signal(SIGPIPE,stop);setvbuf(stdout,NULL,_IOLBF,0);
- int fd=local?library_open(path):open(path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);if(fd<0)return 2;
+ int fd=local?library_open(path):direct?library_local_open(path,NULL):open(path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+ if(fd<0)return 2;
+ if(direct){
+  struct stat st;
+  if(fstat(fd,&st)||st.st_size<=0||(uint64_t)st.st_size>CLOUD_AUDIO_MAX){close(fd);return 2;}
+  direct_bytes=(unsigned long)st.st_size;
+  /* Neither decoder may use a public .ranges/.request sibling as a stream. */
+  path=NULL;
+ }
  fcntl(0,F_SETFL,fcntl(0,F_GETFL)|O_NONBLOCK);
  unsigned char magic[4];if(pread(fd,magic,4,0)!=4){close(fd);return 2;}
  bool flac=!memcmp(magic,"fLaC",4);

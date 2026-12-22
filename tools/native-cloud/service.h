@@ -34,14 +34,52 @@ static void native_open_account(void){
  bool saved=account_cookie_present(fp);if(!ferror(fp))cloud_login.saved=saved;
  fclose(fp);
 }
+#ifdef NETEASE_MUSIC_ROOT
+static bool local_track_valid(const char*,const char*);
+static bool local_lyrics_read(const char*,char*,size_t);
+static cJSON *local_source_info(const char*);
+static bool local_cover_install(const char*,const char*);
+#endif
 #include "playback_service.h"
+#ifdef NETEASE_MUSIC_ROOT
+#include "local_music.h"
+#endif
 #include "cloud_preference.h"
 #define CLOUD_MODE_FILE "native-cloud-order"
 #define CLOUD_CARD_FILE "native-cloud-card"
+#define CLOUD_DOWNLOAD_FILE "native-cloud-download"
+#define CLOUD_LYRIC_SIZE_FILE "cloud-lyric-size"
+static unsigned native_lyric_size=42;
+static unsigned cloud_load_lyric_size(void){
+ int dir=open(CLOUD_DSP_DIR,O_RDONLY|O_CLOEXEC|O_DIRECTORY|O_NOFOLLOW);
+ if(dir<0)return 42;
+ int fd=openat(dir,CLOUD_LYRIC_SIZE_FILE,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+ close(dir);
+ if(fd<0)return 42;
+ char line[4];struct stat st;
+ bool valid=!fstat(fd,&st)&&dsp_private_file(&st)&&st.st_size==3&&
+            read(fd,line,sizeof(line))==3&&line[2]=='\n'&&
+            line[0]>='0'&&line[0]<='9'&&line[1]>='0'&&line[1]<='9';
+ close(fd);
+ if(!valid)return 42;
+ unsigned size=(unsigned)(line[0]-'0')*10+(unsigned)(line[1]-'0');
+ return size>=28&&size<=60?size:42;
+}
 static inline void cloud_load_player_options(void){
  unsigned mode=cloud_load_digit(CLOUD_MODE_FILE);
  play_order=mode<=ORDER_ONE?(enum playback_order)mode:ORDER_LINEAR;
  cache_to_card=cloud_load_digit(CLOUD_CARD_FILE)==1;
+#ifdef ZX_LOCAL_MUSIC_H
+ *download_folder=0;
+ library_folder_load(CLOUD_CARD_FILE,download_folder);
+ if(*download_folder)cache_to_card=library_folder_sd(download_folder);
+ strcpy(local_folder,"i:");
+ library_folder_load(LOCAL_FOLDER_FILE,local_folder);
+#endif
+ /* Bits represent opt-outs. Missing preferences preserve existing behavior. */
+ unsigned disabled=cloud_load_digit(CLOUD_DOWNLOAD_FILE);
+ native_auto_cache=!(disabled&1);native_next_cache=!(disabled&2);
+ native_lyric_size=cloud_load_lyric_size();
  order_reset();
 }
 static bool card_status(void){
@@ -142,6 +180,13 @@ static cJSON*native_status(bool result,bool lyrics,const uint32_t *queue_cursor)
  cJSON_AddStringToObject(j,"quality",native_quality());native_status_quality(j,queue_cursor!=NULL);
  cJSON_AddStringToObject(j,"playMode",order_names[play_order]);
  cJSON_AddBoolToObject(j,"cacheToSd",cache_to_card);
+#ifdef ZX_LOCAL_MUSIC_H
+ cJSON_AddStringToObject(j,"downloadFolder",library_download_current());
+ cJSON_AddStringToObject(j,"localFolder",local_folder);
+#endif
+ cJSON_AddBoolToObject(j,"autoCache",native_auto_cache);
+ cJSON_AddBoolToObject(j,"nextCache",native_next_cache);
+ cJSON_AddNumberToObject(j,"lyricSize",native_lyric_size);
  cJSON_AddBoolToObject(j,"sdReady",card_status());
 #ifdef ZX300_RUST_LITE
  cJSON_AddNumberToObject(j,"dspRequested",native.dsp_requested);
@@ -288,19 +333,55 @@ static bool native_apply_action(cJSON*j,int *failure){
   }
   return false;
  }
+#ifdef ZX_LOCAL_MUSIC_H
+ if(!strcmp(cmd,"local-folder")||!strcmp(cmd,"download-folder")){
+  bool download=!strcmp(cmd,"download-folder");
+  if(!native.active||native.clearing||!library_folder_valid(arg))return false;
+  if(download&&(batch.running||cache_saves[0].pid||cache_saves[1].pid))return false;
+  if(!library_folder_save(download?CLOUD_CARD_FILE:LOCAL_FOLDER_FILE,arg,
+                          download?download_folder:local_folder,download)){*failure=422;return false;}
+  local_scan_tick(false);
+  if(download)cache_to_card=library_folder_sd(arg);
+  return true;
+ }
+#endif
  if(!strcmp(cmd,"cache-location")){
   bool sd=!strcmp(arg,"sd");
   if((!sd&&strcmp(arg,"internal"))||batch.running||native.clearing||
      cache_saves[0].pid||cache_saves[1].pid)return false;
   if(sd&&!cache_card_ready()){*failure=422;return false;}
   if(!cloud_save_digit(CLOUD_CARD_FILE,sd)){*failure=507;return false;}
+#ifdef ZX_LOCAL_MUSIC_H
+  *download_folder=0;
+  local_scan_tick(false);
+#endif
   cache_to_card=sd;return true;
  }
- if(!strcmp(cmd,"cache-batch")&&cache_to_card&&!cache_card_ready()){*failure=422;return false;}
+ if(!strcmp(cmd,"auto-cache")||!strcmp(cmd,"next-cache")){
+  if(strcmp(arg,"0")&&strcmp(arg,"1"))return false;
+  bool enable=arg[0]=='1',automatic=!strcmp(cmd,"auto-cache");
+  bool save=automatic?enable:native_auto_cache,fetch=automatic?native_next_cache:enable;
+  if(!cloud_save_digit(CLOUD_DOWNLOAD_FILE,(save?0:1)|(fetch?0:2))){*failure=507;return false;}
+  native_auto_cache=save;native_next_cache=fetch;
+  if(!automatic&&!fetch)native_cancel_prefetch();
+  if(automatic&&!save)native_cancel_auto_cache();
+  return true;
+ }
+ if(!strcmp(cmd,"lyric-size")){
+  if(strlen(arg)!=2||strspn(arg,"0123456789")!=2)return false;
+  unsigned size=(unsigned)atoi(arg);
+  if(size<28||size>60)return false;
+  char data[3]={arg[0],arg[1],'\n'};
+  if(!cloud_save_bytes(CLOUD_LYRIC_SIZE_FILE,data,sizeof(data))){*failure=507;return false;}
+  native_lyric_size=size;return true;
+ }
+ if((!strcmp(cmd,"cache-batch")||!strcmp(cmd,"cache-current"))&&cache_to_card&&!cache_card_ready()){*failure=422;return false;}
  if(!strcmp(cmd,"forget-phone"))
   return native_confirm_phone(j,arg)&&native_job_start(0,cmd,"forget-phone",arg,true);
  if(native.output_resume&&strcmp(cmd,"toggle")&&strcmp(cmd,"volume")&&strcmp(cmd,"seek"))return false;
  if(!strcmp(cmd,"cache-batch"))return cJSON_IsTrue(cJSON_GetObjectItem(j,"confirm"))&&batch_start(arg);
+ if(!strcmp(cmd,"cache-current"))return cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j,"confirm"))&&
+    (!cJSON_HasObjectItem(j,"arg")||cJSON_IsString(cJSON_GetObjectItemCaseSensitive(j,"arg")))&&batch_start_current(arg);
  if(!strcmp(cmd,"delete-cache")){
   int offset=nint(j,"offset");
   cJSON *ids=cJSON_GetObjectItemCaseSensitive(j,"ids");
@@ -314,6 +395,8 @@ static bool native_apply_action(cJSON*j,int *failure){
   if(native_bluetooth()||native_pan_owned()||native.output_resume||batch.running)return false;
   return native_job_start(0,cmd,"restore","",true);
  }
+ if((*nstr(native_song(),"localPath"))&&(!strcmp(cmd,"like")||!strcmp(cmd,"unlike")||
+    !strcmp(cmd,"art")))return false;
  if(!strcmp(cmd,"thumbnail"))return !batch.running&&native_thumbnail(arg);
  if(!strcmp(cmd,"cancel")){if(!strcmp(native.jobs[0].kind,"audio-output")||!strcmp(native.jobs[0].kind,"delete-cache"))return false;native_cancel(&native.jobs[0].pid);return true;}
  if(!strcmp(cmd,"art")){
@@ -333,7 +416,11 @@ static bool native_apply_action(cJSON*j,int *failure){
  if(!strcmp(cmd,"previous")){native_step(-1);return true;}
  if(!strcmp(cmd,"next")){native_step(1);return true;}
  if(!strcmp(cmd,"volume"))return native_player_value(j,false);
- if(!strcmp(cmd,"seek"))return native_player_value(j,true);
+ if(!strcmp(cmd,"seek")){
+  const cJSON *revision=cJSON_GetObjectItemCaseSensitive(j,"queueRevision");
+  if(revision&&(!cJSON_IsNumber(revision)||revision->valuedouble!=(double)native.queue_revision))return false;
+  return (!*arg||!strcmp(arg,nstr(native_song(),"id")))&&native_player_value(j,true);
+ }
  if(!strcmp(cmd,"enqueue")){
   cJSON*song=cJSON_GetObjectItem(j,"song");if(!native_id(nstr(song,"id"))||strlen(nstr(song,"name"))>512||strlen(nstr(song,"artist"))>512||!native.queue)return false;
   int count=cJSON_GetArraySize(native.queue);
@@ -359,6 +446,17 @@ static bool native_apply_action(cJSON*j,int *failure){
   }
   cJSON*q=cJSON_GetObjectItem(j,"queue");int count=cJSON_GetArraySize(q),index=nint(j,"index");if(!cJSON_IsArray(q)||count<1||count>20||index<0||index>=count)return false;
   for(int i=0;i<count;i++){cJSON*s=cJSON_GetArrayItem(q,i);if(!native_id(nstr(s,"id"))||strlen(nstr(s,"name"))>512||strlen(nstr(s,"artist"))>512||nint(s,"duration")<0)return false;}
+#ifdef ZX_LOCAL_MUSIC_H
+  for(int i=0;i<count;i++){
+   const cJSON *row=cJSON_GetArrayItem(q,i);
+   bool local=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(row,"local"));
+   if(local||cJSON_HasObjectItem(row,"localPath")){
+    if(!local||!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j,"offline"))||
+       !*nstr(row,"localPath")||strlen(nstr(row,"localPath"))>450)return false;
+    if(i==index&&!local_track_valid(nstr(row,"id"),nstr(row,"localPath")))return false;
+   }
+  }
+#endif
   cJSON*copy=cJSON_Duplicate(q,true);if(!copy)return false;native_stop_audio();native_drop_prefetch();catalog_detach();order_reset();cJSON_Delete(native.queue);native.queue=copy;native.queue_revision++;native_selection_changed(index);native.offline_only=cJSON_IsTrue(cJSON_GetObjectItem(j,"offline"));native_play(index);return true;
  }
  if(!strcmp(cmd,"daily")){
@@ -370,7 +468,8 @@ static bool native_apply_action(cJSON*j,int *failure){
   return native_job_start(0,cmd,"ui-daily",arg,false);
  }
  struct {const char*cmd,*verb;bool network;} verbs[]={
- {"search","ui-search",false},{"account","ui-account",false},{"favorites","ui-favorites",false},{"playlists","ui-playlists",false},{"playlist","ui-playlist",false},
+ {"search","ui-search",false},{"account","ui-account",false},{"favorites","ui-favorites",false},{"albums","ui-albums",false},{"album","ui-album",false},
+ {"playlists","ui-playlists",false},{"playlist","ui-playlist",false},
  {"login","ui-login",false},{"login-poll","ui-login-poll",false},{"verify","ui-verify",false},{"logout","ui-logout",false},{"like","ui-like",false},{"unlike","ui-unlike",false},
  {"scan","scan",true},{"scan-headphones","scan",true},{"select-headphone","select-headphone",true},{"select-phone","select",true},{"connect","connect",true},{"disconnect","disconnect",true}};
  for(unsigned i=0;i<sizeof(verbs)/sizeof(verbs[0]);i++)if(!strcmp(cmd,verbs[i].cmd))return native_job_start(0,cmd,verbs[i].verb,arg,verbs[i].network);

@@ -55,4 +55,52 @@ int main(int argc,char**argv){
    subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-Wno-unused-function','-fsanitize=address,undefined',str(p/'test.c'),'-o',str(p/'test')],check=True)
    subprocess.run([str(p/'test'),td],check=True,capture_output=True,text=True)
 
+LYRIC_SOURCE = r'''
+#include <assert.h>
+#include "lrc_format.h"
+int main(void){
+ const char *input="[ar:歌手]\r\n[00:17.971]第一句\n[00:02.5][00:03]重复\n"
+                   "[00:04:567]冒号\n[00:75.009]进位\n[0:0]正文[01:02.345]\n";
+ const char *expected="[ar:歌手]\r\n[00:17.97]第一句\n[00:02.50][00:03.00]重复\n"
+                      "[00:04.56]冒号\n[01:15.00]进位\n[00:00.00]正文[01:02.345]\n";
+ char *out=zx_lrc_two_digit(input);
+ assert(out&&!strcmp(out,expected));
+ char *again=zx_lrc_two_digit(out);
+ assert(again&&!strcmp(again,out)&&!zx_lrc_two_digit(NULL));
+ free(again);free(out);
+ const char *raw="[ti:Demo]\n[00:01.234]hello\r\n[0:02][0:03.5]again";
+ const char *translated="[00:03.500][00:02.00] 重复  \r\n[00:01.234]你好\n"
+                        "[00:01.234]冗余\n[00:01.235]不同步\n[00:02.00] \n";
+ out=zx_lrc_bilingual(raw,translated);
+ assert(out&&!strcmp(out,"[ti:Demo]\n[00:01.234]hello\r\n[00:01.234]〔译〕你好\n"
+                         "[0:02][0:03.5]again\n[0:02]〔译〕重复\n[0:03.5]〔译〕重复\n"));
+ free(out);
+ assert(!zx_lrc_bilingual(raw,NULL)&&!zx_lrc_bilingual(raw,"[0:01.235]错位"));
+ assert(!zx_lrc_bilingual(raw,"[0:01.234]  \r\n[ar:歌手]"));
+ char large[ZX_LRC_MAX+1];memset(large,'a',ZX_LRC_MAX);
+ memcpy(large,"[00:01.234]",11);large[ZX_LRC_MAX]=0;
+ assert(!zx_lrc_bilingual(large,translated));
+ return 0;
+}
+'''
+
+class MediaTests(unittest.TestCase):
+ def test_lyric_merge_and_export(self):
+  with tempfile.TemporaryDirectory() as td:
+   p=Path(td);src=p/'test.c';src.write_text(LYRIC_SOURCE,encoding='utf-8')
+   subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-I',str(ROOT/'tools/native-cloud'),
+                   str(src),'-o',str(p/'test')],check=True)
+   subprocess.run([str(p/'test')],check=True)
+
+ def test_publish_with_art_and_sidecar(self):
+  deps=ROOT/'build/audio-test-deps'
+  if not (deps/'cJSON.c').is_file():deps=ROOT/'build/pan-r22/cjson-1.7.19'
+  with tempfile.TemporaryDirectory() as td:
+   exe=Path(td)/'test'
+   subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-Wno-unused-function',
+                   '-fsanitize=address,undefined','-I'+str(deps),
+                   str(ROOT/'tools/native-cloud/test_music_publish.c'),str(deps/'cJSON.c'),
+                   '-o',str(exe)],check=True)
+   subprocess.run([str(exe)],cwd=td,check=True)
+
 if __name__=='__main__': unittest.main()

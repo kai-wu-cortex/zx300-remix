@@ -121,6 +121,7 @@ int main(int argc,char**argv){
  assert(ranges_save(argv[1],&m));struct stream_ranges copy;
  assert(ranges_load(argv[1],m.total,&copy)==1);assert(ranges_end(&copy,0)==b);
  assert(ranges_load(argv[1],m.total+1,&copy)==-1);
+ assert(ranges_load(NULL,m.total,&copy)==0&&!ranges_request(NULL,m.total,0));
  assert(ranges_request(argv[1],m.total,2*b+9));assert(ranges_requested(argv[1],m.total)==2*b);
  assert(ranges_request(argv[1],m.total,b+5));assert(ranges_requested(argv[1],m.total)==b);
  assert(!ranges_request(argv[1],m.total,m.total));

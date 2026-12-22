@@ -32,8 +32,8 @@ static inline unsigned cloud_load_digit(const char *file){
 
 /* One writer on the launcher control thread. Publish only a closed,
  * flushed file. A failed write leaves the old preference untouched. */
-static inline bool cloud_save_digit(const char *file,unsigned mask){
-    if(mask>7)return false;
+static inline bool cloud_save_bytes(const char *file,const char *data,size_t length){
+    if(!length||length>512)return false;
     int dir=open(CLOUD_DSP_DIR,O_RDONLY|O_CLOEXEC|O_DIRECTORY|O_NOFOLLOW);
     if(dir<0)return false;
     struct stat old;
@@ -49,8 +49,7 @@ static inline bool cloud_save_digit(const char *file,unsigned mask){
         if(fd>=0||errno!=EEXIST)break;
     }
     if(fd<0){close(dir);return false;}
-    char data[2]={(char)('0'+mask),'\n'};
-    bool ok=write(fd,data,sizeof(data))==sizeof(data)&&!fsync(fd);
+    bool ok=write(fd,data,length)==(ssize_t)length&&!fsync(fd);
     if(close(fd))ok=false;
     if(ok)ok=!renameat(dir,tmp,dir,file);
     if(!ok)unlinkat(dir,tmp,0);
@@ -59,5 +58,10 @@ static inline bool cloud_save_digit(const char *file,unsigned mask){
     else if(fsync(dir))fprintf(stderr,"cloud_preferences=directory_sync_failed\n");
     close(dir);
     return ok;
+}
+static inline bool cloud_save_digit(const char *file,unsigned mask){
+    if(mask>7)return false;
+    char data[2]={(char)('0'+mask),'\n'};
+    return cloud_save_bytes(file,data,sizeof(data));
 }
 #endif

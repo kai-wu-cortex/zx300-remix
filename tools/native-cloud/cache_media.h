@@ -104,11 +104,15 @@ static inline bool media_thumbnail_deferred(void){
     return false;
 #endif
 }
+static bool batch_manual_media(void);
 static void media_tick(void){
     bool yield=media_audio_busy();
     if(native.jobs[4].pid&&(yield||native.clearing||!native.active))
         native_cancel_timeout(&native.jobs[4].pid,2);
     if(!media.count)return;
+    /* Paused playback has yielded its bandwidth. Do not block a manually
+     * requested song forever behind its own suspended playback producer. */
+    if(batch_manual_media()&&!native.jobs[0].pid)yield=false;
     if(!native.active||native.clearing||native_bluetooth()){
         media_stop(MEDIA_PLAY|MEDIA_BATCH);return;
     }

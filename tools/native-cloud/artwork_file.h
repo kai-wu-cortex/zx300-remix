@@ -7,12 +7,19 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <string.h>
-#ifdef ZX300_RUST_LITE
 #include <stdint.h>
+#ifdef ZX300_RUST_LITE
 extern uint32_t zx_artwork_fd_size(int fd,size_t file_bytes);
 #endif
 #define CLOUD_ART_MAX 1048576
-static inline bool artwork_info(int fd,size_t *bytes,const char **mime){
+/* The thumbnail namespace must never be accepted as an audio identifier. */
+static inline bool artwork_key_valid(const char *key){
+    if(!key)return false;
+    if(*key=='a'||*key=='s')key++;
+    size_t n=strlen(key);
+    return n&&n<=18&&strspn(key,"0123456789")==n&&strspn(key,"0")!=n;
+}
+static inline bool artwork_details(int fd,size_t *bytes,const char **mime,uint32_t *dimensions){
     struct stat st;
     if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_size<4||st.st_size>CLOUD_ART_MAX)return false;
     off_t n=st.st_size;
@@ -25,16 +32,29 @@ static inline bool artwork_info(int fd,size_t *bytes,const char **mime){
         if(n<24||read(fd,edge+2,6)!=6||memcmp(edge,"\211PNG\r\n\032\n",8)||
            lseek(fd,n-8,SEEK_SET)!=n-8||read(fd,edge,4)!=4||memcmp(edge,"IEND",4))return false;
     }
+    uint32_t size=0;
 #ifdef ZX300_RUST_LITE
-    if(!zx_artwork_fd_size(fd,(size_t)n))return false;
+    size=zx_artwork_fd_size(fd,(size_t)n);
+    if(!size)return false;
 #endif
+    if(dimensions)*dimensions=size;
     if(bytes)*bytes=(size_t)n;
     if(mime)*mime=jpeg?"image/jpeg":"image/png";
     return lseek(fd,0,SEEK_SET)==0;
 }
-static inline int artwork_open(const char *path,size_t *bytes,const char **mime){
-    int fd=open(path,O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
-    if(fd<0||artwork_info(fd,bytes,mime))return fd;
+static inline bool artwork_info(int fd,size_t *bytes,const char **mime){
+    return artwork_details(fd,bytes,mime,NULL);
+}
+static inline int artwork_open_sized(const char *path,size_t *bytes,const char **mime,uint32_t *dimensions){
+    int flags=O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC;
+#ifdef _WIN32
+    flags|=O_BINARY;
+#endif
+    int fd=open(path,flags);
+    if(fd<0||artwork_details(fd,bytes,mime,dimensions))return fd;
     close(fd);return -1;
+}
+static inline int artwork_open(const char *path,size_t *bytes,const char **mime){
+    return artwork_open_sized(path,bytes,mime,NULL);
 }
 #endif

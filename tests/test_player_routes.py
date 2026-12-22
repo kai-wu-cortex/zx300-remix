@@ -54,7 +54,16 @@ static int library_open(const char *path) {
     assert(native.offline && !strcmp(path,NETEASE_MUSIC_ROOT "/local.mp3"));
     return exists ? 7 : -1;
 }
-static void close(int fd) { assert(fd==7); }
+static bool browsing;
+static const char *native_song(void){return browsing?native.stream_path:"";}
+static const char *nstr(const char *s,const char *field){
+    assert(!strcmp(field,"localPath"));return s;
+}
+static int library_local_open(const char *path,const char *sidecar){
+    assert(browsing&&native.offline&&!sidecar&&!strcmp(path,NETEASE_MUSIC_ROOT "/folder/direct.flac"));
+    return exists ? 8 : -1;
+}
+static void close(int fd) { assert(fd==(browsing?8:7)); }
 static void native_wake(bool active) { assert(active); wakes++; }
 static bool decoder_launch(void) { launches++; return true; }
 '''
@@ -104,6 +113,14 @@ int main(void) {
         native_try_decoder(1);
         if(present) check_started();
         else assert(native.stream_failed && failures==1 && !launches && !wakes);
+    }
+    browsing=true;
+    for(int present=0;present<=1;present++){
+        reset();exists=present;native.offline=true;native.stream.pid=0;
+        strcpy(native.stream_path,NETEASE_MUSIC_ROOT "/folder/direct.flac");
+        native_try_decoder(1);
+        if(present)check_started();
+        else assert(native.stream_failed&&failures==1&&!launches&&!wakes);
     }
     puts("PLAYER_ROUTE_OK");
     return 0;

@@ -14,7 +14,7 @@ static int media_open(const char *id,const char *ext,off_t limit,off_t *bytes){
     return fd;
 }
 static bool media_cover(const char *id){
-    if(!native_id(id))return false;
+    if(!artwork_key_valid(id))return false;
     char path[512];snprintf(path,sizeof(path),NCACHE "/%s.jpg",id);
     int fd=artwork_open(path,NULL,NULL);
     if(fd<0)return false;

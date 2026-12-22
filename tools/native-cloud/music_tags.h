@@ -8,9 +8,18 @@
 #include <stdio.h>
 #include <string.h>
 #include "cJSON.h"
+#include "artwork_file.h"
+#include "tag_cancel.h"
 
 struct song_tags {
     char id[19],title[481],artist[481],album[481],album_artist[481],track[12],disc[12];
+    char cover_path[512];
+};
+struct tag_cover {
+    int fd;
+    size_t bytes;
+    const char *mime;
+    uint32_t dimensions;
 };
 static const char *tag_string(const cJSON *j,const char *key){
     const cJSON *v=cJSON_GetObjectItemCaseSensitive(j,key);
@@ -108,6 +117,7 @@ static bool tag_write(int fd,const void *src,size_t size){
 static bool tag_copy(int in,int out,unsigned at,unsigned count){
     unsigned char block[32768];
     while(count){
+        if(zx_tag_cancel_requested)return false;
         unsigned n=count<sizeof(block)?count:sizeof(block);
         if(!tag_read(in,at,block,n)||!tag_write(out,block,n))return false;
         count-=n;at+=n;
@@ -142,9 +152,9 @@ static size_t tag_frame(unsigned char *p,const char *key,const char *text){
     }
     tag_be(p+4,(uint32_t)at-10);return at;
 }
-/* ID3v2.3 uses UTF-16 with a BOM. Rebuild descriptive frames, keep the
- * original picture and leave MPEG frames (including Xing) byte-identical. */
-static bool tag_mp3(int in,int out,unsigned bytes,const struct song_tags *t){
+/* ID3v2.3 uses UTF-16 with a BOM. Retain the source picture if the downloaded
+ * cover is unavailable. Leave MPEG frames (including Xing) byte-identical. */
+static bool tag_mp3(int in,int out,unsigned bytes,const struct song_tags *t,const struct tag_cover *cover){
     unsigned char h[10],data[6144]={0};unsigned start=0,end=bytes,pic=0,piclen=0;
     if(bytes<4||!tag_read(in,0,h,4))return false;
     if(!memcmp(h,"ID3",3)){
@@ -178,20 +188,46 @@ static bool tag_mp3(int in,int out,unsigned bytes,const struct song_tags *t){
     used+=tag_frame(data+used,"TPE2",t->album_artist);
     used+=tag_frame(data+used,"TRCK",t->track);
     used+=tag_frame(data+used,"TPOS",t->disc);
-    if(piclen){memcpy(data+used,"APIC",4);tag_be(data+used+4,piclen);used+=10;}
+    if(cover->fd>=0){
+        /* ISO-8859-1 encoding, MIME + NUL, front cover, empty description. */
+        size_t mime=strlen(cover->mime)+1;
+        pic=0;piclen=(unsigned)cover->bytes;
+        memcpy(data+used,"APIC",4);tag_be(data+used+4,piclen+(unsigned)mime+3);used+=10;
+        data[used++]=0;memcpy(data+used,cover->mime,mime);used+=mime;
+        data[used++]=3;data[used++]=0;
+    }else if(piclen){memcpy(data+used,"APIC",4);tag_be(data+used+4,piclen);used+=10;}
     unsigned size=(unsigned)used-10+piclen;
     if(size>0xfffffff)return false;
     for(int i=9;i>=6;i--){data[i]=(unsigned char)(size&127);size>>=7;}
-    return tag_write(out,data,used)&&tag_copy(in,out,pic,piclen)&&tag_copy(in,out,start,end-start);
+    return tag_write(out,data,used)&&tag_copy(cover->fd>=0?cover->fd:in,out,pic,piclen)&&
+           tag_copy(in,out,start,end-start);
 }
 static size_t tag_comment(unsigned char *p,const char *name,const char *value){
     size_t a=strlen(name),b=strlen(value);
     tag_le(p,(unsigned)(a+b+1));memcpy(p+4,name,a);p[4+a]='=';memcpy(p+5+a,value,b);
     return 5+a+b;
 }
+static bool tag_picture(int out,const struct tag_cover *cover,bool last){
+    /* FLAC PICTURE consists of eight big-endian integers, the MIME string,
+     * an empty description and the image. Depth and palette are unspecified. */
+    unsigned char header[4+32+sizeof("image/jpeg")]={0};
+    unsigned mime=(unsigned)strlen(cover->mime);
+    if(mime>sizeof("image/jpeg")-1||cover->bytes>0xffffff-32-mime)return false;
+    tag_be(header,32+mime+(unsigned)cover->bytes);header[0]=last?0x86:6;
+    tag_be(header+4,3);tag_be(header+8,mime);memcpy(header+12,cover->mime,mime);
+    tag_be(header+16+mime,cover->dimensions>>16);
+    tag_be(header+20+mime,cover->dimensions&0xffff);
+    tag_be(header+32+mime,(unsigned)cover->bytes);
+    return tag_write(out,header,36+mime)&&tag_copy(cover->fd,out,0,(unsigned)cover->bytes);
+}
+/* Preserve other pictures (back cover, booklet etc.) when replacing the front. */
+static bool tag_front_picture(int fd,unsigned pos,unsigned bytes){
+    unsigned char type[4];
+    return bytes>=4&&tag_read(fd,pos,type,4)&&!memcmp(type,"\0\0\0\3",4);
+}
 /* Keep STREAMINFO, pictures, cues, seek tables and unrelated comments.
  * Copy potentially large cover data in chunks instead of allocating it. */
-static bool tag_flac(int in,int out,unsigned bytes,const struct song_tags *t){
+static bool tag_flac(int in,int out,unsigned bytes,const struct song_tags *t,const struct tag_cover *cover){
     unsigned char first[42],block[4],data[4096]={0};
     if(bytes<=42||!tag_read(in,0,first,42)||memcmp(first,"fLaC",4)||
        (first[4]&127)||first[5]||first[6]||first[7]!=34)return false;
@@ -210,7 +246,7 @@ static bool tag_flac(int in,int out,unsigned bytes,const struct song_tags *t){
         last=!!(block[0]&128);at+=4;
         if(size>bytes-at||kind==0||kind==127)return false;
         if(kind==4){if(comment)return false;comment=at;comment_size=size;}
-        else other++;
+        else if(!(cover->fd>=0&&kind==6&&tag_front_picture(in,at,size)))other++;
         at+=size;
     }
     if(at>=bytes||!tag_write(out,first,42))return false;
@@ -244,12 +280,14 @@ static bool tag_flac(int in,int out,unsigned bytes,const struct song_tags *t){
             pos+=len;
         }
     }
-    tag_be(data,payload);data[0]=other?4:0x84;tag_le(data+19,count);
+    tag_be(data,payload);data[0]=(other||cover->fd>=0)?4:0x84;tag_le(data+19,count);
     if(lseek(out,header,SEEK_SET)<0||!tag_write(out,data,23)||lseek(out,0,SEEK_END)<0)return false;
+    if(cover->fd>=0&&!tag_picture(out,cover,!other))return false;
     for(unsigned pos=42;pos<at;){
         if(!tag_read(in,pos,block,4))return false;
         unsigned n=(block[1]<<16)|(block[2]<<8)|block[3];
-        if((block[0]&127)!=4){
+        unsigned kind=block[0]&127;
+        if(kind!=4&&!(cover->fd>=0&&kind==6&&tag_front_picture(in,pos+4,n))){
             block[0]=(block[0]&127)|(--other?0:128);
             if(!tag_write(out,block,4)||!tag_copy(in,out,pos+4,n))return false;
         }
@@ -259,9 +297,14 @@ static bool tag_flac(int in,int out,unsigned bytes,const struct song_tags *t){
 }
 static bool tag_audio(int in,int out,unsigned bytes,const struct song_tags *t){
     unsigned char magic[4];
-    if(bytes<4||!tag_read(in,0,magic,4))return false;
-    if(!memcmp(magic,"fLaC",4))return tag_flac(in,out,bytes,t);
-    if(memcmp(magic,"ID3",3)&&!(magic[0]==255&&(magic[1]&0xe6)==0xe2))return false;
-    return tag_mp3(in,out,bytes,t);
+    if(zx_tag_cancel_requested||bytes<4||!tag_read(in,0,magic,4))return false;
+    bool flac=!memcmp(magic,"fLaC",4);
+    if(!flac&&memcmp(magic,"ID3",3)&&!(magic[0]==255&&(magic[1]&0xe6)==0xe2))return false;
+    struct tag_cover cover={.fd=-1};
+    if(*t->cover_path)
+        cover.fd=artwork_open_sized(t->cover_path,&cover.bytes,&cover.mime,&cover.dimensions);
+    bool ok=flac?tag_flac(in,out,bytes,t,&cover):tag_mp3(in,out,bytes,t,&cover);
+    if(cover.fd>=0)close(cover.fd);
+    return ok;
 }
 #endif

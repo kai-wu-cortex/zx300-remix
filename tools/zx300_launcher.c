@@ -280,6 +280,9 @@ int main(void)
             }
         }
         native_prefetch_tick();native_tick();
+#ifdef ZX_LOCAL_MUSIC_H
+        local_scan_tick(native.active);
+#endif
 #if ZX300_VAR_SWAP
         var_swap_tick(!inject_child);
 #endif

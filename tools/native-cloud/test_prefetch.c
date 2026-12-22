@@ -19,9 +19,33 @@ static void check_copy_handoff(const char *next){
  /* Slot 1 was started before Next. The same stream now belongs to slot 0.
   * Its writer must stay unique even if the explicit stop path runs. */
  cJSON *song=cJSON_GetArrayItem(native.queue,1);
+ native_auto_cache=false;native_save_audio(next,song,1);assert(!cache_saves[1].pid);
+ native_auto_cache=true;native.paused=true;native_save_audio(next,song,1);assert(!cache_saves[1].pid);
+ native.paused=false;
  native_save_audio(next,song,1);assert(cache_saves[1].pid>0);
  native_save_audio(next,song,0);assert(!cache_saves[0].pid);
  reset_offline();
+}
+static void check_pause_downloads(void){
+ /* Actual process states are untouched: do not suspend an account lock or
+  * leave a stopped process behind if the queue is replaced while paused. */
+ native.waiting=true;native.stream.pid=getpid();native.prefetch.pid=getpid();
+ native_toggle();assert(native.paused&&!access(STREAM_HOLD_FILE,F_OK)&&!access(PREFETCH_HOLD_FILE,F_OK));
+ native.prefetch.pid=0;
+ cJSON *seek=cJSON_Parse("{\"value\":35000}");
+ assert(native_player_value(seek,true)&&native.paused&&native.start_seek==35000);
+ cJSON_Delete(seek);native.start_seek=native.elapsed=0;
+ native.prefetch.pid=getpid();
+ strcpy(native.stream.arg,"123");strcpy(native.stream.quality,native_quality());
+ assert(batch_start_current("123")&&batch_shares_stream());native_sync_stream_hold();
+ assert(access(STREAM_HOLD_FILE,F_OK)&&!access(PREFETCH_HOLD_FILE,F_OK));
+ batch_stop();native_sync_stream_hold();assert(!access(STREAM_HOLD_FILE,F_OK));
+ native.stream.pid=0;native_sync_stream_hold();assert(!access(PREFETCH_HOLD_FILE,F_OK));
+ native_toggle();assert(!native.paused&&access(PREFETCH_HOLD_FILE,F_OK));
+ native_toggle();assert(native.paused&&!access(PREFETCH_HOLD_FILE,F_OK));
+ native.prefetch.pid=0;native_sync_stream_hold();
+ assert(access(STREAM_HOLD_FILE,F_OK)&&access(PREFETCH_HOLD_FILE,F_OK));
+ native_toggle();native.waiting=false;
 }
 #ifdef ZX300_RUST_LITE
 static void check_admission(const char *current){
@@ -55,6 +79,12 @@ static void check_early_and_tail_start(const char *current){
 #ifdef ZX300_RUST_LITE
  rust_mem_at=now();rust_mem_state=ZX_PRESSURE_LOW;
 #endif
+ native_next_cache=false;native_prefetch_tick();assert(!*native.prefetch_id);
+ native_next_cache=true;
+ cJSON *next=cJSON_GetArrayItem(native.queue,1);
+ cJSON_AddStringToObject(next,"localPath","/contents/MUSIC/local.mp3");
+ native_prefetch_tick();assert(!*native.prefetch_id&&!native.prefetch.pid);
+ cJSON_DeleteItemFromObject(next,"localPath");
  native.offline_only=true;native_prefetch_tick();assert(!*native.prefetch_id);
  native.offline_only=false;native.paused=true;native_prefetch_tick();assert(!*native.prefetch_id);
  native.paused=false;native.jobs[2].pid=1;native_prefetch_tick();assert(!*native.prefetch_id);
@@ -140,6 +170,7 @@ int main(void){
  assert(r==536870912&&t==r);
  fixture(current,1000000,1000000,1);fixture(next,1000000,1000000,1);
  native.queue=cJSON_Parse("[{\"id\":\"123\",\"duration\":120000},{\"id\":\"456\",\"duration\":120000}]");native.active=true;
+ check_pause_downloads();
  check_copy_handoff(next);
  strcpy(native.stream_path,current);
 #ifdef ZX300_RUST_LITE

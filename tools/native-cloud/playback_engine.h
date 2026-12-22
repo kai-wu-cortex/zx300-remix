@@ -66,7 +66,8 @@ static void native_try_decoder(int progress){
     bool ready=progress>=0&&native.received&&(native.stream.pid||progress==1)&&native_announced();
 #ifdef NETEASE_MUSIC_ROOT
     if(ready&&native.offline){
-        int fd=library_open(native.stream_path);
+        int fd=*nstr(native_song(),"localPath")?
+            library_local_open(native.stream_path,NULL):library_open(native.stream_path);
         ready=fd>=0;
         if(fd>=0)close(fd);
     }else

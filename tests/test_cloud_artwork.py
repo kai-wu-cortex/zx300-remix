@@ -6,6 +6,8 @@ class Artwork(unittest.TestCase):
  def test_metadata_cache_and_download(self):
   code=(ROOT/'tools/pan/cloud_music.c').read_text(encoding='utf-8')
   production=code.split('#include "cloud_account.inc"',1)[1].split('#include "cloud_quality.inc"',1)[0]
+  account=(ROOT/'tools/pan/cloud_account.inc').read_text(encoding='utf-8')
+  store=account[account.index('static void album_cover_store('):account.index('static int album_rows(')]
   with tempfile.TemporaryDirectory() as td:
    p=Path(td)
    prefix=r'''
@@ -17,12 +19,17 @@ class Artwork(unittest.TestCase):
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <utime.h>
 #include <unistd.h>
+#include <stdbool.h>
+#define ALBUM_META CACHE "/albums"
 struct sink {char *data;size_t size,max;FILE *file;};
-static int details,downloads,fail,format;
+static int details,downloads,fail,format,param_expected=480;
+static int numeric_id(const char *s){return *s&&strlen(s)<=16&&strspn(s,"0123456789")==strlen(s)&&strspn(s,"0")!=strlen(s);}
 static const char *str(cJSON *j,const char *key){cJSON*v=cJSON_GetObjectItemCaseSensitive(j,key);return cJSON_IsString(v)?v->valuestring:NULL;}
 static cJSON *json_get(const char *u){assert(strstr(u,"/api/song/detail/"));details++;return cJSON_Parse("{\"songs\":[{\"album\":{\"picUrl\":\"http://p1.music.126.net/fallback.jpg\"}}]}");}
-static int fetch(const char*u,struct sink*s,long seconds){(void)seconds;downloads++;assert(strstr(u,"https://p1.music.126.net/"));assert(strstr(u,"param=480y480"));if(fail)return 0;
+static cJSON *json_get_timeout(const char *u,long seconds){assert(seconds==10&&strstr(u,"/api/v1/album/456"));details++;return cJSON_Parse("{\"album\":{\"picUrl\":\"http://p1.music.126.net/album.jpg\"}}");}
+static int fetch(const char*u,struct sink*s,long seconds){(void)seconds;downloads++;assert(strstr(u,"https://p1.music.126.net/"));assert(strstr(u,param_expected==240?"param=240y240":"param=480y480"));if(fail)return 0;
  static const unsigned char jpeg[]={255,216,255,217};
  static const unsigned char png[]={137,80,78,71,13,10,26,10,0,0,0,0,0,0,0,0,'I','E','N','D',0,0,0,0};
  assert(s->file&&!s->data&&s->max==1048576);
@@ -43,10 +50,32 @@ int main(void){
  meta("7","{\"al\":{\"picUrl\":\"http://p1.music.126.net.evil.test/image\"}}");assert(!artwork("7"));assert(downloads==before);
  assert(!symlink(CACHE "/1.jpg",CACHE "/8.jpg.new"));assert(!artwork("8"));assert(artwork("1"));
  format=2;assert(!artwork("9"));assert(access(CACHE "/9.jpg",F_OK));assert(access(CACHE "/9.jpg.new",F_OK));
+ format=0;downloads=details=0;param_expected=240;
+ const char *url="http://p1.music.126.net/album.jpg";
+ album_cover_store("123",url);
+ const char *path=ALBUM_META "/123.cover";
+ struct stat st;struct utimbuf times={1000000000,1000000000};
+ assert(!utime(path,&times));album_cover_store("123",url);
+ assert(!stat(path,&st)&&st.st_mtime==times.modtime);
+ album_cover_store("123","http://p1.music.126.net/album2.jpg");
+ assert(!stat(path,&st)&&st.st_size==(off_t)strlen(url)+1);
+ assert(artwork("a123"));assert(downloads==1&&details==0);
+ assert(artwork("a123"));assert(downloads==1);
+ assert(artwork("a456"));assert(downloads==2&&details==1);
+ album_cover_store("321","https://p1.music.126.net.evil.test/image");
+ assert(!artwork("a321"));assert(downloads==2);
+ assert(!artwork("a")&&!artwork("a12x")&&!artwork("a0")&&!artwork("as7"));
+ assert(!artwork("s")&&!artwork("s../1")&&!artwork("s1234567890123456789"));
+ assert(downloads==2&&details==1);
+ assert(artwork("s1"));assert(downloads==3&&details==1);
+ assert(artwork("s1"));assert(downloads==3);
+ assert(artwork("s456"));assert(downloads==4&&details==2);
+ param_expected=480;
+ assert(artwork("1"));assert(downloads==4&&details==2);
  return 0;
 }
 '''
-   src=p/'test.c';src.write_text(prefix+production+main)
+   src=p/'test.c';src.write_text(prefix+store+production+main,encoding='utf-8')
    deps=ROOT/'build/audio-test-deps'
    if not (deps/'cJSON.c').is_file():deps=ROOT/'build/pan-r22/cjson-1.7.19'
    subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-Wno-deprecated-declarations','-fsanitize=address,undefined','-D_DARWIN_C_SOURCE','-D_GNU_SOURCE','-DCACHE="'+td+'"','-I'+str(ROOT/'tools/pan'),'-I'+str(deps),str(src),str(deps/'cJSON.c'),'-lcurl','-o',str(p/'test')],check=True)

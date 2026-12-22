@@ -27,11 +27,14 @@ class AccountFlow(unittest.TestCase):
 #include <signal.h>
 #include <time.h>
 #define META_MAX (512*1024)
+#define ALBUM_META ACCOUNT "/album-art"
 struct sink {char *data;size_t size,max;};
 static const char *err;
 static int offline=0;
 static int logged=1,song_calls,seen_like,qr_code=801,qr_requests;
 static int daily_requests;
+static int album_requests;
+static const char *album_fixture;
 static const char *daily_fixture,*request_post;
 static int account_ready(void){return 1;}
 static const char *str(const cJSON *j,const char *key){cJSON *v=cJSON_GetObjectItemCaseSensitive(j,key);return cJSON_IsString(v)?v->valuestring:NULL;}
@@ -59,6 +62,10 @@ static int fetch(const char *url,struct sink *s,long seconds){(void)seconds;cons
  else if(strstr(url,"v3/song/detail"))body="{\"code\":200,\"songs\":[{\"id\":1}]}";
  else if(strstr(url,"radio/like")){seen_like++;assert(strstr(url,"trackId=1&like=true"));body="{\"code\":200}";}
  else if(strstr(url,"user/playlist"))body="{\"code\":200,\"more\":false,\"playlist\":[{\"id\":99,\"name\":\"收藏歌单\",\"subscribed\":true,\"trackCount\":23}]}";
+ else if(!strcmp(url,"https://music.163.com/api/album/sublist?limit=20&offset=20")||
+         !strcmp(url,"https://music.163.com/api/v1/album/765")){
+  assert(!request_post);album_requests++;body=album_fixture;
+ }
  assert(body);s->data=strdup(body);s->size=strlen(body);return 1;
 }
 #include "cloud_account.inc"
@@ -92,6 +99,24 @@ int main(void){
  daily_fixture="{\"code\":302}";
  assert(!account_command("daily","0")&&!strcmp(err,"login_required"));
  int before=daily_requests;
+ assert(!account_command("albums","-1")&&!account_command("albums","1"));
+ assert(!account_command("album","../7:0")&&!account_command("album","765:20&x"));
+ assert(!account_command("album","765")&&!account_command("album","0:0")&&!album_requests);
+ album_fixture="{\"code\":200,\"data\":[{\"id\":765,\"size\":21,\"name\":\"收藏专辑\",\"artists\":[{\"name\":\"演唱者\"}],\"picUrl\":\"http://p1.music.126.net/cover.jpg\"}],\"count\":43}";
+ assert(account_command("albums","20")&&!access(ALBUM_META "/765.cover",R_OK));
+ album_fixture="{\"code\":200,\"albums\":[{\"id\":766,\"name\":\"新作\",\"artist\":{\"name\":\"制作人\"}}],\"hasMore\":true}";
+ assert(account_command("albums","20"));
+ album_fixture="{\"code\":200,\"data\":{}}";assert(!account_command("albums","20"));
+ char album[2048]="{\"code\":200,\"songs\":[null,";
+ for(int i=1;i<=20;i++){char item[80];snprintf(item,sizeof(item),"{\"id\":%d,\"name\":\"Track %d\"},",i,i);strcat(album,item);}
+ strcat(album,"{\"id\":22,\"name\":\"终曲\",\"dt\":80000,\"ar\":[{\"name\":\"乐队\"}],\"reason\":\"private-marker\"}]}");
+ album_fixture=album;int saved=song_calls;
+ assert(account_command("album","765:0")&&song_calls==saved+20);
+ assert(account_command("album","765:20")&&song_calls==saved+21);
+ assert(account_command("album","765:40")&&song_calls==saved+21);
+ album_fixture="{\"code\":302}";
+ assert(!account_command("album","765:0")&&!strcmp(err,"login_required"));
+ assert(album_requests==7);
  assert(!account_command("playlist","../../etc:0"));assert(!account_command("like","1&x=2"));assert(!seen_like);
  assert(account_command("like","1"));assert(seen_like==1);assert(account_command("liked","1"));assert(account_command("playlists","0"));
  offline=1;assert(!account_command("account",""));assert(!strcmp(err,"account_unavailable"));offline=0;
@@ -127,6 +152,9 @@ int main(void){
    self.assertIn('page\t20\t23',run.stdout)
    self.assertIn('page\t0\t21\n1\t0\tTrack 1\t\n',run.stdout)
    self.assertIn('page\t20\t21\n21\t90000\t晚风\t歌手\npage\t40\t21\npage\t0\t0\n',run.stdout)
+   self.assertIn('page\t20\t43\n765\t21\t收藏专辑\t演唱者\n',run.stdout)
+   self.assertIn('page\t20\t22\n766\t0\t新作\t制作人\n',run.stdout)
+   self.assertIn('page\t20\t21\n22\t80000\t终曲\t乐队\npage\t40\t21\n',run.stdout)
    self.assertNotIn('private-marker',run.stdout+run.stderr)
    self.assertIn('测试账号',run.stdout)
    self.assertIn('logged_out',run.stdout)

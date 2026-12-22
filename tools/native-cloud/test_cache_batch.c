@@ -32,14 +32,17 @@ static char *strsep(char **p,const char *sep){
 #define BASE "/virtual"
 #define NROOT BASE
 #define OFFLINE BASE
+#define NCACHE BASE
+#define PAN_STATUS_FILE BASE "/status"
 #define unlink(p) ((void)(p))
 #define fork() 7
-struct native_job {pid_t pid;char out[160],err[160],arg[32];};
+struct native_job {pid_t pid;char out[160],err[160],arg[32],quality[24];};
 struct playback_lease {const char *acquire,*release;int ttl,interval;};
 static struct {
-    bool active,clearing,waiting,buffering,download_recovering,output_resume;
+    bool active,clearing,waiting,buffering,download_recovering,output_resume,paused;
     struct native_job jobs[5],stream,prefetch;
-    bool art_ready;
+    bool art_ready,prefetch_failed;
+    char stream_path[512],prefetch_path[512],prefetch_id[24];
     char lrc[128],thumb_id[24];
     unsigned art_revision,lyric_revision,thumb_revision,art_retry_at;
     uint64_t thumb_started;
@@ -53,7 +56,9 @@ static void playback_lease_update(struct playback_lease *l,bool on,int t){(void)
 static const char *native_quality(void){return "default";}
 static bool native_bluetooth(void){return bluetooth;}
 static bool native_id(const char *id){size_t n=strlen(id);return n&&n<=18&&strspn(id,"0123456789")==n;}
-static const char *nstr(cJSON *j,const char *key){return cJSON_GetStringValue(cJSON_GetObjectItem(j,key));}
+static const char *nstr(const cJSON *j,const char *key){
+    const char *s=cJSON_GetStringValue(cJSON_GetObjectItem(j,key));return s?s:"";
+}
 static void native_remove_stream(char *p){*p=0;}
 static void native_cancel(pid_t *pid){if(*pid)cancelled++;*pid=0;}
 static void native_cancel_timeout(pid_t *pid,int attempts){assert(attempts<=2);native_cancel(pid);}
@@ -62,12 +67,17 @@ static void native_read(const char *p,char *v,size_t n){snprintf(v,n,"%s",strstr
 static pid_t native_spawn(const char *script,const char *cmd,const char *arg,const char *out,const char *error){
     (void)script;(void)out;(void)error;strcpy(verb,cmd);strcpy(argument,arg);return 9;
 }
-static int native_stream_progress(const char *p,unsigned *a,unsigned *b){(void)p;*a=*b=3;return 1;}
-static int cache_open(const char *p){(void)p;return -1;}
-static cJSON *cache_source_info(const char *p){(void)p;return NULL;}
+static int progress_status=1;
+static unsigned received=3,total=3;
+static int native_stream_progress(const char *p,unsigned *a,unsigned *b){
+    (void)p;*a=received;*b=total;return progress_status;
+}
+static FILE *fixture;
+static int cache_open(const char *p){(void)p;return dup(fileno(fixture));}
+static cJSON *cache_source_info(const char *p){(void)p;return cJSON_Parse("{\"requested\":\"default\"}");}
 static bool cache_directory(void){return false;}
 static bool cache_commit_unlocked(int fd,cJSON *song,unsigned total){(void)fd;(void)song;(void)total;return false;}
-static bool cache_ready(const char *id,char *key,size_t size){(void)key;(void)size;return !strcmp(id,"1");}
+static bool cache_matches(const char *id,const char *q){return !strcmp(id,"1")&&!strcmp(q,"default");}
 static pid_t native_poll_child(pid_t pid,int *s){
     if(stall)return 0;
 #ifdef _WIN32
@@ -78,7 +88,7 @@ static pid_t native_poll_child(pid_t pid,int *s){
     failures=0;return pid;
 }
 static bool native_start_stream(struct native_job *job,char *p,size_t n,const char *id,const char *slot){
-    assert(!strcmp(slot,"batch"));downloads++;job->pid=8;snprintf(p,n,"%s",id);return true;
+    assert(!strcmp(slot,"batch"));downloads++;job->pid=8;snprintf(p,n,NCACHE "/stream-%s-8.mp3",id);return true;
 }
 static cJSON *playing;
 static cJSON *native_song(void){return playing;}
@@ -94,6 +104,7 @@ static bool native_memory_busy(void){return low_memory;}
 static uint32_t rust_thumb_delay;
 #endif
 #include "cache_media.h"
+#include "cache_stream.h"
 static bool cache_to_card;
 static bool cache_card_ready(void){return false;}
 #include "cache_batch.h"
@@ -109,12 +120,14 @@ static void check_memory_pause(void){
     assert(!batch.job.pid&&batch.loaded&&!batch.at&&!downloads);
     low_memory=false;batch_tick();assert(batch.stage==CACHE_AUDIO&&downloads==1);
     low_memory=stall=true;batch_tick();assert(batch.job.pid&&held&&!cancelled);
-    stall=false;batch_tick();assert(batch.stage==CACHE_PUBLISH);
-    art=false;batch_tick();media_tick();batch_tick();
-    assert(batch.saved==1&&batch.stage==CACHE_MEDIA&&!media.pid&&!held);
+    art=false;stall=false;batch_tick();assert(batch.stage==CACHE_MEDIA);
+    media_tick();batch_tick();
+    assert(!batch.saved&&batch.preparing&&!media.pid&&!held);
     low_memory=false;media_tick();assert(media.pid);
     low_memory=art=true;media_tick();batch_tick();
-    assert(!media.pid&&batch.at==1&&downloads==1&&!strcmp(batch.status,"memory"));
+    assert(!media.pid&&!batch.at&&downloads==1&&!strcmp(batch.status,"memory"));
+    low_memory=false;batch_tick();assert(batch.stage==CACHE_PUBLISH);
+    low_memory=true;batch_tick();assert(batch.at==1&&batch.saved==1&&downloads==1);
     batch_stop();assert(!held&&!batch.running&&!batch.page);
     low_memory=false;downloads=0;native.thumb_revision=0;
 }
@@ -177,9 +190,9 @@ static void check_companions(void){
     lrc=false;
     assert(batch_start(""));batch_tick();
     strcpy(reply,"page\t0\t1\n9\t12000\tFresh\tArtist\n");batch_tick();batch_tick();batch_tick();
-    assert(batch.stage==CACHE_MEDIA&&batch.saved==1);
+    assert(batch.stage==CACHE_MEDIA&&batch.preparing&&!batch.saved);
     media_tick();assert(media_writing("9",MEDIA_LRC)&&!strcmp(argument,"9"));
-    failures=1;media_tick();batch_tick();
+    failures=1;media_tick();batch_tick();assert(batch.stage==CACHE_PUBLISH);batch_tick();
     assert(!media.count&&batch.saved==1&&!batch.failed&&!strcmp(batch.status,"done"));
     /* A late prefetch completion must not change the current cover or LRC. */
     art=false;native.art_ready=false;native.lrc[0]=0;
@@ -214,7 +227,66 @@ static void check_companions(void){
     cJSON_Delete(playing);playing=NULL;
     puts("Companions: cache hit, final song, missing LRC, prefetch isolation, foreground dedup, stop, offline, timeout passed.");
 }
+static void check_current(void){
+    int before=downloads;
+    art=lrc=true;
+    assert(!batch_start_current(""));
+    playing=cJSON_Parse("{\"id\":\"54\",\"name\":\"Selected\"}");
+    assert(!batch_start_current("56"));
+    cJSON_AddStringToObject(playing,"localPath","/local/file");
+    assert(!batch_start_current("54"));
+    cJSON_DeleteItemFromObject(playing,"localPath");
+    strcpy(native.stream_path,NCACHE "/stream-54-123.mp3");
+    struct cache_stream s={0};
+    progress_status=0;assert(!cache_stream_borrow(&s,"54","default"));
+    progress_status=1;
+    assert(!cache_stream_borrow(&s,"54","lossless"));
+    assert(!cache_stream_borrow(&s,"55","default"));
+    received=total=4;assert(!cache_stream_borrow(&s,"54","default"));
+    received=total=3;
+    assert(!cache_stream_open(&s,NCACHE "/stream-54-unowned.mp3","54","default"));
+    assert(batch_start_current("54")&&batch.current&&batch_claims_song("54")&&batch.source.quality);
+    assert(!batch_start_current("54"));
+    cJSON_Delete(playing);playing=NULL;native.stream_path[0]=0;
+    offline=true;batch_tick();assert(batch.stage==CACHE_PUBLISH&&downloads==before);
+    batch_tick();assert(batch.saved==1&&!batch.source.quality&&!batch.running);offline=false;
+    /* A manual save reuses the active matching producer. The decoder and
+     * next-song worker may stay paused throughout transfer and tagging. */
+    playing=cJSON_Parse("{\"id\":\"54\",\"name\":\"Selected\"}");
+    strcpy(native.stream_path,NCACHE "/stream-54-123.mp3");
+    strcpy(native.stream.arg,"54");strcpy(native.stream.quality,"default");
+    native.stream.pid=123;native.prefetch.pid=456;native.paused=native.waiting=true;
+    received=1;progress_status=0;
+    assert(batch_start_current("54")&&batch_shares_stream());
+    batch_tick();assert(!strcmp(batch.status,"downloading")&&downloads==before);
+    cJSON *shared=cJSON_CreateObject();batch_state(shared);
+    assert(cJSON_GetObjectItem(cJSON_GetObjectItem(shared,"batch"),"percent")->valueint==33);
+    cJSON_Delete(shared);
+    native.stream.pid=0;received=3;progress_status=1;
+    art=false;batch_tick();assert(batch.preparing&&batch.stage==CACHE_MEDIA);
+    media_tick();assert(media_writing("54",MEDIA_ART));
+    art=true;media_tick();batch_tick();assert(batch.stage==CACHE_PUBLISH);
+    batch_tick();assert(batch.saved==1&&!batch.running&&downloads==before);
+    native.prefetch.pid=0;native.waiting=native.paused=false;native.stream_path[0]=0;
+    cJSON_Delete(playing);playing=NULL;
+    strcpy(native.prefetch_id,"55");strcpy(native.prefetch_path,NCACHE "/stream-55-555.mp3");
+    native.prefetch_failed=true;assert(!cache_stream_borrow(&s,"55","default"));
+    native.prefetch_failed=false;assert(cache_stream_borrow(&s,"55","default"));cache_stream_close(&s);
+    native.prefetch_id[0]=native.prefetch_path[0]=0;
+    playing=cJSON_Parse("{\"id\":\"66\",\"name\":\"Download\"}");
+    assert(batch_start_current("66"));batch_tick();assert(batch.stage==CACHE_AUDIO&&downloads==before+1);
+    received=268435456;total=536870912;progress_status=0;
+    cJSON *root=cJSON_CreateObject();batch_state(root);
+    cJSON *j=cJSON_GetObjectItem(root,"batch");
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(j,"current")));
+    assert(cJSON_GetObjectItem(j,"received")->valueint==268435456);
+    assert(cJSON_GetObjectItem(j,"bytes")->valueint==536870912);
+    assert(cJSON_GetObjectItem(j,"percent")->valueint==50);cJSON_Delete(root);
+    batch_stop();cJSON_Delete(playing);playing=NULL;
+    puts("Current: identity, local exclusion, status, quality, file length, promoted source and large progress passed.");
+}
 int main(void){
+    fixture=tmpfile();assert(fixture&&fwrite("abc",1,3,fixture)==3&&!fflush(fixture));
     native.active=true;
     check_memory_pause();
     assert(batch_start(""));batch_tick();
@@ -246,5 +318,6 @@ int main(void){
     assert(!batch.running&&!strcmp(batch.status,"space")&&!held);
     puts("All-page batch, skip, preemption, partial failure, invalid IDs, stop and disk-full passed.");
     check_companions();
+    check_current();assert(!fclose(fixture));
     return 0;
 }

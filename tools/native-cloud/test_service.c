@@ -276,6 +276,10 @@ static void check_download_recovery_policy(void){
  native_download_recovery_tick();assert(native.download_recovering&&!native.stream.pid&&!native.waiting);
  native_toggle();assert(native.paused);native.download_retry_at=0;native_download_recovery_tick();assert(!native.stream.pid);
  native_toggle();assert(!native.paused&&native.download_deadline>=deadline);
+ cJSON *stale=cJSON_Parse("{\"command\":\"seek\",\"value\":1234}");
+ cJSON_AddStringToObject(stale,"arg",nstr(native_song(),"id"));
+ cJSON_AddNumberToObject(stale,"queueRevision",(double)native.queue_revision+1);
+ assert(!native_action(stale)&&native.start_seek==37656);cJSON_Delete(stale);
  cJSON*j=cJSON_Parse("{\"command\":\"seek\",\"value\":42000}");assert(native_action(j));cJSON_Delete(j);assert(native.start_seek==42000);
  assert(native_schedule_download_retry("download_retryable=1"));assert(native.download_attempt==2);
  assert(native_schedule_download_retry("download_retryable=1"));assert(native.download_attempt==3);
@@ -357,6 +361,33 @@ static void post_dsp(int server,int port,char mask,int code){
  int n=snprintf(body,sizeof(body),"{\"command\":\"remix-dsp\",\"arg\":\"%c\"}",mask);
  snprintf(request,sizeof(request),"POST /capability/action HTTP/1.1\r\nContent-Length: %d\r\n\r\n%s",n,body);
  check(server,port,request,code);
+}
+static bool option(const char *cmd,const char *arg){
+ cJSON *j=cJSON_CreateObject();
+ assert(cJSON_AddStringToObject(j,"command",cmd)&&cJSON_AddStringToObject(j,"arg",arg));
+ bool ok=native_action(j);cJSON_Delete(j);return ok;
+}
+static void check_download_options(void){
+ assert(native_auto_cache&&native_next_cache&&native_lyric_size==42);
+ assert(!option("auto-cache","true")&&!option("next-cache","")&&!option("lyric-size","61"));
+ assert(option("auto-cache","0")&&!native_auto_cache&&native_next_cache);
+ assert(option("next-cache","0")&&!native_auto_cache&&!native_next_cache);
+ assert(option("auto-cache","1")&&native_auto_cache&&!native_next_cache);
+ assert(option("lyric-size","56"));
+ native_auto_cache=false;native_next_cache=true;native_lyric_size=42;
+ cloud_load_player_options();
+ assert(native_auto_cache&&!native_next_cache&&native_lyric_size==56);
+ uint32_t cursor=native.queue_revision;
+ cJSON *state=native_status(false,false,&cursor);
+ assert(cJSON_IsTrue(cJSON_GetObjectItem(state,"autoCache")));
+ assert(cJSON_IsFalse(cJSON_GetObjectItem(state,"nextCache"))&&nint(state,"lyricSize")==56);
+ cJSON_Delete(state);
+ assert(option("next-cache","1")&&option("lyric-size","42"));
+ int d=open(test_dsp_dir,O_RDONLY|O_DIRECTORY|O_NOFOLLOW);
+ assert(d>=0&&!unlinkat(d,CLOUD_DOWNLOAD_FILE,0)&&!unlinkat(d,CLOUD_LYRIC_SIZE_FILE,0));
+ assert(!symlinkat("unknown",d,CLOUD_DOWNLOAD_FILE));
+ assert(!option("next-cache","0")&&native_next_cache&&native_auto_cache);
+ assert(!unlinkat(d,CLOUD_DOWNLOAD_FILE,0)&&!close(d));
 }
 static void check_dsp_preferences(int server,int port){
  const char open_request[]="POST /capability/open HTTP/1.1\r\nContent-Length: 0\r\n\r\n";
@@ -498,6 +529,7 @@ int main(void){signal(SIGPIPE,SIG_IGN);int s=socket(AF_INET,SOCK_STREAM|SOCK_NON
  check_wired_exit(s,port);
 #endif
 #ifdef ZX_CLOUD_DSP_PREFERENCES_H
+ check_download_options();
  check_dsp_preferences(s,port);
 #endif
  check_status_delta(s,port);

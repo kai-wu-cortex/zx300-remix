@@ -85,11 +85,11 @@ static int detail_rows(cJSON *ids,int offset) {
     if(ok){printf("page\t%d\t%d\n",offset,total);ok=song_rows(cJSON_GetObjectItemCaseSensitive(j,"songs"));}
     cJSON_Delete(j);return ok;
 }
-/* NetEase returns the full day's songs, already in playback order. Page only
+/* NetEase returns full daily and album lists in playback order. Page only
  * usable tracks so a malformed entry cannot strand the next page. Keep the
  * same public metadata used by artwork and music tags, omitting recommendation
  * reasons and ranking data from the on-disk song cache. */
-static int daily_rows(cJSON *songs,int offset) {
+static int song_page_rows(cJSON *songs,int offset) {
     if(!cJSON_IsArray(songs))return 0;
     static const char *const fields[]={"id","name","ar","artists","dt","duration",
                                        "al","album","no","trackNo","cd","disc"};
@@ -116,10 +116,75 @@ static int daily_rows(cJSON *songs,int offset) {
 done:
     cJSON_Delete(page);return ok;
 }
+#ifndef ALBUM_META
+#define ALBUM_META "/data/rockbox-zx300/cloud-albums"
+#endif
+/* Store only the public cover URL. Reopening the same list must not rewrite
+ * flash. The image worker checks the CDN host before using any cached URL. */
+static void album_cover_store(const char *id,const char *url){
+    if(!numeric_id(id)||!url||!*url||strlen(url)>1024)return;
+    size_t len=strlen(url);
+    for(size_t i=0;i<len;i++)if((unsigned char)url[i]<33||(unsigned char)url[i]>126)return;
+    char path[256],tmp[288];
+    snprintf(path,sizeof(path),ALBUM_META "/%s.cover",id);
+    struct stat st;
+    if(lstat(ALBUM_META,&st)){
+        if(mkdir(ALBUM_META,0700))return;
+    }else if(!S_ISDIR(st.st_mode))return;
+    int old=open(path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    if(old>=0){
+        char before[1024];
+        bool same=!fstat(old,&st)&&S_ISREG(st.st_mode)&&st.st_size==(off_t)len&&
+            read(old,before,len)==(ssize_t)len&&!memcmp(before,url,len);
+        close(old);
+        if(same)return;
+    }
+    snprintf(tmp,sizeof(tmp),"%s.%ld",path,(long)getpid());
+    int fd=open(tmp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+    if(fd<0)return;
+    bool ok=write(fd,url,len)==(ssize_t)len;
+    if(close(fd))ok=false;
+    if(!ok||rename(tmp,path))unlink(tmp);
+}
+static int album_rows(cJSON *j,int offset){
+    cJSON *list=cJSON_GetObjectItemCaseSensitive(j,"data");
+    if(!cJSON_IsArray(list))list=cJSON_GetObjectItemCaseSensitive(j,"albums");
+    if(!cJSON_IsArray(list))return 0;
+    int n=cJSON_GetArraySize(list);
+    cJSON *count=cJSON_GetObjectItemCaseSensitive(j,"count");
+    bool more=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j,"hasMore"))||
+              cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j,"more"));
+    int total=offset+n+(more?1:0);
+    if(cJSON_IsNumber(count)&&count->valueint>total)total=count->valueint;
+    printf("page\t%d\t%d\n",offset,total);
+    for(int i=0;i<n&&i<20;i++){
+        cJSON *a=cJSON_GetArrayItem(list,i),*id=cJSON_GetObjectItemCaseSensitive(a,"id");
+        if(!cJSON_IsNumber(id)||id->valuedouble<1||id->valuedouble>9007199254740991.0||
+           (double)(unsigned long long)id->valuedouble!=id->valuedouble)continue;
+        char key[24];snprintf(key,sizeof(key),"%.0f",id->valuedouble);
+        album_cover_store(key,str(a,"picUrl"));
+        cJSON *size=cJSON_GetObjectItemCaseSensitive(a,"size");
+        printf("%s\t%d\t",key,cJSON_IsNumber(size)&&size->valueint>0?size->valueint:0);
+        field(str(a,"name"));putchar('\t');
+        cJSON *artist=cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(a,"artists"),0);
+        if(!artist)artist=cJSON_GetObjectItemCaseSensitive(a,"artist");
+        field(str(artist,"name"));putchar('\n');
+    }
+    return 1;
+}
+static bool page_offset(const char *arg,int *offset){
+    return strlen(arg)<=6&&strspn(arg,"0123456789")==strlen(arg)&&
+           offset_arg(arg,offset)&&!(*offset%20);
+}
 static int account_command(const char *command,const char *arg) {
-    int offset=0;
-    if(!strcmp(command,"daily")&&(strlen(arg)>6||strspn(arg,"0123456789")!=strlen(arg)||
-       !offset_arg(arg,&offset)||offset%20))return 0;
+    int offset=0;char album_id[17];
+    if((!strcmp(command,"daily")||!strcmp(command,"albums"))&&!page_offset(arg,&offset))return 0;
+    if(!strcmp(command,"album")){
+        const char *colon=strchr(arg,':');
+        if(!colon||(size_t)(colon-arg)>=sizeof(album_id))return 0;
+        memcpy(album_id,arg,colon-arg);album_id[colon-arg]=0;
+        if(!numeric_id(album_id)||!page_offset(colon+1,&offset))return 0;
+    }
     if(!account_ready()){err="account_storage_failed";return 0;}
     if(!strcmp(command,"login"))return qr_login();
     if(!strcmp(command,"verify"))return start_verification();
@@ -162,7 +227,7 @@ static int account_command(const char *command,const char *arg) {
         int code=response_code(j);
         if(code==200) {
             cJSON *data=cJSON_GetObjectItemCaseSensitive(j,"data");
-            ok=daily_rows(cJSON_GetObjectItemCaseSensitive(data,"dailySongs"),offset);
+            ok=song_page_rows(cJSON_GetObjectItemCaseSensitive(data,"dailySongs"),offset);
         }
         if(!ok)err=code==301||code==302?"login_required":"collection_request_failed";
         cJSON_Delete(j);return ok;
@@ -184,6 +249,14 @@ static int account_command(const char *command,const char *arg) {
                 putchar('\t');field(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p,"subscribed"))?"收藏的歌单":"我的歌单");putchar('\n');
             }ok=1;
         }
+    } else if(!strcmp(command,"albums")) {
+        snprintf(path,sizeof(path),"/api/album/sublist?limit=20&offset=%d",offset);
+        j=account_get(path);
+        if(response_code(j)==200)ok=album_rows(j,offset);
+    } else if(!strcmp(command,"album")) {
+        snprintf(path,sizeof(path),"/api/v1/album/%s",album_id);
+        j=account_get(path);
+        if(response_code(j)==200)ok=song_page_rows(cJSON_GetObjectItemCaseSensitive(j,"songs"),offset);
     } else if(!strcmp(command,"playlist")) {
         char id[24];const char *colon=strchr(arg,':');if(!colon||colon-arg>=23)return 0;
         memcpy(id,arg,colon-arg);id[colon-arg]=0;if(!numeric_id(id)||!offset_arg(colon+1,&offset))return 0;
@@ -194,6 +267,6 @@ static int account_command(const char *command,const char *arg) {
         snprintf(path,sizeof(path),"/api/radio/like?alg=itembased&trackId=%s&like=%s&time=3",arg,!strcmp(command,"like")?"true":"false");
         j=account_get(path);ok=response_code(j)==200;if(ok)puts(!strcmp(command,"like")?"liked":"unliked");
     }
-    if(!ok)err=response_code(j)==301?"login_required":"collection_request_failed";
+    if(!ok)err=(response_code(j)==301||response_code(j)==302)?"login_required":"collection_request_failed";
     cJSON_Delete(j);return ok;
 }

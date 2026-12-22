@@ -1,7 +1,11 @@
 /* SPDX-License-Identifier: MIT. Exercise the worker with a virtual clock.
  * Never contact a CDN or wait for a real six-hour timeout. */
 #define _DEFAULT_SOURCE
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <assert.h>
+#include <stdlib.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdarg.h>
@@ -27,6 +31,14 @@ static int publish_stream(size_t n,int s){(void)n;(void)s;return 1;}
 static uint64_t tick, budgets[8];
 static unsigned attempts;
 static bool timeout, reject_option;
+static char hold[560];
+static bool inject_hold;
+static void *transfer;
+static curl_xferinfo_callback progress;
+static char *test_getenv(const char *name){
+ assert(!strcmp(name,"ZX300_STREAM_PAUSE"));
+ return inject_hold?hold:NULL;
+}
 static long connect_s, low_speed, low_time;
 static curl_sockopt_callback sockopt_cb;
 static unsigned mss_calls;
@@ -37,6 +49,8 @@ static void fake_clock(struct timespec *t){
 static CURLcode set_option(CURLoption key,...){
  va_list args;va_start(args,key);
  switch(key){
+ case CURLOPT_XFERINFODATA:transfer=va_arg(args,void *);break;
+ case CURLOPT_XFERINFOFUNCTION:progress=va_arg(args,curl_xferinfo_callback);break;
  case CURLOPT_INTERFACE:
   assert(!strcmp(va_arg(args,char*),"bnep0"));break;
  case CURLOPT_SOCKOPTFUNCTION:
@@ -54,12 +68,27 @@ static CURLcode set_option(CURLoption key,...){
 }
 static CURLcode perform(void){
  assert(attempts<8&&budgets[attempts]>0);
+ if(inject_hold&&!attempts){
+  FILE *marker=fopen(hold,"w");assert(marker&&!fclose(marker));
+  tick+=70;attempts++;
+  assert(progress&&transfer&&progress(transfer,0,0,0,0));
+  return CURLE_ABORTED_BY_CALLBACK;
+ }
  tick+=timeout?budgets[attempts]:37;
  ++attempts;
  return timeout?CURLE_OPERATION_TIMEDOUT:CURLE_RECV_ERROR;
 }
 #define clock_gettime(id,t) fake_clock(t)
-#define usleep(us) (tick+=(us)/1000)
+static void fake_sleep(unsigned us){
+ tick+=us/1000;
+ if(inject_hold){
+  assert(attempts==1&&us==100000);
+  tick+=2200000;
+  assert(!unlink(hold));inject_hold=false;
+ }
+}
+#define usleep fake_sleep
+#define getenv test_getenv
 #undef curl_easy_setopt
 #define curl_easy_setopt(c,k,v) ((void)(c),set_option((k),(v)))
 #define curl_easy_perform(c) perform()
@@ -106,6 +135,13 @@ int main(int argc,char**argv){
  assert(attempts==1&&budgets[0]==21600000&&tick==budgets[0]);
  attempts=0;reject_option=true;
  assert(!fetch_ranges("fixture",f,1024)&&!attempts);
+ /* A hold longer than the entire nominal timeout consumes no retry or
+  * transfer budget. The next request still has all but 70 ms available. */
+ snprintf(hold,sizeof(hold),"%s.paused",stream_path);
+ tick=0;inject_hold=true;reject_option=false;
+ assert(!fetch_ranges("fixture",f,1024));
+ assert(!inject_hold&&attempts==2&&budgets[1]==1799930);
+ assert(!strcmp(err,"audio_download_timeout")&&!last_download_retryable);
  fclose(f);
  return 0;
 }

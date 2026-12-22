@@ -126,6 +126,23 @@ static void cloud_accept(int server,pid_t child){
    payload=az_view_report((enum az_view)(AZ_SPECTRUM+route[9]-'0'));code=payload?200:503;
 #endif
 #ifdef NETEASE_KEEP_SONGS
+#ifdef ZX_LOCAL_MUSIC_H
+  }else if(!strcmp(method,"GET")&&native.active&&
+           (!strcmp(route,"download-folders")||!strcmp(route,"local-folders")||
+            !strcmp(route,"local-tracks")||!strncmp(route,"local-tracks?offset=",20))){
+   native.heartbeat=now();
+   int kind=!strcmp(route,"download-folders")?LOCAL_DESTINATIONS:
+            !strcmp(route,"local-folders")?LOCAL_FOLDERS:LOCAL_TRACKS;
+   const char *arg=strchr(route,'?')?route+20:"0";
+   code=400;
+   if(*arg&&strlen(arg)<=6&&strspn(arg,"0123456789")==strlen(arg)){
+    unsigned offset=(unsigned)strtoul(arg,NULL,10);
+    if(offset%LOCAL_PAGE_SIZE==0){
+     code=local_request(kind,offset,&payload);
+     if(code==202)payload=strdup("{\"pending\":true}");
+    }
+   }
+#endif
   }else if(!strcmp(method,"GET")&&native.active&&!strncmp(route,"catalog/",8)){
    native.heartbeat=now();payload=catalog_get(route+8);code=payload?200:409;
 #ifdef ZX300_RUST_LITE
@@ -163,9 +180,9 @@ static void cloud_accept(int server,pid_t child){
    }
    cJSON_Delete(j);native.heartbeat=now();
   }else if(!strcmp(method,"GET")&&!strncmp(route,"art/",4)){
-   char id[19];size_t digits=strcspn(route+4,"?");
+   char id[20];size_t digits=strcspn(route+4,"?");
    if(digits<sizeof(id)){memcpy(id,route+4,digits);id[digits]=0;}else id[0]=0;
-   if(native_id(id)){
+   if(artwork_key_valid(id)){
     char file[160];snprintf(file,sizeof(file),NCACHE "/%s.jpg",id);
     size_t left;const char *mime;
     int art=artwork_open(file,&left,&mime);
