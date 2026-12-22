@@ -1,6 +1,7 @@
 from pathlib import Path
 import hashlib, io, json, tarfile, urllib.request, zipfile, os
 from .layout import allowed,REQUIRED
+from . import develop
 MAX_SIZE=1024*1024*1024
 RUNTIME_REQUIRED=['contents/.wiliwili-zx300/'+n for n in ['ld-linux-armhf.so.3','lib/libc.so.6','lib/libmpv.so.1','lib/libasound.so.2','lib/libnss_dns.so.2','lib/libnss_files.so.2']]
 
@@ -38,12 +39,16 @@ def inspect(path,complete=True):
   if m.get('schema')!=2 or m.get('kind') not in ['first-install-core','first-install-complete']:raise ValueError('Wrong package kind')
   if complete and m['kind']!='first-install-complete':raise ValueError('Run prepare to assemble runtime dependencies first')
   files=m['files']
-  if not set(REQUIRED)<=set(files) or set(names)!={'manifest.json'}|{'payload/'+n for n in files}:raise ValueError('Missing/extra payloads')
+  if 'profile' in m:
+   develop.validate(m)
+   if not complete:raise ValueError('Cloud build has no separate runtime stage')
+  elif not set(REQUIRED)<=set(files):raise ValueError('Missing payloads')
+  if set(names)!={'manifest.json'}|{'payload/'+n for n in files}:raise ValueError('Missing/extra payloads')
   for n,s in files.items():
    if not allowed(n) or s['mode'] not in [420,493]:raise ValueError('Forbidden destination/mode: '+n)
    i=z.getinfo('payload/'+n)
    if i.file_size!=s['size'] or sha(z.read(i))!=s['sha256']:raise ValueError('Bad payload hash: '+n)
-  if complete:
+  if complete and 'profile' not in m:
    if not set(RUNTIME_REQUIRED)<=set(files):raise ValueError('Required runtime loader/libraries missing')
    for n,s in m['runtime']['files'].items():
     if n not in files or files[n]['sha256']!=s['sha256']:raise ValueError('Missing runtime dependency: '+n)

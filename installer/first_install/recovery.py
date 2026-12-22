@@ -12,8 +12,8 @@ import shlex
 import tempfile
 
 from .archive import inspect, file_sha
-from .layout import WAMPY, APPCFG, WAMPY_SHA256
-from .transaction import script, B
+from .layout import WAMPY, APPCFG, WAMPY_SHA256, MODEL_IDS
+from .transaction import script, B, CLOUD_PROFILE, installed_inventory
 from .services import stop_wampy_script
 from device_text import write_lf
 from remix import require
@@ -23,6 +23,74 @@ STATE = '/data/zx300-remix-first'
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def installed_sha256(manifest):
+    return sha(installed_inventory(manifest).encode())
+
+
+def _cloud_guard(r, m=None):
+    """Bind the two checksummed manifests to this player and the host backup."""
+    require(r['profile'] == CLOUD_PROFILE and r['model_id'] in MODEL_IDS
+            and re.fullmatch('[0-9a-f]{40}', r['source_commit'])
+            and re.fullmatch('[0-9]{8}-[0-9]{6}-[0-9a-f]{8}', r['transaction'])
+            and r['backup'] == '/contents/ZX300-Remix-Backups/' + r['transaction']
+            and r['originals']['wampy'] == WAMPY_SHA256, 'Invalid cloud receipt')
+    for h in (r['originals']['appcfg'], r['installed_sha256'], r['bundle_sha256']):
+        require(re.fullmatch('[0-9a-f]{64}', h), 'Invalid cloud receipt digest')
+    if m is not None:
+        require(m.get('source_commit') == r['source_commit']
+                and installed_sha256(m) == r['installed_sha256'], 'Cloud inventory differs from original')
+    text = f'''CFG_HASH={r['originals']['appcfg']}
+INVENTORY_HASH={r['installed_sha256']}
+RECEIPT_HASH={sha(json.dumps(r).encode())}
+test "$($B awk '{{for(i=1;i<=NF;i++)if($i~/^icx_pm_helper[.]icx_modelid=/)print $i}}' /proc/cmdline)" = icx_pm_helper.icx_modelid={r['model_id']}
+'''
+    if r.get('upg_sha256') is not None:
+        require(re.fullmatch('[0-9a-f]{64}', r['upg_sha256']), 'Invalid retained UPG digest')
+        text += 'test -f /contents/NW_WM_FW.UPG && test ! -L /contents/NW_WM_FW.UPG\n'
+        text += 'test "$($B sha256sum /contents/NW_WM_FW.UPG | $B cut -d " " -f1)" = '+r['upg_sha256']+'\n'
+    else:
+        text += 'test ! -e /contents/NW_WM_FW.UPG && test ! -L /contents/NW_WM_FW.UPG\n'
+    return text.replace(' && test ', '\ntest ')
+
+
+def rollback_guards(r):
+    return _cloud_guard(r) + r'''dir "$STATE"
+reg "$STATE/prepared"
+reg "$STATE/complete"
+absent "$STATE/rolled-back"
+reg "$STATE/backup"
+test "$($B cat "$STATE/backup")" = "$BACKUP"
+check "$STATE/receipt.json" "$RECEIPT_HASH"
+check "$STATE/installed.tsv" "$INVENTORY_HASH"
+check "$ENTRY.zx300-original" "$WAMPY_HASH"
+reg "$EN"
+'''
+
+
+def _cloud_permissions(d, r):
+    """Check the journal and all installed modes again after a reconnect."""
+    d.shell('B='+B+'\nSTATE='+STATE+r'''
+set -eu
+for name in prepared complete receipt.json installed.tsv backup; do
+ test -f "$STATE/$name"
+ test ! -L "$STATE/$name"
+done
+test "$($B sha256sum "$STATE/installed.tsv" | $B cut -d " " -f1)" = '''+r['installed_sha256']+r'''
+while read -r hash mode size path; do
+ case "$path" in
+  /system/vendor/rockbox-zx300/*|/system/vendor/sony/fonts-zx300/*|/system/vendor/unknown321/bin/wampy) ;;
+  *) exit 1;;
+ esac
+ test -f "$path"
+ test ! -L "$path"
+ test "$($B stat -c %a:%s:%u:%h "$path")" = "$mode:$size:0:1"
+done < "$STATE/installed.tsv"
+test -x /system/vendor/unknown321/bin/wampy.zx300-original
+test ! -L /system/vendor/unknown321/bin/wampy.zx300-original
+test ! -L /system/vendor/sony/bin/HgrmMediaPlayerApp.appcfg
+''')
 
 
 def remote_hash(d, path):
@@ -75,9 +143,18 @@ def completed(d, m, r, root):
     expected[STATE+'/receipt.json'] = sha(json.dumps(r).encode())
     expected['/'+WAMPY+'.zx300-original'] = r['originals']['wampy']
     original = (root/'appcfg').read_bytes()
-    # Matches BusyBox sed, including preserving the original final newline.
-    expected['/'+APPCFG] = sha(b'\n'.join(b'command: ZX300NativeUI' if line==b'command: HgrmMediaPlayerApp' else line for line in original.split(b'\n')))
+    if m.get('profile') == CLOUD_PROFILE:
+        _cloud_guard(r, m)
+        require(sha(original) == r['originals']['appcfg'], 'Original Sony config changed')
+        expected['/'+APPCFG] = r['originals']['appcfg']
+        expected[STATE+'/installed.tsv'] = r['installed_sha256']
+    else:
+        require('profile' not in r, 'Receipt profile does not match this archive')
+        # Matches BusyBox sed, including preserving the original final newline.
+        expected['/'+APPCFG] = sha(b'\n'.join(b'command: ZX300NativeUI' if line==b'command: HgrmMediaPlayerApp' else line for line in original.split(b'\n')))
     verify_files(d, expected)
+    if m.get('profile') == CLOUD_PROFILE:
+        _cloud_permissions(d, r)
     d.shell('test -f /data/rockbox-zx300/enabled && test ! -L /data/rockbox-zx300/enabled')
 
 
@@ -96,6 +173,16 @@ def guards(stage, r, m):
     for p,h in expected.items():
         text += 'test -f '+shlex.quote(p)+' && test ! -L '+shlex.quote(p)+'\n'
         text += 'test "$($B sha256sum '+shlex.quote(p)+' | $B cut -d " " -f1)" = '+h+'\n'
+    if m.get('profile') == CLOUD_PROFILE:
+        require(stage == '/contents/.zx300-remix-stage-' + r['transaction'], 'Wrong cloud stage')
+        require(r.get('system_backup') == 'explicit-skip'
+                and re.fullmatch('[0-9a-f]{64}', r.get('install_boot_sha256', '')),
+                'Missing backup decision or deployment boot identity')
+        text = _cloud_guard(r, m) + text.replace(' && test ', '\ntest ')
+        text += '''boot=$($B cat /proc/sys/kernel/random/boot_id)
+test "$(printf '%s' "$boot" | $B sha256sum | $B cut -d " " -f1)" = ''' + r['install_boot_sha256'] + '\n'
+    else:
+        require('profile' not in r, 'Receipt profile does not match this archive')
     return text
 
 
@@ -122,18 +209,19 @@ def resume(d, bundle, backup_dir, apply, check, storage_ready, idle):
     check(d,True); idle(d)
     stage = '/contents/.zx300-remix-stage-'+r['transaction']
     d.shell('test -d '+stage+' && test ! -L '+stage+' && test ! -e '+r['backup']+' && test ! -L '+r['backup'])
-    current = script(stage,r['backup'],m)
+    cloud = m.get('profile') == CLOUD_PROFILE
+    guard = guards(stage,r,m)
+    current = script(stage,r['backup'],m,preflight=guard if cloud else '')
     # Recognize the exact published v0.5.5/v0.5.6 pre-service-guard script too.
     # These bytes are evidence only: execution always uses the current guards.
     legacy = current.replace(stop_wampy_script()+'\n','')
     old_hash = remote_hash(d,stage+'/transaction.sh')
     candidates = {}
-    for text in (current,legacy):
+    for text in ((current,) if cloud else (current,legacy)):
         original = text.encode()
         for data in (original,original.replace(b'\n',b'\r\n')):
             candidates[sha(data)] = data
     require(old_hash in candidates, 'Staged script is not the original known installer; keep evidence and stop')
-    guard = guards(stage,r,m)
     # Read-only preflight. The identical guards run again under flock before writing.
     d.shell('B='+B+'\nSTAGE='+stage+'\nSTATE='+STATE+'\nBACKUP='+r['backup']+'\nset -eu\n'+guard)
     verify_files(d,{stage+'/payload/'+n:s['sha256'] for n,s in m['files'].items()})
@@ -157,7 +245,8 @@ def resume(d, bundle, backup_dir, apply, check, storage_ready, idle):
         preserve(evidence/'resume-install-lf.sh',tx.read_bytes())
         remote = stage+'/resume-install-lf.sh'
         d.shell('test ! -L '+remote+' && { test ! -e '+remote+' || test -f '+remote+'; }')
-        d.push(tx,remote)
+        if not cloud or d.shell('if test -e '+remote+'; then echo exists; else echo absent; fi')=='absent':
+            d.push(tx,remote)
         require(remote_hash(d,remote)==file_sha(tx), 'Uploaded LF script checksum mismatch')
         print('Resuming the original staged transaction; Wampy/boot are not reflashed. Keep USB connected.',flush=True)
         result = d.shell(B+' sh '+remote)

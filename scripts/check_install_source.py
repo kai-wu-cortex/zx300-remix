@@ -22,15 +22,18 @@ def git(*args):
     ).stdout.strip()
 
 
-def current_source():
+def current_source(develop=False):
+    ref = "refs/heads/develop" if develop else REF
     if Path(git("rev-parse", "--show-toplevel")).resolve() != ROOT:
         raise ValueError("Run from a separate checkout of zx300-remix")
     if git("status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none"):
-        raise ValueError("Preserve local changes and use a clean checkout of main")
+        raise ValueError("Preserve local changes and use a clean checkout of " + ref)
     head = git("rev-parse", "--verify", "HEAD")
-    tip = git("ls-remote", "--exit-code", REMOTE, REF)
-    if not re.fullmatch("[0-9a-f]{40}", head) or tip != f"{head}\t{REF}":
-        raise ValueError("HEAD does not match the current upstream main commit")
+    tip = git("ls-remote", "--exit-code", REMOTE, ref)
+    if not re.fullmatch("[0-9a-f]{40}", head) or tip != f"{head}\t{ref}":
+        raise ValueError("HEAD does not match the current upstream " + ref + " commit")
+    if develop and (git("branch","--show-current") != "develop" or git("rev-parse","origin/develop") != head):
+        raise ValueError("Use the synchronized develop branch")
     return head
 
 
@@ -66,12 +69,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--core", type=Path)
     parser.add_argument("--full", type=Path)
+    parser.add_argument("--develop", action="store_true", help="Explicit development source check only")
     args = parser.parse_args()
+    if args.develop and (args.core or args.full):
+        parser.error("Use package_develop_cloud.py for the fixed development inventory")
     if bool(args.core) != bool(args.full):
         parser.error("provide both --core and --full, or neither")
     try:
-        commit = current_source()
-        result = {"remote": REMOTE, "ref": REF, "source_commit": commit}
+        commit = current_source(True) if args.develop else current_source()
+        result = {"remote": REMOTE, "ref": "refs/heads/develop" if args.develop else REF, "source_commit": commit}
         if args.core:
             result.update(check_archives(commit, args.core, args.full))
         print(json.dumps(result, indent=2))

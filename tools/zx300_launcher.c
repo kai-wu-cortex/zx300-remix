@@ -260,7 +260,13 @@ int main(void)
 #endif
         if(inject_child) {
             int status;pid_t p=waitpid(inject_child,&status,WNOHANG);
-            if(p==inject_child){if(WIFEXITED(status)&&!WEXITSTATUS(status))injected=inject_target;inject_child=0;}
+            if(p==inject_child){
+                if(WIFEXITED(status)&&!WEXITSTATUS(status)){
+                    injected=inject_target;
+                    fprintf(stderr,"Cloud UI ready pid=%ld\n",(long)injected);
+                }
+                inject_child=0;
+            }
         }
         if(listener>=0 && !inject_child && !native.active && !native.player && now()>=inject_after && access("/tmp/zx300-launch-session",F_OK)!=0) {
             pid_t sony=sony_pid();inject_after=now()+10000;
