@@ -65,11 +65,13 @@ class Cloud(unittest.TestCase):
                 x for x in script.splitlines() if re.search(r'\b(mv|cp|rm|chmod|touch)\b', x))+'\n')
             self.assertNotIn('sed ', script)
             self.assertNotIn('nvpflag -s', script)
-            self.assertLess(script.index('$B flock -n 9'), script.index('CFG_HASH='))
+            self.assertLess(script.index('test ! -L /proc/self/fd/6'), script.index('exec 6>>"$LOCK"'))
+            self.assertLess(script.index('$B flock -n 6'), script.index('CFG_HASH='))
+            self.assertNotIn('exec 9', script)
             self.assertLess(script.index('CFG_HASH='), script.index('mount -o remount,rw'))
         self.assertIn('absent /'+SYSTEM_FILES[0], self.install())
         probe = t.cloud_probe(self.m, self.r)
-        for forbidden in ('stop wampy', 'mount -o', 'exec 9', '$B mkdir', '$B rm', '$B mv'):
+        for forbidden in ('stop wampy', 'mount -o', 'exec 6', 'exec 9', '$B mkdir', '$B rm', '$B mv'):
             self.assertNotIn(forbidden, probe)
         self.assertLess(len(r.guards(STAGE, self.r, self.m).encode()) + 400, 4096)
 
@@ -223,6 +225,16 @@ class Simulated(unittest.TestCase):
         for root in SYSTEM_ROOTS:
             self.assertFalse(self.path(root).exists())
         self.assertEqual(self.path('mount.log').read_text().splitlines(),['remount,rw','remount,ro']*2)
+
+    def test_inherited_adb_descriptors_do_not_displace_lock(self):
+        self.prepare()
+        self.put('proc/self/fd/9',b'adb')
+        prop='ANDROID_PROPERTY_WORKSPACE=8,32768\n'
+        self.assertIn('ZXREMIX_CLOUD_PROBE_OK', self.execute(prop+t.cloud_probe(self.m, self.r)))
+        self.stage()
+        self.execute('ANDROID_PROPERTY_WORKSPACE=6,32768\n'+self.install(),success=False)
+        self.assertFalse(self.path('mount.log').exists())
+        self.assertIn('ZXREMIX_INSTALL_COMPLETE', self.execute(prop+self.install()))
 
     def test_activation_error_recovers_bootstrap(self):
         self.prepare()

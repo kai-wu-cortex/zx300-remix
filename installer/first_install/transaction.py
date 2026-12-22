@@ -245,8 +245,10 @@ verify_tree() {
 }
 test "$($B id -u)" = 0
 for d in /system /system/vendor /system/vendor/sony /system/vendor/unknown321 /system/vendor/unknown321/bin /data /contents "$STAGE"; do dir "$d"; done
-case "@PROPERTY@" in 9,*) exit 42;; esac
-test ! -L /proc/self/fd/9
+# Sony adbd can pass both descriptors 8 and 9 to the child shell.
+# Never replace one of its descriptors, including the property workspace.
+case "@PROPERTY@" in 6,*) exit 42;; esac
+test ! -L /proc/self/fd/6
 if ! absent "$LOCK"; then
  reg "$LOCK"
  test "$($B stat -c %s:%u:%h "$LOCK")" = 0:0:1
@@ -445,7 +447,7 @@ echo ZXREMIX_ROLLBACK_COMPLETE_REBOOT_REQUIRED
 
 def _cloud_base(stage, backup, *, probe=False):
     from .cloud_host import CODECS
-    lock = "" if probe else 'exec 9>>"$LOCK"\n$B flock -n 9'
+    lock = "" if probe else 'exec 6>>"$LOCK"\n$B flock -n 6'
     text = f"""#!{B} sh
 set -eu
 export PATH=/system/bin:/bin:/system/xbin:/xbin
