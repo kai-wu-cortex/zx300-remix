@@ -70,15 +70,35 @@ class Platform(old.Repair):
         self.hashpatch.start();self.addCleanup(self.hashpatch.stop)
         super().setUp()
         self.installed[U.source_platform.PATH]=self.oldplugin
-        self.d.shell.side_effect=lambda code,*args: ('1:17:'+str(len(self.oldplugin))+':755:0:2000:1') if 'retained_before=' in code else '32768 4096 500000'
         build_proof(self.f.build,old.NEW,self.newplugin)
 
-    def platform_prepare(self):
-        with patch.object(U,'source_head',return_value=old.NEW),patch.object(U.source_platform.subprocess,'check_output',return_value=TREE+'\n'):
-            return U.prepare(self.d,self.work,self.f.build,old.NEW,repair_after=self.archive,with_platform=True)
+    def legacy_archive(self,gid=2000):
+        # Synthesize the historical eight-row layout exclusively in this
+        # temporary fixture. Production code no longer prepares this layout.
+        f=self.f;p=U.source_platform
+        p.load_build(U,f.build,old.NEW,TREE,self.newplugin)
+        before=p.metadata(dict(sha256=U.sha(self.oldplugin),size=len(self.oldplugin),mode=0o755,uid=0,gid=gid,nlink=1))
+        after=dict(sha256=U.sha(self.newplugin),size=len(self.newplugin),mode=0o755,uid=0,gid=2000,nlink=2)
+        meta=self.prepare()
+        value=dict(schema=p.TRANSITION,id=meta['id'],path=p.PATH,profile=U.sha(U.canonical(f.previous['profile'])),
+            parent_sources=U.sha(U.canonical(meta['sources'])),source_commit=meta['commit'],source_tree=TREE,
+            build=U.sha((f.build/'platform-build.json').read_bytes()),before=before,after=after,
+            retained=dict(schema=U.source_retained.POLICY,device=1,inode=17))
+        meta.update(layout=p.LAYOUT,source_schema=p.SCHEMA,platform_transition=value)
+        inputs=[(self.work/'new'/str(i)).read_bytes() for i in range(5)]+[self.newplugin]
+        assets,pending,rows=U._rebuild_payload(f.previous,meta,inputs)
+        meta.update(rows=rows,pending=U.sha(pending))
+        for i,row in enumerate(rows):
+            (self.work/'originals'/str(i)).write_bytes(self.installed[row['path']])
+            (self.work/'new'/str(i)).write_bytes(assets[row['path']])
+        for name in ('platform-build.json',*p.PROOF_FILES):
+            (self.work/name).write_bytes((f.build/name).read_bytes())
+        (self.work/'plan.json').write_bytes(U.canonical(meta))
+        (self.work/'pending').write_bytes(pending)
+        return meta
 
-    def test_platform_prepare_full_inventory_profile_immutable(self):
-        original=U.canonical(self.f.previous);meta=self.platform_prepare()
+    def test_archived_platform_full_inventory_profile_immutable(self):
+        original=U.canonical(self.f.previous);meta=self.legacy_archive()
         _,loaded=U.load_plan(None,self.work,self.f.previous)
         self.assertEqual(loaded,meta);self.assertEqual(U.canonical(self.f.previous),original)
         self.assertEqual(meta['source_schema'],4);self.assertEqual(len(meta['rows']),8)
@@ -89,9 +109,13 @@ class Platform(old.Repair):
         verifier=(self.work/'new/6').read_bytes();self.assertIn(b'PLATFORM-TRANSITION',verifier)
         self.assertIn(b':755:0:2000:1',verifier)
         guards=U.apply_guards(self.d,self.f.previous,meta,False,self.work)
-        code=U.source_platform.engine(U,meta,guards)
-        self.assertIn(b'$B chown 0:2000',code);self.assertIn(b'cp -p',code)
-        self.assertIn(b':${5:-0}:1',code)
+        with self.assertRaisesRegex(ValueError,'Retired'):
+            U.load_plan(None,self.work,self.f.previous,deploy=True)
+        with self.assertRaisesRegex(ValueError,'rollback-only'):
+            U.source_platform.engine(U,meta,guards)
+        code=U.source_platform.engine(U,meta,guards,rollback=True)
+        self.assertIn(b'cp -p',code)
+        self.assertNotIn(b'SOURCE_COMMITTED',code)
         self.assertNotIn('result', {p.name for p in self.f.work.iterdir()})
 
     def test_plugin_proof_missing_intermediate_or_mismatched_is_rejected(self):
@@ -99,19 +123,18 @@ class Platform(old.Repair):
         proof=json.loads(good)
         for key,value in [('source_commit','f'*40),('source_tree','0'*40),('artifact',dict(name='object.o',bytes=len(self.newplugin),sha256=U.sha(self.newplugin)))]:
             bad=deepcopy(proof);bad[key]=value;proof_path.write_bytes(U.canonical(bad))
-            with self.assertRaises(ValueError):self.platform_prepare()
+            with self.assertRaises(ValueError):self.legacy_archive()
             self.assertFalse(self.work.exists())
         proof_path.write_bytes(good)
         p=self.f.build/'link.json';p.write_bytes(U.canonical(dict(schema='intermediate-objects')))
-        with self.assertRaises(ValueError):self.platform_prepare()
+        with self.assertRaises(ValueError):self.legacy_archive()
 
     def test_plugin_wrong_gid_and_path_do_not_get_admission(self):
-        self.d.shell.side_effect=lambda code,*args: ('1:17:'+str(len(self.oldplugin))+':755:0:0:1') if 'retained_before=' in code else '32768 4096 500000'
-        with self.assertRaisesRegex(ValueError,'root:2000'):self.platform_prepare()
+        with self.assertRaisesRegex(ValueError,'root:2000'):self.legacy_archive(gid=0)
         self.assertFalse(self.work.exists())
 
     def test_transition_corruption_and_arbitrary_interface_rejected(self):
-        meta=self.platform_prepare();plan=self.work/'plan.json';good=plan.read_bytes()
+        meta=self.legacy_archive();plan=self.work/'plan.json';good=plan.read_bytes()
         for key,value in [('path','system/vendor/sony/lib/libSoundServiceFw.so'),('profile','0'*64),('source_commit','0'*40)]:
             bad=deepcopy(meta);bad['platform_transition'][key]=value;plan.write_bytes(U.canonical(bad))
             with self.assertRaises(ValueError):U.load_plan(None,self.work,self.f.previous)
@@ -120,10 +143,10 @@ class Platform(old.Repair):
         with self.assertRaises(ValueError):U.load_plan(None,self.work,self.f.previous)
 
     def test_verified_plugin_repair_then_ordinary_upgrade_retains_original_profile(self):
-        f=self.f;original=U.canonical(f.previous);meta=self.platform_prepare()
+        f=self.f;original=U.canonical(f.previous);meta=self.legacy_archive()
         witness=U.source_retained.record_bytes(meta['id'],meta['pending'],meta['rows'],meta['platform_transition'],1,18)
         (self.work/U.source_retained.LOCAL).write_bytes(witness)
-        code=U.source_platform.engine(U,meta,U.apply_guards(self.d,f.previous,meta,False,self.work))
+        code=b'archived apply script fixture'
         req=U.canonical(dict(boot=meta['boot'],engine=U.sha(code)))
         receipt=base.raw_receipt(U,meta,old.POST);history=base.history(U,f.fullhistory,meta,receipt)
         proof=dict(phase='verified',id=meta['id'],parent=meta['parent'],source_commit=old.NEW,history=U.sha(history),
@@ -179,7 +202,7 @@ class Platform(old.Repair):
             U.finish(d,self.work,rollback)
 
     def test_real_finish_rollback_preserves_proofs_and_selects_before_guard(self):
-        meta=self.platform_prepare();d=self.finish_device(meta)
+        meta=self.legacy_archive();d=self.finish_device(meta)
         self.run_finish(d)
         proof=json.loads((self.work/'rollback-verified.json').read_bytes())
         self.assertEqual(proof['phase'],'rolled-back')
@@ -193,7 +216,7 @@ class Platform(old.Repair):
         self.assertIn(self.f.previous['profile']['normal']['/emmc@bootimg'],actual[0])
 
     def test_real_finish_rejects_prewrite_mixed_and_wrong_before_or_boot(self):
-        meta=self.platform_prepare()
+        meta=self.legacy_archive()
         for phase in (b'',b'backing-up\n',b'prepared\n',b'writing\n',b'rolling-back\n',b'committed\n'):
             with self.subTest(phase=phase),self.assertRaisesRegex(ValueError,'completed terminal'):
                 self.run_finish(self.finish_device(meta,phase=phase))
@@ -203,7 +226,7 @@ class Platform(old.Repair):
             self.assertFalse((self.work/'rollback-verified.json').exists())
 
     def test_real_finish_still_rejects_cross_boot_receipt_without_host_result(self):
-        meta=self.platform_prepare();d=self.finish_device(meta)
+        meta=self.legacy_archive();d=self.finish_device(meta)
         (self.work/'apply-requested').write_bytes(U.canonical(dict(boot=meta['boot'],engine='a'*64)))
         receipt=base.raw_receipt(U,meta,base.FIRST);state=U.paths(meta['id'])[1]
         d.files.return_value=[receipt];d.digest.side_effect=lambda p:U.sha(receipt) if p==state+'/result' else '0'*64
@@ -211,7 +234,7 @@ class Platform(old.Repair):
         self.assertFalse((self.work/'result').exists());self.assertFalse((self.work/'apply-verified.json').exists())
 
     def test_runtime_witness_is_canonical_bound_and_required_after_apply(self):
-        meta=self.platform_prepare();r=U.source_retained
+        meta=self.legacy_archive();r=U.source_retained
         good=r.record_bytes(meta['id'],meta['pending'],meta['rows'],meta['platform_transition'],1,18)
         path=self.work/r.LOCAL
         (self.work/'apply-checked').write_bytes(U.sha((self.work/'plan.json').read_bytes()).encode())
@@ -224,7 +247,7 @@ class Platform(old.Repair):
         self.assertEqual(loaded,meta)
 
     def test_inherited_runtime_witness_rejects_foreign_inode_and_extra_fields(self):
-        meta=self.platform_prepare();r=U.source_retained
+        meta=self.legacy_archive();r=U.source_retained
         raw=r.record_bytes(meta['id'],meta['pending'],meta['rows'],meta['platform_transition'],1,18)
         proof=r.parse(raw,meta['id'],meta['pending'],meta['rows'],meta['platform_transition'])
         link=dict(id=meta['id'],pending=meta['pending'],rows=meta['rows'],platform_inodes=proof)

@@ -122,7 +122,7 @@ static cJSON*native_song(void);
 #include "cache_media_files.h"
 #include "cache_media.h"
 #endif
-static struct {pid_t pid;char path[512],id[20];bool committed;} cache_saves[2];
+static struct {pid_t pid;char path[512],id[20];} cache_saves[2];
 static void native_save_audio(const char*path,const cJSON*song,int slot){
  if(native.clearing||!song||!*path||cache_saves[slot].pid||!strcmp(cache_saves[slot].path,path)||strncmp(path,NCACHE "/stream-",strlen(NCACHE "/stream-")))return;
  /* A handoff promotes the producer, not its cache writer. The writer keeps
@@ -145,7 +145,6 @@ static void native_save_audio(const char*path,const cJSON*song,int slot){
  }
  cJSON_Delete(q);close(fd);
  if(p>0){
-  cache_saves[slot].committed=false;
   cache_saves[slot].pid=p;snprintf(cache_saves[slot].path,sizeof(cache_saves[slot].path),"%s",path);
   snprintf(cache_saves[slot].id,sizeof(cache_saves[slot].id),"%s",nstr(song,"id"));
  }
@@ -155,8 +154,8 @@ static void native_save_tick(void){
   int s;pid_t p=native_poll_child(cache_saves[i].pid,&s);
   if(!p)continue;
   cache_saves[i].pid=0;
-  cache_saves[i].committed=p>0&&WIFEXITED(s)&&WEXITSTATUS(s)==0;
-  if(!cache_saves[i].committed)snprintf(native.message,sizeof(native.message),"%s",cache_to_card?"未保存，请检查 SD 卡和剩余空间":"离线缓存未保存，请检查存储空间");
+  if(p<0||!WIFEXITED(s)||WEXITSTATUS(s))
+   snprintf(native.message,sizeof(native.message),"%s",cache_to_card?"未保存，请检查 SD 卡和剩余空间":"离线缓存未保存，请检查存储空间");
 #ifdef NETEASE_KEEP_SONGS
   else media_offer(cache_saves[i].id,MEDIA_PLAY);
 #endif
@@ -169,18 +168,13 @@ static void native_save_tick(void){
   unsigned received=0,total=0;
   /* A producer can remain alive briefly after publishing its final sidecar.
    * Once that sidecar reports the exact file complete, take our own
-   * descriptor and begin the RX2 copy in parallel. The Sony gate below still
-   * requires producer==0 before it can arm playback. */
+   * descriptor and begin the RX2 copy in parallel. */
   stream_complete=native_stream_progress(native.stream_path,&received,&total)==1&&
                  total>0&&received==total;
  }
  if((!*native.stream_path&&!*native.prefetch_path)||
     (native.stream.pid&&!stream_complete)||native.prefetch.pid||
-#ifdef ZX_SONY_CATALOG_LAB
-    (native.waiting&&!online_cacheable())||
-#else
     native.waiting||
-#endif
     native.buffering||native.download_recovering||native.output_resume||
     cache_saves[0].pid||cache_saves[1].pid||rust_pressure_sample())return;
 #endif
@@ -304,8 +298,6 @@ static void native_play_target(int index,bool absolute){
  native.message[0]=0;
 #ifdef ZX_STOCK_DIRECT
  native.stock_wired=!native_wireless_audio();
-#elif defined(ZX_SONY_WIRED)
- native.sony_wired=!native_wireless_audio();
 #endif
  char cached[512];native.offline=(native.offline_only||native_bluetooth()||cache_matches(id,native_quality()))&&cache_ready(id,cached,sizeof(cached));
  if(native.offline){native_drop_prefetch();snprintf(native.stream_path,sizeof(native.stream_path),"%s",cached);native.waiting=true;native_stream_progress(cached,&native.received,&native.total);}
@@ -341,10 +333,6 @@ static void native_play_target(int index,bool absolute){
 static void cache_prune_queue(void);
 #endif
 static void native_close(void){
-#ifdef ZX_SONY_CATALOG_LAB
- /* Lost keys or an idle timeout must also respect the reader's open fd. */
- if(online_cancel())return;
-#endif
 #ifdef ZX300_RUST_LITE
  native.dsp_requested=0;
 #endif
@@ -379,13 +367,6 @@ static void native_step(int direction){
 }
 static void native_toggle(void){
  if(native_forgetting_phone())return;
-#ifdef ZX_SONY_WIRED
- if(native.sony_ready&&native.sony_wired&&!native_wireless_audio()){
-  native.paused=false;
-  if(!++native.sony_sequence)native.sony_sequence++;
-  native.sony_ready=native.sony_sequence;return;
- }
-#endif
  if(!native.player&&!decoder_power_retry())return;
  if(native.download_recovering){native.paused=!native.paused;if(!native.paused)native.download_deadline=now()+180000;return;}
  if(native.output_resume){native.paused=!native.paused;return;}
@@ -393,9 +374,6 @@ static void native_toggle(void){
  native.paused=!native.paused;decoder_control(PB_PAUSE,native.paused);
 }
 static void native_volume(int v){
-#if defined(ZX_SONY_WIRED) && !defined(ZX_STOCK_DIRECT)
- if(!native_wireless_audio())return; /* The real volume belongs to Sony. */
-#endif
  if(v<0)v=0;if(v>120)v=120;native.volume=v;native.volume_revision++;decoder_control(PB_VOLUME,(unsigned)v);
  const char*path=native_volume_path();
  char temp[128];snprintf(temp,sizeof(temp),"%s.new",path);FILE*f=fopen(temp,"w");if(f){fprintf(f,"%d\n",v);if(!fclose(f))rename(temp,path);}
@@ -566,14 +544,7 @@ static void native_tick(void){
 static void native_prefetch_tick(void){
  bool stalled=native.buffering||native.download_recovering||native.stream_failed;
  unsigned elapsed=native.elapsed;
- int observed_duration=0;
  bool running=native.player&&!native.waiting;
-#ifdef ZX_SONY_CATALOG_LAB
- if(online_busy()){
-  running=online_prefetch_position(&elapsed,&observed_duration);
-  if(!running&&native.stream.pid)stalled=true;
- }
-#endif
  cJSON*next=order_prefetch();const char*id=nstr(next,"id");
  if(*native.prefetch_id && strcmp(native.prefetch_id,id))native_drop_prefetch();
  if(native.prefetch_retry_at&&now()<native.prefetch_retry_at)return;
@@ -588,7 +559,7 @@ static void native_prefetch_tick(void){
    * it would start a cache copy during a stall and lose the direct handoff. */
   bool low_reserve=native.stream.pid&&!native.tail_ready&&native.received<native.total&&
       !native_prefix_reserve(native.received,native.total,elapsed,
-         observed_duration?observed_duration:nint(native_song(),"duration"),4000,96u*1024u);
+         nint(native_song(),"duration"),4000,96u*1024u);
   if((stalled||low_reserve)&&native.prefetch_status!=1){native_drop_prefetch();return;}
 #ifdef ZX300_RUST_LITE
   /* A completed sidecar can precede producer exit. Preserve it for handoff. */
@@ -612,7 +583,7 @@ static void native_prefetch_tick(void){
  }
  if(stalled||native.offline_only||native_bluetooth()||(*native.prefetch_cached_id&&!strcmp(id,native.prefetch_cached_id)))return;
  if(!native.active||!running||native.paused||native.output_resume||native.clearing||!native_id(id))return;
- int duration=observed_duration?observed_duration:nint(native_song(),"duration");
+ int duration=nint(native_song(),"duration");
  /* A live producer outside the tail cannot qualify yet. Avoid opening its
   * sidecar at the launcher polling rate for the entire track. */
  if(native.stream.pid&&!native_prefetch_due(elapsed,duration))return;
@@ -670,9 +641,6 @@ static bool native_select_output(const char *arg){
 }
 
 static bool native_player_value(cJSON *request,bool seek){
-#if defined(ZX_SONY_WIRED) && !defined(ZX_STOCK_DIRECT)
- if(native.sony_wired||(!seek&&!native_wireless_audio()))return false;
-#endif
  cJSON *item=cJSON_GetObjectItemCaseSensitive(request,"value");
  if(!cJSON_IsNumber(item)||item->valuedouble!=item->valueint||
     item->valueint<0||item->valueint>(seek?86400000:120))return false;

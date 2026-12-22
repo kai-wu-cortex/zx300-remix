@@ -4,6 +4,8 @@
 
 默认通过 ADB 传送从指定提交构建的四个文件，同时从该提交提取 `tools/zx300_sony_cloud_entry.sh`，另生成独立的启动验收脚本和完整文件摘要表。接续升级时可按下文选择同时更新两个蓝牙 PAN 客户端。保留 Sony 系统、Wampy、音乐、原 RX 及其确认记录。不使用 Sony EXE、UPG 或 recovery 刷写。升级需要正常重启一次。没有在真机上做物理断电试验。
 
+已停止部署 Sony 曲库实验助手、分片读取器和 Qt 平台插件替换。旧实验事务仅可核验或回退，不能重新应用、续写或触发正向重启。普通升级仍会校验历史事务、已安装文件和原件备份。请保留全部旧记录，使用清理后的源码重新构建。
+
 ## 构建与准入
 
 使用干净且已同步的 develop 工作区。按 [构建说明](BUILD.md) 从同一提交构建带 Rust 的 launcher、cloud-player、cloud-music 和 sony-cloud-body.js。检查 ARM hard-float、动态库、glibc 上限、Rust 符号和 ABI 探针。不要混用其他版本的二进制。在本机构建目录保留 build.json，包含 source_commit 的 40 位 Git 提交号，以及以四个文件名为键、含 bytes 和 sha256 的构建结果。它用来发现构建后字节变化，不能独立证明代码来源。不得接受第三方自报的清单。

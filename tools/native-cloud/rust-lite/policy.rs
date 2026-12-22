@@ -20,16 +20,8 @@ mod pulse;
 mod lyrics;
 mod library;
 mod stream;
-mod sony_output;
-mod sony_range;
-mod sony_window;
-pub mod sony_online;
-mod sony_transition;
-pub mod sony_worker;
-mod sony_wired;
+mod pcm_output;
 mod pressure_swap;
-#[path = "sony_session.rs"]
-pub mod sony_session;
 
 const MIB: u32 = 1024;
 const LOW: u32 = 1;

@@ -2,7 +2,7 @@
 
 这是面向 Sony Walkman ZX300 系列的社区适配项目。当前 develop 实验源码保留 Sony 原生界面，提供网易云音乐、Apple Music 曲库和手机蓝牙网络共享。
 
-此分支中的 [Sony 在线队列接入](docs/SONY_ONLINE_READER.md) 是显式选择的实验构建。源码和离线测试不等于真机验收，不能据此宣称完整原厂在线播放或 DSEE 已生效。普通安装仍遵循下方 main 源码规则。
+网易云在应用内管理播放队列和音量。有线耳机使用 [PCM4 播放路径](docs/PCM_OUTPUT_PATH.md)，支持[声音实验室](docs/REMIX_AUDIO_LAB.md)、音质和实际解码采样率显示。
 
 ## 从最新源码安装
 

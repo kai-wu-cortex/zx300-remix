@@ -28,6 +28,10 @@ static char test_dsp_dir[]="/tmp/zx300-test-dsp-XXXXXX";
 #endif
 static uint64_t now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 static bool audio_idle(void){return true;}
+#if defined(ZX300_RUST_LITE) && (!defined(NCACHE) || defined(NETEASE_MUSIC_ROOT))
+static bool cloud_keys_released=true,test_audio_idle=true;
+static inline bool audio_idle_checked(bool strict){assert(strict);return test_audio_idle;}
+#endif
 static char cloud_prefix[80]="/capability/";
 #include "service.h"
 #include "http.h"
@@ -96,7 +100,6 @@ static void check_forget_phone(void){
  assert(waitpid(child,NULL,0)==child);native.jobs[0].pid=0;native.jobs[0].kind[0]=0;
  native.active=true;
 }
-#ifdef ZX_SONY_WIRED
 #ifdef ZX_STOCK_DIRECT
 static void check_stock_status(const char *expected,int hz){
  uint32_t cursor=native.queue_revision;
@@ -108,13 +111,15 @@ static void check_stock_status(const char *expected,int hz){
  assert(cJSON_GetNumberValue(cJSON_GetObjectItem(fast,"stockRate"))==hz);
  cJSON_Delete(full);cJSON_Delete(fast);
 }
-#endif
-static void check_sony_prepare(void){
-#ifdef ZX_STOCK_DIRECT
+static void check_stock_playback(void){
  /* No stream job, child process or audio device. Only the live descriptor's
   * events are allowed to confirm the codec on full and fast status polls. */
  assert(!native.player&&native.player_in<0&&native.player_out<0);
  native.stock_wired=true;
+ /* A second player can acquire the output while a download finishes. */
+ test_audio_idle=false;
+ assert(!decoder_launch()&&!native.player&&native.player_in<0&&native.player_out<0);
+ test_audio_idle=true;
  native_stock_begin(stock_route(true,native_output()),nstr(native_song(),"id"));
  native.player=getpid();
  decoder_retired_event("{\"stockMp3\":true,\"stockRate\":44100}");
@@ -165,26 +170,14 @@ static void check_sony_prepare(void){
  decoder_event("{\"stockFlac\":true}");
  assert(!native.player&&native.stock==STOCK_NONE);
  check_stock_status("",0);
-#endif
- native.sony_wired=true;native.waiting=native.offline=true;
- native.total=native.received=8192;
- native_try_decoder(1);
- assert(!native.player&&!native.waiting&&native.sony_ready);
- uint32_t first=native.sony_ready;
- native_toggle();assert(native.sony_ready&&first!=native.sony_ready&&!native.player);
- cJSON *state=native_state();
- assert(cJSON_IsTrue(cJSON_GetObjectItem(state,"sonyWired")));
- assert(cJSON_GetNumberValue(cJSON_GetObjectItem(state,"sonyReady"))==native.sony_ready);
- cJSON_Delete(state);
  native_stop_audio();
- assert(!native.sony_ready&&!native.sony_wired);
 }
 #endif
 static void check_bluetooth_gate(void){
  int bfd=open(BALANCED_MODE,O_WRONLY|O_CREAT|O_TRUNC,0600);assert(bfd>=0);close(bfd);
  assert(native_balanced()&&!strcmp(native_output(),"balanced"));assert(strstr(native_volume_path(),"balanced-volume"));
-#ifdef ZX_SONY_WIRED
- check_sony_prepare();
+#ifdef ZX_STOCK_DIRECT
+ check_stock_playback();
 #endif
  bool active=native.active;native.active=false;
  cJSON*j=cJSON_Parse("{\"command\":\"audio-output\",\"arg\":\"unknown\"}");assert(!native_action(j));cJSON_Delete(j);native.active=active;
@@ -198,8 +191,8 @@ static void check_bluetooth_gate(void){
  s=native_state();assert(!strcmp(nstr(s,"audioOutput"),"pan-bluetooth"));cJSON_Delete(s);
  unlink(PAN_AUDIO_MODE);assert(!native_wireless_audio()&&native_balanced());
  unlink(BALANCED_MODE);assert(!native_balanced()&&!strcmp(native_output(),"wired"));
-#ifdef ZX_SONY_WIRED
- check_sony_prepare();
+#ifdef ZX_STOCK_DIRECT
+ check_stock_playback();
 #endif
 }
 static void check_output_resume(void){
@@ -231,16 +224,9 @@ static void check_output_resume(void){
  assert(!native_action(fx));cJSON_Delete(fx);
  fx=cJSON_Parse("{\"command\":\"remix-dsp\",\"arg\":\"5\"}");
 #ifdef ZX_STOCK_DIRECT
- assert(native.stock_wired&&!native.sony_wired&&!native.sony_ready);
- assert(native_action(fx)&&native.dsp_requested==5&&!native.dsp_active);cJSON_Delete(fx);
-#elif defined(ZX_SONY_WIRED)
- assert(!native_action(fx)&&!native.dsp_requested&&!native.dsp_active);cJSON_Delete(fx);
- assert(native.sony_wired&&!native.sony_ready&&!decoder_launch()&&!native.player);
- /* Exercise the old command parser in isolation for builds without handoff. */
- native.dsp_requested=5;
-#else
- assert(native_action(fx)&&native.dsp_requested==5&&!native.dsp_active);cJSON_Delete(fx);
+ assert(native.stock_wired);
 #endif
+ assert(native_action(fx)&&native.dsp_requested==5&&!native.dsp_active);cJSON_Delete(fx);
  assert(!pipe(fds));assert(native_prime_player(fds[1]));close(fds[1]);
  const char enabled[]="dsp 5\nseek 65432\npause 1\npause-confirm 1\n";
  assert(read(fds[0],commands,sizeof(commands))==(ssize_t)sizeof(enabled)-1);
@@ -340,6 +326,31 @@ static void check_thumbnails(int server,int port){
  unlink(path);unlink(NCACHE "/456.jpg");rmdir(NCACHE);
 }
 static void check(int server,int port,const char*request,int status){int c=socket(AF_INET,SOCK_STREAM,0);struct sockaddr_in a={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK),.sin_port=htons(port)};assert(!connect(c,(void*)&a,sizeof(a)));assert(write(c,request,strlen(request))==(ssize_t)strlen(request));cloud_accept(server,0);char out[8000]={0};assert(read(c,out,sizeof(out)-1)>0);int got=0;assert(sscanf(out,"HTTP/1.1 %d",&got)==1&&got==status);close(c);}
+#ifdef ZX_STOCK_DIRECT
+/* Closing the app must stop its decoder before exposing playback controls. */
+static void check_wired_exit(int server,int port){
+ cloud_keys_released=false;
+ check(server,port,"POST /capability/action HTTP/1.1\r\nContent-Length: 19\r\n\r\n{\"command\":\"close\"}",202);
+ assert(!native.active&&wired_exit.pending);
+ char *full=native_status_payload(native_state());
+ char *delta=native_status_payload(native_status_since(0,0));
+ assert(full&&delta&&strstr(full,"\"releasePending\":true")&&strstr(delta,"\"releasePending\":true"));
+ free(full);free(delta);
+ assert(wired_exit_wait(1000));
+ cloud_keys_released=true;assert(wired_exit_wait(1200));
+ test_audio_idle=false;assert(wired_exit_wait(1400));
+ test_audio_idle=true;assert(wired_exit_wait(1600));
+ native.pcm4_open=true;assert(wired_exit_wait(1800));
+ native.pcm4_open=false;assert(wired_exit_wait(2000));
+ native.pcm4_restore_idle=true;assert(wired_exit_wait(2200));
+ native.pcm4_restore_idle=false;assert(wired_exit_wait(2400));
+ assert(wired_exit_wait(2549));assert(!wired_exit_wait(2550));
+ full=native_status_payload(native_state());
+ assert(full&&strstr(full,"\"releasePending\":false"));free(full);
+ check(server,port,"POST /capability/open HTTP/1.1\r\nContent-Length: 0\r\n\r\n",202);
+ assert(native.active&&!wired_exit.pending);
+}
+#endif
 #ifdef ZX_CLOUD_DSP_PREFERENCES_H
 static void post_dsp(int server,int port,char mask,int code){
  char request[192],body[64];
@@ -483,6 +494,9 @@ int main(void){signal(SIGPIPE,SIG_IGN);int s=socket(AF_INET,SOCK_STREAM|SOCK_NON
  assert(mkdtemp(test_dsp_dir));
 #endif
  check(s,port,"POST /capability/open HTTP/1.1\r\nContent-Length: 0\r\n\r\n",202);assert(native.active);
+#ifdef ZX_STOCK_DIRECT
+ check_wired_exit(s,port);
+#endif
 #ifdef ZX_CLOUD_DSP_PREFERENCES_H
  check_dsp_preferences(s,port);
 #endif
@@ -512,11 +526,7 @@ int main(void){signal(SIGPIPE,SIG_IGN);int s=socket(AF_INET,SOCK_STREAM|SOCK_NON
  native.queue=cJSON_Parse("[{\"id\":\"123\",\"name\":\"中文\",\"artist\":\"test\",\"duration\":120000}]");
  j=cJSON_Parse("{\"command\":\"enqueue\",\"song\":{\"id\":\"456\",\"name\":\"下一首\",\"artist\":\"test\",\"duration\":180000}}");assert(native_action(j));assert(cJSON_GetArraySize(native.queue)==2);cJSON_Delete(j);
  native.volume=31;native_key(115,0x10000);native_key(115,0x10000);
-#if defined(ZX_SONY_WIRED) && !defined(ZX_STOCK_DIRECT)
- assert(native.volume==31);
-#else
  assert(native.volume==32);
-#endif
  int volume=native.volume;native_key(115,0);native_key(35,1);native_key(114,1);assert(native.volume==volume);native_key(114,0);native_key(35,0);
  check_bluetooth_gate();check_output_resume();
 #ifdef ZX_CLOUD_DSP_PREFERENCES_H

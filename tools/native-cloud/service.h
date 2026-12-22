@@ -51,7 +51,7 @@ static bool card_status(void){
  if(t>=next){ready=cache_card_ready();next=t+2000;}
  return ready;
 }
-#if defined(ZX300_RUST_LITE) && (!defined(ZX_SONY_WIRED) || defined(ZX_STOCK_DIRECT))
+#ifdef ZX300_RUST_LITE
 #include "dsp_preferences.h"
 #endif
 #include "cache_delete.h"
@@ -126,19 +126,11 @@ static cJSON*native_status(bool result,bool lyrics,const uint32_t *queue_cursor)
  cJSON_AddBoolToObject(j,"restoreBlocked",restore_blocked&&!strcmp(native.kind,"restore-network"));
  const char *output=native_output();
  cJSON_AddStringToObject(j,"audioOutput",output);cJSON_AddBoolToObject(j,"panOwned",native_pan_owned());
-#ifdef ZX_SONY_WIRED
- bool wired=!strcmp(output,"wired")||!strcmp(output,"balanced");
- cJSON_AddBoolToObject(j,"sonyWired",wired);
 #ifdef ZX_STOCK_DIRECT
  cJSON_AddBoolToObject(j,"stockDirect",true);
-#ifdef ZX_SONY_KEYS_RELEASED
- cJSON_AddNumberToObject(j,"sonyDirectTicket",native_stock_ticket(output,nstr(native_song(),"id")));
-#endif
  const char *codec=native_stock_label(output,nstr(native_song(),"id"));
  cJSON_AddStringToObject(j,"stockDecoded",codec);
  cJSON_AddNumberToObject(j,"stockRate",*codec?native.stock_rate:0);
-#endif
- cJSON_AddNumberToObject(j,"sonyReady",native.active&&wired&&native.sony_wired?native.sony_ready:0);
 #endif
  cJSON_AddBoolToObject(j,"panAudioAvailable",access(BASE "/network/client-audio",X_OK)==0);
  char audio_status[80];native_line("/tmp/zx300-pan-r22/audio-status",audio_status,sizeof(audio_status));audio_status[strcspn(audio_status," ")]=0;
@@ -275,16 +267,11 @@ static bool native_apply_action(cJSON*j,int *failure){
  if(native_forgetting_phone()&&strcmp(cmd,"volume"))return false;
 #ifdef ZX300_RUST_LITE
  if(!strcmp(cmd,"remix-dsp")){
-#if defined(ZX_SONY_WIRED) && !defined(ZX_STOCK_DIRECT)
-  /* Sony owns wired PCM. Neither Bluetooth decoder processes these effects. */
-  return false;
-#else
   if(!native.active||arg[0]<'0'||arg[0]>'7'||arg[1])return false;
   unsigned requested=(unsigned)(arg[0]-'0');
   if(!dsp_save_request(requested)){*failure=507;return false;}
   native.dsp_requested=requested;
   return true;
-#endif
  }
 #endif
  if(!strcmp(cmd,"batch-hide")){if(batch.running)return false;batch.status=NULL;return true;}

@@ -1,9 +1,4 @@
-"""Generate the normal-boot 1.3 source delta. This module performs no device I/O.
-
-The coordinator pins both generated scripts, the read-only admission guards and
-the private pending record. Only a new transaction can go forward. Recovery
-always targets the same transaction and never requires its volatile staging.
-"""
+"""Rollback of historical retained-platform transactions. No forward writes."""
 import hashlib
 import json
 from pathlib import Path
@@ -41,7 +36,7 @@ def generate(ident, rows, guards, pending_hash, rollback=False, *, transition):
     """guards is trusted, host-generated shell, never text from a device."""
     if (not isinstance(ident, str) or not re.fullmatch("[0-9a-f]{16}", ident)
             or not isinstance(pending_hash, str) or not re.fullmatch("[0-9a-f]{64}", pending_hash)
-            or type(rollback) is not bool or not isinstance(guards, str)
+            or rollback is not True or not isinstance(guards, str)
             or not guards.strip() or "\x00" in guards or "\r" in guards):
         raise ValueError("Invalid source transaction admission")
     paths = row_paths(rows)
@@ -218,7 +213,7 @@ restore_enabled() {
 }
 """.replace("@PAN_IDLE@", (PAN_IDLE + "\n" + CATALOG_IDLE + "\n") if paths[-3] == PATH
             else PAN_IDLE + "\n" if paths in (PAN_PATHS, ENTRY_PAN_PATHS) else "")]
-    for side in ("before", "after", "mixed", "backups", "staging", "copy_new"):
+    for side in ("before", "after", "mixed", "backups"):
         script.append(side + "() {")
         for i, row in enumerate(rows):
             path = row["path"]
@@ -242,17 +237,6 @@ restore_enabled() {
                             f' absent "$TX/backup/{i}"')
                 else:
                     line = f'item "$TX/backup/{i}" {before}'
-            elif side == "staging":
-                line = (f'check "$STAGE/new/{path}" {row["after"]}\n'
-                        f' test "$($B stat -c %s "$STAGE/new/{path}")" = {row["size"]}')
-            else:
-                line = (f'$B cp "$STAGE/new/{path}" "$TX/new/{path}"\n'
-                        f' check "$TX/new/{path}" {row["after"]}')
-                if missing:
-                    marker = absent_backup(ident,i,path).decode('ascii')
-                    line += (f'\n absent "$TX/backup/{i}.absent"\n'
-                             f' (set -C; $B printf %s \'{marker}\' > "$TX/backup/{i}.absent")\n'
-                             f' $B chmod 600 "$TX/backup/{i}.absent"')
             script.append(" " + line)
         script.append("}")
 
@@ -340,8 +324,7 @@ idle
 trap cleanup EXIT
 trap 'exit 143' HUP INT TERM
 """])
-    if rollback:
-        script.append(r"""
+    script.append(r"""
 inspect_transaction
 if absent "$SAVED"; then
  marker "$EN"
@@ -359,42 +342,6 @@ fi
 undo
 echo SOURCE_ROLLED_BACK
 """)
-    else:
-        reserve = 16 * 1024**2 + sum(r["before_size"] + r["size"]
-                  + max(0, r["size"] - r["before_size"]) for r in rows)
-        reserve += max(max(r["before_size"], r["size"]) for r in rows)
-        script.extend([r"""
-absent "$TX"
-absent "$SAVED"
-marker "$EN"
-for d in "$STAGE" "$STAGE/new" "$STAGE/new/system" "$STAGE/new/system/vendor" "$STAGE/new/system/vendor/rockbox-zx300" "$STAGE/new/system/vendor/rockbox-zx300/network"; do dir "$d"; done
-staging
-before
-free=$($B df -k /system | $B awk 'END {print $4}')
-case "$free" in ''|*[!0-9]*) exit 44;; esac
-""", f'test "$free" -ge {(reserve + 1023) // 1024}', r"""
-quiesce_launcher
-armed=1
-save_enabled
-writable
-$B mkdir "$TX"
-$B mkdir -p "$TX/new/system/vendor/rockbox-zx300/network" "$TX/new/system/vendor/sony/plugins/platforms"
-copy_new
-$B sync
-idle
-launcher_absent
-""", embedded(False), r"""
-read_only
-test "$($B cat "$TX/state")" = committed
-after
-dir "$TX/backup"
-backups
-restore_enabled
-armed=0
-echo SOURCE_COMMITTED
-"""])
     code = "\n".join(script) + "\n"
     code=code.replace("absent() {",source_retained.definitions(ident,rows,pending_hash,transition)+"\nabsent() {",1)
-    if paths == ENTRY_CATALOG_PATHS and not rollback:
-        code = code.replace('$B mkdir "$TX"\n', '$B mkdir "$TX"\n$B mkdir "$TX/backup"\n')
     return code.encode("utf-8")

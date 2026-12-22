@@ -150,14 +150,9 @@ static bool decoder_launch(void){
     const char *route=native_output();
 #ifdef ZX_STOCK_DIRECT
     route=stock_route(native.stock_wired,route);
-    if(!route||native.sony_wired)return false;
-#ifdef ZX_SONY_KEYS_RELEASED
+    if(!route)return false;
     /* Sony can start after /open, while the online worker is buffering. */
     if(native.stock_wired&&!audio_idle_checked(true))return false;
-#endif
-#elif defined(ZX_SONY_WIRED)
-    /* Check the same snapshot passed to exec. Never open a local wired decoder. */
-    if(native.sony_wired||(strcmp(route,"sony-bluetooth")&&strcmp(route,"pan-bluetooth")))return false;
 #endif
     char volume[12];snprintf(volume,sizeof(volume),"%d",native.volume);
     if(pipe2(in,O_CLOEXEC)<0||pipe2(out,O_CLOEXEC)<0||

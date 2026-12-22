@@ -4,10 +4,7 @@ import hashlib,json,argparse
 from pathlib import Path
 r=Path(__file__).resolve().parents[1]
 p=argparse.ArgumentParser();p.add_argument('--output',type=Path)
-p.add_argument('--sony-catalog-lab',action='store_true',help='include experimental wired catalog transport, requires a separate lab output')
 a=p.parse_args()
-if a.sony_catalog_lab and (not a.output or a.output.name=='sony-cloud-body.js'):
-    p.error('catalog lab requires a distinct --output file')
 out=a.output or r/'build/sony-cloud-r31/sony-cloud-body.js';out.parent.mkdir(parents=True,exist_ok=True)
 entry=(r/'resources/astrapod/SonyCloudEntry.qml').read_text(encoding='utf-8')
 apple_entry=(r/'resources/astrapod/SonyAppleEntry.qml').read_text(encoding='utf-8')
@@ -30,22 +27,6 @@ cloud=r/'resources/sony-cloud'
 panel=(cloud/'Analyzer.qml').read_text(encoding='utf-8')
 drawing=(cloud/'AnalyzerDraw.js').read_text(encoding='utf-8')
 sony_analyzer=(cloud/'SonyAnalyzerEntry.qml').read_text(encoding='utf-8')
-driver_marker='sourceComponent:Component { SonyOnlineControls {} }'
-assert sony_analyzer.count(driver_marker)==1
-if a.sony_catalog_lab:
-    driver=(cloud/'SonyOnlineControls.qml').read_text(encoding='utf-8')
-    session=(cloud/'SonyPlaybackSession.qml').read_text(encoding='utf-8')
-    marker='SonyPlaybackSession {\n  id:link'
-    assert driver.count(marker)==1
-    body=session[session.index('Item {'):session.rindex('}')].replace('id: session','id: link').replace('session.', 'link.')
-    driver=driver[driver.index('Item {'):].replace(marker,body)
-    sony_analyzer=sony_analyzer.replace(driver_marker,'sourceComponent:Component { '+driver+' }')
-else:
-    sony_analyzer=sony_analyzer.replace(driver_marker,'sourceComponent:null')
-# The device builds the QML from a single script, without an import path.
-picker=(cloud/'SonyStartSong.qml').read_text(encoding='utf-8')
-assert sony_analyzer.count('SonyStartSong {')==1
-sony_analyzer=sony_analyzer.replace('SonyStartSong {',picker[picker.index('Item {'):picker.rindex('}')]+'\n')
 marker='Analyzer { host:app;sony:app.analysisSony;onDismissed:app.closeAnalyzer() }'
 assert app.count(marker)==1
 exports='number energy mask history dial scope levels meter signal jacks'.split()

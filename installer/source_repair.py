@@ -1,7 +1,7 @@
 """Explicit source schema 2 repair parent. No fabricated verified receipts.
 
 Integration is a separate reviewed source_upgrade overlay. Current support is
-one late-boot edge and the existing seven-path entry layout, only the separately declared fixed platform transition.
+one late-boot edge and the existing seven-path entry layout. Older platform evidence remains verifiable.
 """
 import json
 from pathlib import Path
@@ -136,7 +136,7 @@ def live_guards(u,work,previous,meta):
     return '\n'.join(lines)
 
 
-def prepare(u,d,work,build,commit,archive,*,platform=False):
+def prepare(u,d,work,build,commit,archive):
     """Read-only device preparation; writes only a new local source archive."""
     work=Path(work).absolute();build=observation.plain(build,True);archive=observation.plain(archive,True)
     observation.plain(work.parent,True)
@@ -157,7 +157,6 @@ def prepare(u,d,work,build,commit,archive,*,platform=False):
         source_schema=SCHEMA,lateboot_edges=[edge],repair_parent=anchor.meta['id'],sources=sources)
     if anchor.meta.get('retained'):meta['retained']=anchor.meta['retained']
     if anchor.meta.get('restores'):meta['restores']=u.source_reconcile.linked(anchor.meta)
-    plugin_before=u.source_platform.decorate(u,d,previous,meta,build) if platform else None
     script=u.source_entry(commit)
     targets=u.plan_paths(meta)
     inputs=[script if path==u.ENTRY else u.readfile(build/Path(path).name) for path in targets[:-2]]
@@ -173,9 +172,6 @@ def prepare(u,d,work,build,commit,archive,*,platform=False):
     capture=d.raw(observation.script(u,anchor,req['observation_id']).decode('ascii'),1200)
     snapshots=observation.parse_capture(u,anchor,capture,req['observation_id'])
     observation.need(snapshots[0]['boot']==facts['boot'],'Boot changed during repair admission')
-    if platform:
-        observed,observed_node=u.source_retained.read_before(u,d,plugin_before['sha256'])
-        observation.need(observed==plugin_before and observed_node==meta['platform_transition']['retained'],'Plugin changed during preparation')
     meta.update(boot=facts['boot'],transactions=facts['transactions'],repair_preflight=u.sha(capture))
     artifacts,pending,rows=u.payload(previous,meta,inputs)
     meta.update(rows=rows,pending=u.sha(pending))
@@ -193,7 +189,6 @@ def prepare(u,d,work,build,commit,archive,*,platform=False):
         observation.need(u.sha(u.readfile(dest))==row['before'] and dest.stat().st_size==row['before_size'],
                          'Repair original differs from observed parent')
         u.write_new(work/'new'/str(index),artifacts[row['path']])
-    if platform:u.source_platform.archive_build(u,build,work)
     u.write_new(work/'repair-preflight.bin',capture)
     u.write_new(work/'build.json',u.canonical(proof))
     u.write_new(work/'pending',pending)

@@ -61,13 +61,7 @@ static bool native_announced(void){
            !strcmp(out+12,native.stream_path+strlen(NCACHE "/"))&&
            !strchr(out+12,'/')&&!strstr(out+12,"..");
 }
-#ifdef ZX_SONY_WIRED
-#include "sony_wired.h"
-#endif
 static void native_try_decoder(int progress){
-#ifdef ZX_SONY_WIRED
-    if(native.sony_wired){sony_prepare_file(progress);return;}
-#endif
     struct stat st;
     bool ready=progress>=0&&native.received&&(native.stream.pid||progress==1)&&native_announced();
 #ifdef NETEASE_MUSIC_ROOT
@@ -85,17 +79,10 @@ static void native_try_decoder(int progress){
         native_decoder_failure("音频文件未就绪，进度已保留，请重试");
         return;
     }
-#ifdef ZX_SONY_CATALOG_LAB
-    /* The catalog reader validates the published header before reserving a
-     * session. Let it admit a partial source before the direct decoder's
-     * complete-file gate; declined routes still pass through that gate. */
-    if(online_begin(progress))return;
-#endif
 #ifdef ZX_STOCK_DIRECT
     if(native.stock_wired&&!native.offline){
-        /* Sony's direct 2.02 FLAC bridge needs the complete metadata chain.
-         * Neither ordinary builds nor lab fallbacks (such as seek) may open
-         * that decoder on a sparse RX2 file. Only status=1 permits it. */
+        /* The 2.02 FLAC codec needs complete metadata. Never open the
+         * direct decoder on an unfinished sparse RX2 file. */
         if(progress!=1||!stock_prefix_ready(native.received,progress))return;
     }
 #endif
@@ -228,9 +215,6 @@ static bool native_defer_progress(void){
 #endif
 static void native_playback_tick(void){
     decoder_power_tick();
-#ifdef ZX_SONY_CATALOG_LAB
-    if(online_busy()){online_tick();return;}
-#endif
     bool producer=native.stream.pid>0;
     native_poll_download();
     native_resume_output();
@@ -273,22 +257,10 @@ static void native_playback_tick(void){
     enum playback_phase phase=native_phase();
     uint64_t tick_time=now();
     bool complete_file=false;
-#ifdef ZX_SONY_WIRED
-    /* A complete FLAC can take longer than the decoder startup limit.
-     * Keep the no-progress deadline, including during asynchronous save. */
-    complete_file=native.sony_wired;
-#endif
 #ifdef ZX_STOCK_DIRECT
-    if(native.stock_wired&&!native.offline){
-#ifdef ZX_SONY_CATALOG_LAB
-        /* Match online_begin's declined routes. Header-validated partial
-         * admission retains its startup limit; the direct fallback must
-         * await the whole file without being cancelled merely for its size. */
-        if(native.player||native.start_seek||native.elapsed||
-           native_wireless_audio()||batch.running||native.clearing)
-#endif
-            complete_file=true;
-    }
+    /* Full downloads can outlast the startup limit. The no-progress
+     * deadline still applies. */
+    complete_file=native.stock_wired&&!native.offline;
 #endif
     if(playback_stalled_for_source(&native.session,tick_time,phase,native.elapsed,native.received,complete_file)){
         if((phase==PB_STARTING||phase==PB_BUFFERING)&&native.stream.pid>0){

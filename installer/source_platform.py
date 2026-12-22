@@ -1,12 +1,5 @@
-"""One explicit, evidence-bound platform interface transition; no device writes.
-
-The original portable profile is never edited. Only the fixed Qt platform
-plugin can change, and only in the separately named eight-row repair layout.
-"""
-import json
-from pathlib import Path
+"""Validate and roll back archived platform transitions. New ones are retired."""
 import re
-import subprocess
 import source_retained
 
 PATH='system/vendor/sony/plugins/platforms/libqeglfs.so'
@@ -129,16 +122,16 @@ def current_guard(u,previous,meta,rollback=False):
     return '\n'.join(lines+['fi'])
 
 
-def load_build(u,build,commit,tree=None,artifact=None):
+def load_build(u,build,commit,tree,artifact):
     from source_lateboot_r3 import plain,read,canonical_read
     proof=canonical_read(u,build/'platform-build.json')
     need(type(proof) is dict and set(proof)=={'schema','source_commit','source_tree','artifact','evidence'} and
          proof['schema']==BUILD and proof['source_commit']==commit)
     u.token(proof['source_tree'],40)
-    if tree is not None:need(proof['source_tree']==tree,'Wrong platform source tree')
+    need(proof['source_tree']==tree,'Wrong platform source tree')
     need(type(proof['artifact']) is dict and set(proof['artifact'])=={'name','bytes','sha256'} and
          proof['artifact']['name']=='libqeglfs.so')
-    raw=read(build/'libqeglfs.so') if artifact is None else artifact
+    raw=artifact
     need(proof['artifact']==dict(name='libqeglfs.so',bytes=len(raw),sha256=u.sha(raw)))
     import platform_elf
     actual_elf=platform_elf.inspect(raw)
@@ -175,36 +168,6 @@ def load_build(u,build,commit,tree=None,artifact=None):
     return proof,raw
 
 
-def read_plugin(u,d,expected):
-    code='\n'.join(['test -f '+ABS,'test ! -L '+ABS,u.hash_guard(ABS,expected),
-        '$B stat -c %s:%a:%u:%g:%h '+ABS,u.hash_guard(ABS,expected)])
-    fields=d.shell(code).split(':')
-    need(len(fields)==5 and all(re.fullmatch('[0-9]+',s) for s in fields),'Unknown plugin metadata')
-    size,mode,uid,gid,links=fields
-    return metadata(dict(sha256=expected,size=int(size),mode=int(mode,8),uid=int(uid),gid=int(gid),nlink=int(links)))
-
-
-def decorate(u,d,previous,meta,build):
-    need(not inherited(u,previous,meta['sources']),'A second plugin transition is not supported')
-    tree=subprocess.check_output(['git','rev-parse','HEAD^{tree}'],cwd=u.ROOT,text=True).strip()
-    proof,raw=load_build(u,build,meta['commit'],tree)
-    record=u.readfile(build/'platform-build.json')
-    need(json.loads(u.readfile(build/'build.json')).get('platform_build')==dict(bytes=len(record),sha256=u.sha(record)),
-         'The normal candidate manifest must bind the final platform build proof')
-    before,retained=source_retained.read_before(u,d,previous['profile']['normal'][ABS])
-    after=dict(sha256=u.sha(raw),size=len(raw),mode=0o755,uid=0,gid=2000,nlink=2)
-    value=dict(schema=TRANSITION,id=meta['id'],path=PATH,profile=u.sha(u.canonical(previous['profile'])),
-        parent_sources=u.sha(u.canonical(meta['sources'])),source_commit=meta['commit'],source_tree=tree,
-        build=u.sha(u.readfile(build/'platform-build.json')),before=before,after=after,retained=retained)
-    meta.update(layout=LAYOUT,source_schema=SCHEMA,platform_transition=value)
-    validate_current(u,previous,meta)
-    return before
-
-
-def archive_build(u,build,work):
-    for name in ('platform-build.json',*PROOF_FILES):u.write_new(work/name,u.readfile(build/name))
-
-
 def validate(u,work,previous,meta):
     validate_current(u,previous,meta)
     value=meta.get('platform_transition')
@@ -226,6 +189,7 @@ def validate(u,work,previous,meta):
 
 def engine(u,meta,guards,rollback=False):
     if meta.get('platform_transition'):
+        need(rollback is True,'Archived platform transitions are rollback-only')
         import source_platform_engine
         return source_platform_engine.generate(meta['id'],meta['rows'],guards,meta['pending'],
             rollback=rollback,transition=meta['platform_transition'])

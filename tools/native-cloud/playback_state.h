@@ -2,11 +2,8 @@
 #include "playback_session.h"
 #include "stream_start.h"
 #if defined(ZX300_RUST_LITE) && defined(NETEASE_KEEP_SONGS) && defined(NETEASE_MUSIC_ROOT)
-#define ZX_SONY_WIRED 1
-#ifndef ZX_SONY_LIBRARY_ONLY
 #define ZX_STOCK_DIRECT 1
 #include "stock_route.h"
-#endif
 #endif
 struct native_job {pid_t pid;char kind[24],arg[300],out[160],err[160];};
 static struct playback_service_state {
@@ -31,16 +28,12 @@ static struct playback_service_state {
  bool pcm4_open,pcm4_restore_idle,pcm4_stalled,jack_lost;
 #ifdef ZX300_RUST_LITE
  unsigned dsp_requested,dsp_launched,dsp_active,hx_mode;
-#ifdef ZX_SONY_WIRED
- bool sony_wired;
 #ifdef ZX_STOCK_DIRECT
  bool stock_wired;
  enum stock_decoder stock;
  unsigned stock_rate;
  bool stock_balanced;
  char stock_song[19];
-#endif
- uint32_t sony_sequence,sony_ready;
 #endif
 #endif
  cJSON *queue;
@@ -54,7 +47,6 @@ static inline bool native_pcm_live(void){
 /* Bind the first-frame report to the launched child, not to a queue index.
  * Sliding the cached catalog may move the same song to another row. */
 static inline void native_stock_begin(const char *route,const char *id){
- if(!++native.sony_sequence)native.sony_sequence++;
  native.stock=native.stock_wired?STOCK_PENDING:STOCK_NONE;
  native.stock_rate=0;
  native.stock_balanced=!strcmp(route,"stock-balanced");
@@ -64,7 +56,7 @@ static inline void native_stock_begin(const char *route,const char *id){
   memcpy(native.stock_song,id,n+1);
 }
 static inline const char *native_stock_label(const char *output,const char *id){
- if(!native_pcm_live()||!native.stock_wired||native.sony_wired||
+ if(!native_pcm_live()||!native.stock_wired||
     !native.stock_song[0]||strcmp(native.stock_song,id)||
     strcmp(output,native.stock_balanced?"balanced":"wired")||
     native.waiting||native.buffering||native.download_recovering||native.output_resume||
@@ -82,11 +74,5 @@ static inline void native_stock_frame(bool mp3,bool flac,bool unavailable,double
  unsigned rate=stock_frame_rate(native.stock,hz);
  if(old==STOCK_PENDING)native.stock_rate=rate;
  else if(rate!=native.stock_rate)native.stock_rate=0;
-}
-/* Only allow a handoff from a known playing child. A replay of the same
- * song must not accept an old menu or a previous child's confirmation. */
-static inline uint32_t native_stock_ticket(const char *output,const char *id){
- if(!native.pcm4_open||(native.stock!=STOCK_MP3&&native.stock!=STOCK_FLAC))return 0;
- return *native_stock_label(output,id)?native.sony_sequence:0;
 }
 #endif

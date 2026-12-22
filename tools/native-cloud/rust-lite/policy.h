@@ -24,13 +24,11 @@ uint32_t zx_swap_after_trim(struct zx_swap_watch *watch, const unsigned char *da
                             size_t length, uint64_t now_ms, uint32_t trimmed_this_sample);
 #endif
 #ifdef __linux__
-struct zx_sony_history {
+struct zx_pcm_history {
     uint64_t time, trigger, pointer;
-    uint32_t tid, group, rate, bits;
+    uint32_t tid, rate, bits;
 };
-uint32_t zx_sony_pcm(struct zx_sony_history *history, uint64_t time_ms, uint32_t idle);
-int32_t zx_sony_window(const uint8_t *map,size_t n,uint32_t total,uint32_t prefix,
-                       uint64_t pos,uint32_t count,uint32_t *missing);
+uint32_t zx_pcm_observe(struct zx_pcm_history *history, uint64_t time_ms, uint32_t idle);
 #endif
 uint32_t zx_thumbnail_delay_ms(const unsigned char *data, size_t length, uint32_t prior);
 struct zx_library_fields { const char *id, *name, *artist, *level, *format; int32_t duration; uint32_t art; };

@@ -60,7 +60,7 @@ class Repair(unittest.TestCase):
     def test_empty_observation_or_wrong_new_build_and_source_are_rejected(self):
         f=self.f
         with patch.object(U,'source_head',return_value=NEW):
-            for kwargs in [dict(with_catalog=True),dict(with_pan=True),dict(verified=f.parent),dict(after_restore=f.parent)]:
+            for kwargs in [dict(with_pan=True),dict(verified=f.parent),dict(after_restore=f.parent)]:
                 with self.assertRaises(ValueError):U.prepare(self.d,self.work,f.build,NEW,repair_after=self.archive,**kwargs)
         with patch.object(U,'source_head',side_effect=ValueError('dirty')):
             with self.assertRaises(ValueError):U.prepare(self.d,self.work,f.build,NEW,repair_after=self.archive)

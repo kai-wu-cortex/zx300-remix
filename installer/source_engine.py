@@ -13,7 +13,7 @@ import sys
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1] / "tools")]
 import standalone_transaction as transaction
 from source_verify import (BASE, PATHS, PAN_PATHS, PAN_CLIENTS, ENTRY, ENTRY_PAN_PATHS,
-                           CATALOG_HELPERS, ENTRY_CATALOG_PATHS, absent_backup, row_paths)
+                           CATALOG_HELPERS, ENTRY_CATALOG_PATHS, PLATFORM_PATHS, absent_backup, row_paths)
 
 BUSYBOX = "/system/xbin/busybox"
 FIELDS = {"path", "before", "before_mode", "before_size", "after", "mode", "size"}
@@ -43,6 +43,8 @@ def generate(ident, rows, guards, pending_hash, rollback=False):
             or not guards.strip() or "\x00" in guards or "\r" in guards):
         raise ValueError("Invalid source transaction admission")
     paths = row_paths(rows)
+    if paths == PLATFORM_PATHS or (paths == ENTRY_CATALOG_PATHS and not rollback):
+        raise ValueError("Retired experiment: use the corresponding rollback path only")
     for row, path in zip(rows, paths):
         missing = row.get('before') is None
         before_ok = (paths == ENTRY_CATALOG_PATHS and path in CATALOG_HELPERS
@@ -379,6 +381,4 @@ armed=0
 echo SOURCE_COMMITTED
 """])
     code = "\n".join(script) + "\n"
-    if paths == ENTRY_CATALOG_PATHS and not rollback:
-        code = code.replace('$B mkdir "$TX"\n', '$B mkdir "$TX"\n$B mkdir "$TX/backup"\n')
     return code.encode("utf-8")

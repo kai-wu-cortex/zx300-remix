@@ -41,6 +41,8 @@ def validate(files):
 
 
 def script(files, *, root='/', transaction, rollback=False, checkpoint=None, busybox='/xbin/busybox', retained, pending):
+    if rollback is not True:
+        raise ValueError('Retired platform transition is rollback-only')
     validate(files)
     if busybox not in ('/xbin/busybox', '/system/xbin/busybox'):
         raise ValueError('Unsupported transaction runtime')
@@ -112,7 +114,7 @@ def script(files, *, root='/', transaction, rollback=False, checkpoint=None, bus
         if f["path"]==PATH:add("ri_after")
         else:plugin_item(current(f),f,"after")
         add(f'check "{current(f)}" {f["after"]}')
-    add('phase=rolling-back' if rollback else 'exit 0')
+    add('phase=rolling-back')
     add('fi')
     add('if test "$phase" = rolled-back; then')
     for f in files: old(f)
@@ -149,43 +151,5 @@ def script(files, *, root='/', transaction, rollback=False, checkpoint=None, bus
         add('$B sync'); fault('restore-'+str(i))
     for f in files: old(f)
     add('state rolled-back'); add('exit 10;; esac')
-    if rollback: add('exit 22')
-    # No new backup directory or destination is written until all inputs pass.
-    for f in files:
-        old(f)
-        add(f'check "$TX/new/{f["path"]}" {f["after"]}')
-        add(f'test "$($B stat -c %s "$TX/new/{f["path"]}")" = {f["size"]}')
-    add('state backing-up'); add('$B mkdir -p "$TX/backup"')
-    for i, f in enumerate(files):
-        if f['before']:
-            add(f'test ! -L "$TX/backup/{i}"')
-            add(f'if test -e "$TX/backup/{i}"; then')
-            add(f' check "$TX/backup/{i}" {f["before"]}')
-            add('else')
-            add(f' absent "$TX/backup/{i}.part"')
-            add(f' $B cp -p "{current(f)}" "$TX/backup/{i}.part"')
-            add(f' check "$TX/backup/{i}.part" {f["before"]}')
-            add(' $B sync'); add(f' $B mv "$TX/backup/{i}.part" "$TX/backup/{i}"')
-            add('fi')
-        plugin_item('$TX/backup/'+str(i),f,'before')
-        fault('backup-'+str(i))
-    add('$B sync'); add('state prepared'); fault('prepared')
-    add('state writing')
-    for parent in sorted(parents): add(f'$B mkdir -p "$ROOT/{parent}"')
-    for i, f in enumerate(files):
-        p=current(f)
-        if f["path"]==PATH:
-            add("ri_publish");fault("write-"+str(i));continue
-        add(f'$B cp "$TX/new/{f["path"]}" "{p}{suffix}"')
-        if f["path"]==PATH:add(f'$B chown 0:2000 "{p}{suffix}"')
-        add(f'$B chmod {f["mode"]:o} "{p}{suffix}"')
-        plugin_item(p+suffix,f,"after")
-        add(f'check "{p}{suffix}" {f["after"]}')
-        add('$B sync'); fault('before-rename-'+str(i))
-        add(f'$B mv "{p}{suffix}" "{p}"'); add('$B sync'); fault('write-'+str(i))
-    for f in files:
-        if f["path"]==PATH:add("ri_after")
-        else:plugin_item(current(f),f,"after")
-        add(f'check "{current(f)}" {f["after"]}')
-    add('state committed'); add('exit 0')
+    add('exit 22')
     return '\n'.join(out)+'\n'

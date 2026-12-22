@@ -10,9 +10,6 @@ struct stream_start {
     uint64_t polled_at; /* Reset with the producer, never keyed by song ID. */
 #endif
     unsigned base,seen,rate;
-#ifdef ZX_SONY_CATALOG_LAB
-    unsigned header_need; /* Cleared on producer replacement or prefix regression. */
-#endif
     bool sampled,holding,timing,flac;
 };
 

@@ -36,19 +36,10 @@ static bool native_companion_ready(void){
     if(!native.total||native.received>native.total||native_memory_busy())return false;
     unsigned elapsed=native.elapsed;
     int duration=nint(native_song(),"duration");
-    bool running=native.player>0;
-#ifdef ZX_SONY_CATALOG_LAB
-    if(online_busy()){
-        /* Sony owns playback without a cloud-player PID. Only a proven,
-         * current clock admits optional I/O; drain/quarantine stay blocked. */
-        if(!online_prefetch_position(&elapsed,&duration))return false;
-        running=true;
-    }
-#endif
     /* A direct decoder may intentionally wait for a complete FLAC. Once
      * its producer has announced usable audio, metadata can share surplus
      * bandwidth without waiting for that decoder PID to exist. */
-    if(!running&&(!native.waiting||!native.announced))return false;
+    if(native.player<=0&&(!native.waiting||!native.announced))return false;
     if(!native.stream.pid)return native.received==native.total;
     if(!native.announced||duration<=0||elapsed>=(unsigned)duration)return false;
     /* Use published contiguous audio, never the sparse file's size. Leave

@@ -19,19 +19,6 @@ def node(value):
     return value
 
 
-def read_before(u,d,digest):
-    p='/'+PATH
-    raw=d.shell('\n'.join(['test -f '+p,'test ! -L '+p,u.hash_guard(p,digest),
-        'retained_before=$($B stat -c %d:%i:%s:%a:%u:%g:%h '+p+')',u.hash_guard(p,digest),
-        'test "$retained_before" = "$($B stat -c %d:%i:%s:%a:%u:%g:%h '+p+')"',
-        '$B printf %s "$retained_before"']))
-    values=raw.split(':');need(len(values)==7 and all(re.fullmatch('[0-9]+',v) for v in values))
-    dev,ino,size,mode,uid,gid,links=values
-    item=dict(sha256=digest,size=int(size),mode=int(mode,8),uid=int(uid),gid=int(gid),nlink=int(links))
-    u.source_platform.metadata(item)
-    return item,node(dict(schema=POLICY,device=int(dev),inode=int(ino)))
-
-
 def engine_id(rows):return hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest()
 
 

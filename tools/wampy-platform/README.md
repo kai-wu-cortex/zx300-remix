@@ -93,5 +93,4 @@ DSEE, streaming, or every Sony object lifetime works.
 The source patch schedules complete server construction on Qt's owner thread,
 uses deferred model discovery, guards borrowed QObject lifetimes, frees closed
 clients, and marshals incoming callbacks to their owner thread. Its wire/shared
-memory layouts remain unchanged. It does not replace Sony's audio library or
-claim that a full SoundService online session has been validated.
+memory layouts remain unchanged. Sony's audio libraries are left untouched.

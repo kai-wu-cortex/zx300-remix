@@ -300,7 +300,24 @@ def check_pan_idle(d):
          'Disconnect the PAN hotspot, stop scans and exit the music app before updating both clients')
 
 
+def require_deployable(meta, inputs):
+    """Archive replay is allowed for evidence and rollback, never a new deployment."""
+    need(meta.get('layout') not in ('entry-catalog-v1',source_platform.LAYOUT)
+         and 'platform_transition' not in meta, 'Retired experiment: verification or rollback only')
+    need(len(inputs)>=4 and all(isinstance(data,bytes) for data in inputs))
+    retired=(b'ZX300SonyPlaybackSession',b'sony-catalog/',b'sony-stream-catalog-reader',
+             b'sony-catalog-indexer',b'zx-sony-stream',b'sonyDirectTicket')
+    need(not any(marker in data for data in inputs for marker in retired),
+         'Use a clean build without retired playback experiments')
+
+
 def payload(previous, meta, inputs):
+    require_deployable(meta,inputs)
+    return _rebuild_payload(previous,meta,inputs)
+
+
+def _rebuild_payload(previous, meta, inputs):
+    """Recompute archived bytes, including legacy verifiers and absence proofs."""
     ident, commit, challenge = meta['id'], meta['commit'], meta['challenge']
     targets = plan_paths(meta)
     need(len(inputs) == len(targets)-2 and all(isinstance(b, bytes) and 0 < len(b) < 12*1024**2 for b in inputs))
@@ -339,7 +356,7 @@ def payload(previous, meta, inputs):
              and b'ZX300SonyPlaybackSession' in inputs[2], 'Expected the paired Sony catalog lab build')
         need(targets==ENTRY_CATALOG_PATHS or all(path in before and before[path]['mode']==0o755
              and before[path]['size']>0 for path in CATALOG_HELPERS),
-             'Catalog runtime requires --with-catalog or a verified helper predecessor')
+             'Catalog archive lacks a verified helper predecessor')
     restores=source_reconcile.linked(meta)
     verifier = source_verify.generate(ident, commit, previous, targets, meta['boot'], challenge, sources,
                                       **({'restores':restores} if restores else {}),
@@ -512,23 +529,20 @@ def source_entry(commit):
 
 
 def prepare(d, work, build, commit, retained=None, verified=None, *, with_pan=False, interrupted=None,
-            with_catalog=False, after_restore=None, repair_after=None, with_platform=False):
-    need(not with_platform or repair_after is not None,"Platform replacement requires the explicit repair parent")
+            after_restore=None, repair_after=None):
     if repair_after is not None:
-        need(retained is None and verified is None and not with_pan and not with_catalog
+        need(retained is None and verified is None and not with_pan
              and interrupted is None and after_restore is None, "Repair uses its explicit observation only")
-        return source_repair.prepare(sys.modules[__name__],d,work,build,commit,repair_after,platform=with_platform)
+        return source_repair.prepare(sys.modules[__name__],d,work,build,commit,repair_after)
     need(after_restore is None or (verified is not None and retained is None and interrupted is None),
          'A restoration edge requires its verified source predecessor')
     need(not with_pan or (verified is not None and retained is None),
          '--with-pan requires --after-verified')
-    need(not with_catalog or (verified is not None and retained is None and not with_pan and interrupted is None),
-         '--with-catalog requires --after-verified, without PAN or interrupted migration')
     need(not work.exists() and not work.is_symlink(), 'Do not overwrite a source transaction')
     need(ROOT not in work.parents, 'Keep device archives outside the repository')
     need(token(commit,40) == source_head())
     previous = original(d)
-    targets = ENTRY_CATALOG_PATHS if with_catalog else ENTRY_PAN_PATHS if with_pan else ENTRY_PATHS
+    targets = ENTRY_PAN_PATHS if with_pan else ENTRY_PATHS
     script = source_entry(commit)
     inputs = [script if n == ENTRY else readfile(build/Path(n).name) for n in targets[:-2]]
     proof = json.loads(readfile(build/'build.json'))
@@ -557,11 +571,9 @@ def prepare(d, work, build, commit, retained=None, verified=None, *, with_pan=Fa
             meta['restores']=[source_reconcile.verify_archive(after_restore,previous,sources)]
     if retained is not None:
         meta['retained']=previous_rollback(d,retained)
-    meta['layout'] = 'entry-catalog-v1' if with_catalog else 'entry-pan-v1' if with_pan else 'entry-v1'
-    if with_pan or with_catalog:
+    meta['layout'] = 'entry-pan-v1' if with_pan else 'entry-v1'
+    if with_pan:
         check_pan_idle(d)
-    if with_catalog:
-        d.shell(source_engine.CATALOG_IDLE)
     if interrupted is not None:
         need(verified is not None and interrupted.parent==work.parent and not with_pan)
         check_pan_idle(d)
@@ -588,23 +600,18 @@ def prepare(d, work, build, commit, retained=None, verified=None, *, with_pan=Fa
     for i,row in enumerate(rows):
         path = row['path']
         dest = work/'originals'/str(i)
-        if row['before'] is None:
-            d.shell('test ! -e /'+path+'\ntest ! -L /'+path)
-            write_new(dest.with_name(dest.name+'.absent'),absent_backup(ident,i,path))
-        else:
-            d.pull('/'+path,dest)
-            need(sha(readfile(dest))==row['before'] and dest.stat().st_size==row['before_size'])
+        need(row['before'] is not None, 'Source upgrades cannot add files')
+        d.pull('/'+path,dest)
+        need(sha(readfile(dest))==row['before'] and dest.stat().st_size==row['before_size'])
         write_new(work/'new'/str(i),artifacts[path])
     write_new(work/'pending',pending)
     write_new(work/'build.json',canonical(proof))
     write_new(work/'plan.json',canonical(meta))
     print('SOURCE_PREPARED',ident,'RX',facts['transactions'],'verified originals',
           sum(row['before'] is not None for row in rows),flush=True)
-    if with_catalog:
-        print('SOURCE_ABSENCE_PROOFS',sum(row['before'] is None for row in rows),flush=True)
 
 
-def load_plan(d,work,previous=None,depth=0):
+def load_plan(d,work,previous=None,depth=0,*,deploy=False):
     prev = original(d) if previous is None else previous
     meta = json.loads(readfile(work/'plan.json'))
     need(meta['parent']==sha(canonical(prev)) and meta['system_backup']=='explicit-skip')
@@ -627,17 +634,19 @@ def load_plan(d,work,previous=None,depth=0):
             if source['id']==restore['anchor_id']:break
         need(source_reconcile.verify_archive(work.parent/restore['folder'],prev,prefix)==restore,
              'Verified restoration differs from the archived proof')
-    check_artifacts(work,prev,meta)
+    check_artifacts(work,prev,meta,deploy=deploy)
     source_repair.validate(sys.modules[__name__],work,prev,meta)
     source_platform.validate(sys.modules[__name__],work,prev,meta)
     return prev, meta
 
 
-def check_artifacts(work,prev,meta):
+def check_artifacts(work,prev,meta,*,deploy=False):
     targets = plan_paths(meta)
     need(row_paths(meta['rows']) == targets)
     inputs = [readfile(work/'new'/str(i)) for i in range(len(targets)-2)]
-    assets, pending, rows = payload(prev, meta, inputs)
+    if deploy:
+        require_deployable(meta,inputs)
+    assets, pending, rows = _rebuild_payload(prev, meta, inputs)
     need(meta['rows']==rows and readfile(work/'pending')==pending and sha(pending)==meta['pending'])
     for i, row in enumerate(rows):
         original=work/'originals'/str(i)
@@ -686,7 +695,7 @@ fi'''
 
 def resume_staged(d,work):
     """Only the same boot, same byte stream, before the first system write."""
-    prev, meta = load_plan(d,work)
+    prev, meta = load_plan(d,work,deploy=True)
     ident=meta['id']
     stage,state,tx=paths(ident)
     need(not (work/'apply-checked').exists() and not (work/'apply-reboot').exists())
@@ -729,7 +738,7 @@ def apply_guards(d,prev,meta,rollback,work=None):
 
 
 def migrate(d, work, rollback):
-    prev, meta = load_plan(d,work)
+    prev, meta = load_plan(d,work,deploy=not rollback)
     targets = plan_paths(meta)
     if targets in (PAN_PATHS, ENTRY_PAN_PATHS, ENTRY_CATALOG_PATHS) or ('interrupted' in meta and not rollback):
         check_pan_idle(d)
@@ -765,7 +774,6 @@ def migrate(d, work, rollback):
     d.shell('$B sh -n '+stage+'/engine.sh')
     if not rollback:
         d.shell('umask 077\n$B mkdir -p '+stage+'/new/system/vendor/rockbox-zx300/network')
-        if meta.get('platform_transition'):d.shell('$B mkdir -p '+stage+'/new/system/vendor/sony/plugins/platforms')
         for i,row in enumerate(meta['rows']):
             put(d,work/'new'/str(i),stage+'/new/'+row['path'])
         d.shell('$B sh -n '+stage+'/new/'+targets[-2])
@@ -814,7 +822,7 @@ def activation_checks(d,work,meta,rollback):
 
 
 def restart(d,work,rollback):
-    prev,meta = load_plan(d,work)
+    prev,meta = load_plan(d,work,deploy=not rollback)
     tag = 'rollback' if rollback else 'apply'
     requested = json.loads(readfile(work/(tag+'-requested')))
     need(not (work/(tag+'-reboot')).exists(),'Activation already requested')
@@ -886,13 +894,9 @@ def main():
     ap.add_argument('--after-restore',type=Path,
                     help='Use one independently verified four-file restoration; requires --after-verified')
     ap.add_argument('--with-pan',action='store_true',help='Also replace the two PAN clients on a verified source installation')
-    ap.add_argument('--with-catalog',action='store_true',help='Explicit experiment: install both Sony catalog helpers with the matching launcher and UI')
-    ap.add_argument('--with-platform-repair',action='store_true')
     ap.add_argument('--skip-system-backup',action='store_true')
     args=ap.parse_args()
-    if args.with_platform_repair and (args.action!='prepare' or not args.repair_after_lateboot):
-        ap.error('--with-platform-repair requires prepare --repair-after-lateboot')
-    if args.repair_after_lateboot and (args.action!='prepare' or args.with_pan or args.with_catalog or args.after_restore or args.after_interrupted):
+    if args.repair_after_lateboot and (args.action!='prepare' or args.with_pan or args.after_restore or args.after_interrupted):
         ap.error('--repair-after-lateboot requires prepare with the existing entry layout only')
     if args.after_restore and (args.action!='prepare' or not args.after_verified or args.after_interrupted):
         ap.error('--after-restore requires prepare --after-verified without --after-interrupted')
@@ -900,8 +904,6 @@ def main():
         ap.error('--after-interrupted requires prepare --after-verified without --with-pan')
     if args.with_pan and (args.action!='prepare' or not args.after_verified):
         ap.error('--with-pan is only valid for prepare with --after-verified')
-    if args.with_catalog and (args.action!='prepare' or not args.after_verified or args.with_pan or args.after_interrupted):
-        ap.error('--with-catalog requires prepare --after-verified without PAN or interrupted migration')
     d=unique(args.adb.absolute())
     work=args.work.resolve()
     if args.action=='prepare':
@@ -909,10 +911,8 @@ def main():
         prepare(d,work,args.build.resolve(),args.commit,args.after_rollback,
                 args.after_verified.resolve() if args.after_verified else None,with_pan=args.with_pan,
                 interrupted=args.after_interrupted.absolute() if args.after_interrupted else None,
-                with_catalog=args.with_catalog,
                 after_restore=args.after_restore.resolve() if args.after_restore else None,
-                repair_after=args.repair_after_lateboot.absolute() if args.repair_after_lateboot else None,
-                with_platform=args.with_platform_repair)
+                repair_after=args.repair_after_lateboot.absolute() if args.repair_after_lateboot else None)
     elif args.action=='resume-staged':
         resume_staged(d,work)
     elif args.action in ('apply','rollback'):

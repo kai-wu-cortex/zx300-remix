@@ -20,9 +20,6 @@ case "$policy" in
         mkdir -p "$obj"
         rustc --edition=2021 --test "$src/policy.rs" -o "$obj/policy-test"
         "$obj/policy-test"
-        # Check the standalone validator too. Automatic queue control is off.
-        rustc --edition=2021 --test "$src/sony_session.rs" -o "$obj/sony-session-test"
-        "$obj/sony-session-test"
         sh "$src/build_arm.sh" "$cc" "$obj"
         flags="$flags -DZX300_RUST_LITE -ffunction-sections -fdata-sections"
         set -- -static-libgcc -Wl,--gc-sections "$obj/eh_abort.o" "$obj/libpolicy.a" \

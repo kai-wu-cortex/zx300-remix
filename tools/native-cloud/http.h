@@ -15,16 +15,6 @@ static void native_reply(int fd,int code,const char*type,const void*data,size_t 
  if(native_header(fd,code,type,len))native_send(fd,data,len);
 }
 #include "../apple-music/service.h"
-#if defined(ZX300_RUST_LITE) && defined(NETEASE_MUSIC_ROOT) && defined(NETEASE_KEEP_SONGS)
-#include "sony_cached.h"
-#include "sony_match.h"
-#if defined(ZX_SONY_KEYS_RELEASED) && defined(ZX_STOCK_DIRECT)
-#include "sony_release.h"
-#ifdef ZX_SONY_RELEASE_KEYS_H
-#include "sony_release_observer.h"
-#endif
-#endif
-#endif
 #ifdef NETEASE_KEEP_SONGS
 /* Both revisions belong to this request. Never advance a server cursor
  * for a response that another client received, or one lost in transit. */
@@ -40,25 +30,26 @@ static bool native_status_revisions(const char *p,unsigned *revision,unsigned *l
  *revision=values[0];*lyric=values[1];return true;
 }
 #endif
+#ifdef ZX_STOCK_DIRECT
+/* Don't expose the underlying playback controls until the wired decoder,
+ * input grab and power lease have all settled after an ordinary exit. */
+static struct {bool pending;uint64_t since;} wired_exit;
+static bool wired_exit_wait(uint64_t t){
+ if(!wired_exit.pending)return false;
+ if(native.active||native.player||native.pcm4_open||!cloud_keys_released||
+    decoder_power_pending()||!audio_idle_checked(true)){
+  wired_exit.since=0;return true;
+ }
+ if(!wired_exit.since||t<wired_exit.since||t-wired_exit.since>1000)wired_exit.since=t;
+ if(t-wired_exit.since<150)return true;
+ wired_exit.pending=false;return false;
+}
+#endif
 /* Full and delta polls must agree even if the first close response was lost. */
 static char *native_status_payload(cJSON *j){
  if(!j)return NULL;
-#ifdef ZX_SONY_CATALOG_LAB
- if(native.active&&!native.player&&!native.pcm4_open){
-  sc_status(&online.control.slot,now(),j);
-  if(!online.quarantine&&!online.stopping){
-   sc_clock_status(&online.clock,&online.control.slot,now(),j,
-                   online_cacheable()?(online.balanced?44u:35u):0u);
-   cJSON *v=cJSON_GetObjectItemCaseSensitive(j,"sonyTransport");
-   if(v&&online.clock.witnessed&&!online.clock.moving&&online_released())
-    cJSON_AddBoolToObject(v,"idle",true);
-  }
-  if(online.step)cJSON_AddBoolToObject(j,"sonyDraining",true);
- }
- if(!so_json(&online_diagnostic,now(),j)){cJSON_Delete(j);return NULL;}
-#endif
-#ifdef ZX_SONY_RELEASE_H
- if(!native.active&&!cJSON_AddBoolToObject(j,"releasePending",sony_exit_wait(now()))){
+#ifdef ZX_STOCK_DIRECT
+ if(!native.active&&!cJSON_AddBoolToObject(j,"releasePending",wired_exit_wait(now()))){
   cJSON_Delete(j);return NULL;
  }
 #endif
@@ -80,38 +71,13 @@ static void cloud_accept(int server,pid_t child){
  request[used]=0;char method[8],path[192],version[16];int code=403;char *payload=NULL;
  if(sscanf(request,"%7s %191s %15s",method,path,version)==3&&!strcmp(version,"HTTP/1.1")&&!strncmp(path,cloud_prefix,strlen(cloud_prefix))){
   char*route=path+strlen(cloud_prefix);
-#ifdef ZX_SONY_RELEASE_OBSERVER_H
-  if(!strcmp(method,"GET")&&!strcmp(route,"sony-release-state")){
-   code=400;
-   if(!body_len){payload=sony_release_observer_json(child!=0);code=payload?200:503;}
-  }else
-#endif
   if(!strncmp(route,"apple/",6)){
    code=apple_route(fd,method,route+6,request+body_at,child||access("/tmp/zx300-launch-session",F_OK)==0,&payload);
    if(!code){close(fd);return;}
-#ifdef ZX_SONY_CATALOG_LAB
-  }else if(!strcmp(method,"POST")&&!strcmp(route,"sony-step")){
-   code=!child&&online_request_step(request+body_at,body_len)?202:409;
-  }else if(!strcmp(method,"POST")&&!strcmp(route,"sony-control-check")){
-   code=!child&&!online.quarantine&&online_current()&&ZX_SONY_KEYS_RELEASED&&!decoder_power_pending()&&
-        sc_clock_control(&online.clock,&online.control.slot,now(),request+body_at,body_len,online_released())?202:409;
-  }else if(!strcmp(method,"POST")&&!strcmp(route,"sony-clock")){
-   code=!child&&!online.quarantine&&online_current()&&
-        sc_clock_reply(&online.clock,&online.control.slot,now(),request+body_at,body_len)?202:409;
-  }else if(!strcmp(method,"POST")&&!strncmp(route,"sony-catalog/",13)){
-   if(!child&&native.active&&!native.player&&!native.pcm4_open&&!native.clearing&&
-      !batch.running&&online_grant_safe()){
-    payload=sc_grant(&online.control.slot,now(),route+13,request+body_at,body_len);
-   }
-   code=payload?202:409;
-#endif
   }else if(!strcmp(method,"POST")&&!strcmp(route,"open")){
    code=409;if(!child&&access("/tmp/zx300-launch-session",F_OK)!=0&&(native.active||audio_idle())){
-#ifdef ZX_SONY_MATCH_H
-    sony_forget();
-#endif
-#ifdef ZX_SONY_RELEASE_H
-    sony_exit.pending=false;
+#ifdef ZX_STOCK_DIRECT
+    wired_exit.pending=false;
 #endif
 #ifdef ZX_CLOUD_DSP_PREFERENCES_H
     if(!native.active)native.dsp_requested=dsp_load_request();
@@ -141,33 +107,18 @@ static void cloud_accept(int server,pid_t child){
   }else if(!strcmp(method,"GET")&&!strcmp(route,"analysis-health")){
    payload=az_health();code=payload?200:503;
 #if defined(ZX300_RUST_LITE) && defined(__linux__)
-  }else if(!strcmp(method,"GET")&&!strcmp(route,"analysis-sony")){
-   /* Read-only signal and handoff checks. No PCM open or player commands. */
-   static struct zx_sony_history pcm;
+  }else if(!strcmp(method,"GET")&&!strcmp(route,"analysis-pcm")){
+   /* Read-only output status. No PCM open or player commands. */
+   static struct zx_pcm_history pcm;
    uint64_t t=now();
-   uint32_t v=zx_sony_pcm(&pcm,t,!child&&!native.active&&native.player<=0&&!native.pcm4_open);
-   bool matched=false;
-   unsigned hint=0,session_ticket=0;
-#ifdef ZX_SONY_MATCH_H
-   matched=sony_correlate(t,&pcm,v!=0);
-   if(matched)hint=sony_reader.hint;
-#ifdef ZX_SONY_RELEASE_H
-   if(sony_reader.released){
-    unsigned ticket=sony_session_ticket();
-    if(!ticket){matched=false;hint=0;}
-    else if(matched)session_ticket=ticket;
-   }
-#endif
-#endif
-   char info[144];
+   uint32_t v=zx_pcm_observe(&pcm,t,!child&&!native.active&&native.player<=0&&!native.pcm4_open);
+   char info[80];
    unsigned jack=0;
 #ifdef ZX_ANALYZER_JACK
    bool balanced=false;
    if(v&&sony_jack_snapshot(&balanced))jack=balanced?44:35;
 #endif
-   snprintf(info,sizeof(info),"{\"rate\":%u,\"bits\":%u,\"match\":%s,\"hint\":%u,\"ticket\":%u,\"stream\":\"%llu\",\"jack\":%u}",
-            v>>8,v&255,matched?"true":"false",hint,session_ticket,
-            session_ticket?(unsigned long long)pcm.trigger:0ULL,jack);
+   snprintf(info,sizeof(info),"{\"rate\":%u,\"bits\":%u,\"jack\":%u}",v>>8,v&255,jack);
    payload=strdup(info);code=payload?200:503;
 #endif
   }else if(!strcmp(method,"GET")&&native.active&&
@@ -175,54 +126,6 @@ static void cloud_accept(int server,pid_t child){
    payload=az_view_report((enum az_view)(AZ_SPECTRUM+route[9]-'0'));code=payload?200:503;
 #endif
 #ifdef NETEASE_KEEP_SONGS
-#if defined(ZX300_RUST_LITE) && defined(NETEASE_MUSIC_ROOT)
-#if defined(ZX_SONY_KEYS_RELEASED) && defined(ZX_STOCK_DIRECT)
-  }else if(!strcmp(method,"POST")&&!strncmp(route,"sony-release/",13)){
-   code=sony_release_grant(route+13,now(),child)?202:409;
-#endif
-  }else if(!strcmp(method,"GET")&&native.active&&!strncmp(route,"sony-file/",10)){
-   const char *id=route+10;
-   code=409;
-#ifdef ZX_SONY_MATCH_H
-   sony_forget();
-#endif
-   bool eligible=!child&&native_id(id)&&!native.clearing&&!batch.running&&
-                 !strcmp(nstr(native_song(),"id"),id);
-#ifdef ZX_SONY_WIRED
-   bool ready=native.sony_wired?
-      !native_wireless_audio()&&native.sony_ready&&!native.player&&!native.pcm4_open:
-      native_wireless_audio();
-#if defined(ZX_SONY_KEYS_RELEASED) && defined(ZX_STOCK_DIRECT)
-   uint32_t direct=eligible?native_stock_ticket(native_output(),id):0;
-   ready=ready||direct;
-   /* A previous download of the same ID may have a different codec or
-    * quality. Wait for this producer's RX2 publication, not just its EOF. */
-   if(direct&&!native.offline){
-    unsigned writer=sony_writer_state(native.stream_path,id);
-    if(writer!=2){
-     ready=false;
-     if(writer!=3)code=202;
-    }
-   }
-#endif
-   eligible=eligible&&ready;
-#endif
-   if(eligible){
-    payload=sony_cached_track(id);code=payload?200:409;
-#ifdef ZX_SONY_MATCH_H
-    if(payload){
-     sony_reader.lookup=now();
-     sony_reader.ticket=native.sony_wired?native.sony_ready:0;
-#if defined(ZX_SONY_KEYS_RELEASED) && defined(ZX_STOCK_DIRECT)
-     if(direct){
-      sony_reader.ticket=direct;sony_reader.direct=true;
-      sony_reader.balanced=native.stock_balanced;
-     }
-#endif
-    }
-#endif
-   }
-#endif
   }else if(!strcmp(method,"GET")&&native.active&&!strncmp(route,"catalog/",8)){
    native.heartbeat=now();payload=catalog_get(route+8);code=payload?200:409;
 #ifdef ZX300_RUST_LITE
@@ -248,55 +151,14 @@ static void cloud_accept(int server,pid_t child){
    native.heartbeat=now();payload=native_status_payload(native_state());code=payload?200:503;
   }else if(!strcmp(method,"POST")&&!strcmp(route,"action")){
    cJSON*j=cJSON_Parse(request+body_at);
-   bool allowed=j!=NULL;
-#ifdef ZX_SONY_CATALOG_LAB
-   if(allowed&&online_busy()){
-    /* Never destroy the producer underneath an open Sony handle. Request
-     * drain, then let the user retry once the actual exit was verified. */
-    const char *cmd=nstr(j,"command");
-    if(!strcmp(cmd,"close")||!strcmp(cmd,"queue")||!strcmp(cmd,"audio-output")||
-       !strcmp(cmd,"play")||(online.step&&(!strcmp(cmd,"toggle")||!strcmp(cmd,"next")||
-       !strcmp(cmd,"previous")||!strcmp(cmd,"play-mode"))))online_cancel();
-    /* Preferences only affect subsequent transfers. No producer teardown. */
-    allowed=!strcmp(cmd,"cache-location")||(!strcmp(cmd,"play-mode")&&
-            !native.prefetch.pid&&!*native.prefetch_path);
-   }
-#endif
-#ifdef ZX_SONY_MATCH_H
-   if(allowed&&!strcmp(nstr(j,"command"),"close")){
-    if(cJSON_GetObjectItemCaseSensitive(j,"sonyId")){
-     const cJSON *ticket=cJSON_GetObjectItemCaseSensitive(j,"sonyTicket");
-     bool current=native.sony_wired ?
-        native.sony_ready&&!native_wireless_audio()&&!native.player&&!native.pcm4_open&&
-        cJSON_IsNumber(ticket)&&ticket->valuedouble==native.sony_ready :
-        !ticket&&native_wireless_audio();
-     uint32_t selection=native.sony_ready;
-#if defined(ZX_SONY_KEYS_RELEASED) && defined(ZX_STOCK_DIRECT)
-     if(sony_reader.direct){
-      selection=native_stock_ticket(native_output(),nstr(native_song(),"id"));
-      sony_reader.jack=sony_jack_kind(sony_reader.balanced);
-      current=selection&&cJSON_IsNumber(ticket)&&ticket->valuedouble==selection&&
-              native.stock_balanced==sony_reader.balanced&&sony_reader.jack>0;
-     }
-#endif
-     allowed=current&&!child&&native.active&&!native.clearing&&!batch.running&&
-        sony_arm(now(),nstr(j,"sonyId"),nstr(native_song(),"id"),selection);
-     if(!allowed)sony_forget();
-     else if((native.dsp_active&native.dsp_launched&1) && native.player>0 &&
-             !native.paused&&!native.waiting&&!native.buffering&&native.hx_mode>=1&&native.hx_mode<=5)
-        sony_reader.hint=native.hx_mode;
-    }else sony_forget();
-   }
-#endif
    code=409;
-#ifdef ZX_SONY_RELEASE_H
-   bool wired_exit=allowed&&native.active&&!strcmp(nstr(j,"command"),"close")&&
-                   !native_wireless_audio();
+#ifdef ZX_STOCK_DIRECT
+   bool closing_wired=j&&native.active&&!strcmp(nstr(j,"command"),"close")&&!native_wireless_audio();
 #endif
-   if(allowed&&native_apply_action(j,&code)){
+   if(j&&native_apply_action(j,&code)){
     code=202;
-#ifdef ZX_SONY_RELEASE_H
-    if(wired_exit)sony_exit_begin();
+#ifdef ZX_STOCK_DIRECT
+    if(closing_wired){wired_exit.pending=true;wired_exit.since=0;}
 #endif
    }
    cJSON_Delete(j);native.heartbeat=now();

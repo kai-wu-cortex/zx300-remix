@@ -8,9 +8,6 @@
 #include "rust-lite/policy.h"
 #endif
 #define NETEASE_KEEP_SONGS 1
-#ifndef ZX_NO_SONY_LAB_TEST
-#define ZX_SONY_CATALOG_LAB 1
-#endif
 #define MEDIA_ART 1
 #define MEDIA_PLAY 1
 struct job {int pid;char arg[20];};
@@ -52,24 +49,12 @@ static bool native_job_start(int slot,const char *kind,const char *verb,const ch
 static void native_lookup_like(const char *id){native_job_start(3,"liked","ui-liked",id,false);}
 static bool low_memory;
 static bool native_memory_busy(void){return low_memory;}
-#ifdef ZX_SONY_CATALOG_LAB
-static bool sony_busy,sony_clock_good;
-static unsigned sony_elapsed;
-static bool online_busy(void){return sony_busy;}
-static bool online_prefetch_position(unsigned *elapsed,int *observed_duration){
-    if(!sony_clock_good)return false;
-    *elapsed=sony_elapsed;*observed_duration=duration;return true;
-}
-#endif
 #include "playback_companions.h"
 static void idle(void){for(int i=1;i<=3;i++)assert(!native.jobs[i].pid);}
 static void fresh(void){
     memset(&native,0,sizeof(native));memset(&media,0,sizeof(media));
     memset(starts,0,sizeof(starts));native_companion_reset();
     track="123";duration=200000;clock_ms=1000;low_memory=fail_lyrics=false;
-#ifdef ZX_SONY_CATALOG_LAB
-    sony_busy=sony_clock_good=false;sony_elapsed=0;
-#endif
     native.active=native.announced=true;native.player=10;native.stream.pid=7;
     native.total=8000000;native.received=400000;
 }
@@ -83,20 +68,6 @@ static void waiting_metadata(void){
     assert(native.jobs[2].pid&&!native.jobs[3].pid);
     /* No decoder and no pending start is not an eligible playback owner. */
     fresh();native.player=0;native_companion_begin(track);native_companion_tick();idle();
-}
-static void sony_metadata(void){
-#ifdef ZX_SONY_CATALOG_LAB
-    fresh();native.player=0;native.waiting=true;sony_busy=true;
-    native_companion_begin(track);native_companion_tick();idle();
-    sony_clock_good=true;sony_elapsed=70000;native_companion_tick();idle();
-    native.received=3200000;native_companion_tick();native_companion_tick();
-    assert(native.jobs[1].pid&&!native.jobs[2].pid&&!native.jobs[3].pid);
-    native.jobs[1].pid=0;native.art_ready=true;native.received=native.total;native.stream.pid=0;
-    /* A stale/draining/quarantined session does not gain metadata admission
-     * just because the producer has finished. */
-    sony_clock_good=false;native_companion_tick();idle();
-    sony_clock_good=true;native_companion_tick();assert(native.jobs[2].pid);
-#endif
 }
 static void lyric_retries(void){
     fresh();native.art_ready=true;fail_lyrics=true;
@@ -121,12 +92,11 @@ static void lyric_retries(void){
 int main(int argc,char **argv){
     if(argc==2){
         if(!strcmp(argv[1],"waiting"))waiting_metadata();
-        else if(!strcmp(argv[1],"sony"))sony_metadata();
         else if(!strcmp(argv[1],"lyrics"))lyric_retries();
         else return 2;
         return 0;
     }
-    waiting_metadata();sony_metadata();lyric_retries();
+    waiting_metadata();lyric_retries();
     fresh();memset(&native,0,sizeof(native));native_companion_reset();
     native.active=true;native.waiting=true;native.stream.pid=7;
     /* A UI art retry must not race the first audio URL or the initial fill. */

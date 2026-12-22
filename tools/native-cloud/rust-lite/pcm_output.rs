@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: MIT
-//! Confirm an advancing PCM4 stream owned by the Sony sound service.
-//! Neither a format nor a sample rate identifies an effects algorithm.
-
-#[path = "sony_match.rs"]
-mod sony_match;
+//! Read only the current PCM4 hardware format for the analyzer.
+//! A sample describes the output, never the decoder or the active effects.
 
 #[repr(C)]
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 struct Reading {
-    trigger: u64, pointer: u64, tid: u32, group: u32, rate: u32, bits: u32,
+    trigger: u64, pointer: u64, tid: u32, rate: u32, bits: u32,
 }
 #[repr(C)]
 #[derive(Default)]
@@ -32,16 +29,13 @@ fn stream(data: &[u8]) -> Option<(u32, u64)> {
     let start = sec.parse::<u64>().ok()?.checked_mul(1_000_000_000)?.checked_add(ns.parse().ok()?)?;
     (start != 0).then_some((tid,start))
 }
-fn parse(status: &[u8], params: &[u8], task: &[u8], cmd: &[u8]) -> Option<Reading> {
+fn parse(status: &[u8], params: &[u8]) -> Option<Reading> {
     let (tid,trigger) = stream(status)?;
-    let group = number(task,"Tgid")?;
-    if number(task,"Pid")? != tid || group<2 || field(task,"Name")? != "SoundServiceFw"
-        || !cmd.starts_with(b"/system/vendor/sony/bin/hagodaemon\0SoundServiceFw\0")
-        || number(params,"channels")? != 2 { return None; }
+    if number(params,"channels")? != 2 { return None; }
     let rate: u32 = field(params,"rate")?.split_ascii_whitespace().next()?.parse().ok()?;
     if !matches!(rate,32000|44100|48000|88200|96000|176400|192000) { return None; }
     let bits = match field(params,"format")? {"S16_LE"=>16,"S24_LE"=>24,"S32_LE"=>32,_=>return None};
-    Some(Reading { trigger, pointer: field(status,"hw_ptr")?.parse().ok()?, tid, group, rate, bits })
+    Some(Reading { trigger, pointer: field(status,"hw_ptr")?.parse().ok()?, tid, rate, bits })
 }
 impl History {
     fn observe(&mut self, time: u64, sample: Option<Reading>) -> Option<(u32,u32)> {
@@ -58,34 +52,17 @@ impl History {
     }
 }
 
-// Read-only snapshots for the Sony signal tab and handoff. A bounded stack
-// path and a fresh owner check prevent pairing fields across a PCM reopen.
+// Recheck the stream after reading its format to reject a concurrent reopen.
 #[cfg(any(target_os="linux", test))]
 fn capture(mut read: impl FnMut(&[u8], &mut [u8]) -> Option<usize>) -> Option<Reading> {
-    fn pid_file<'a>(out: &'a mut [u8;40], mut pid: u32, suffix: &[u8]) -> &'a [u8] {
-        let mut pos=out.len()-suffix.len();
-        out[pos..].copy_from_slice(suffix);
-        loop {
-            pos-=1;out[pos]=b'0'+(pid%10) as u8;
-            pid/=10;
-            if pid==0 {break;}
-        }
-        out[pos-6..pos].copy_from_slice(b"/proc/");
-        &out[pos-6..]
-    }
     const PCM: &[u8] = b"/proc/asound/card0/pcm4p/sub0/status\0";
     const OTHER: &[u8] = b"/proc/asound/card0/pcm0p/sub0/status\0";
     const PARAMS: &[u8] = b"/proc/asound/card0/pcm4p/sub0/hw_params\0";
-    let (mut status,mut task,mut params,mut cmd,mut path) =
-        ([0;512],[0;2048],[0;512],[0;512],[0;40]);
+    let (mut status,mut params) = ([0;512],[0;512]);
     let n=read(PCM,&mut status)?;
     let (tid,trigger)=stream(&status[..n])?;
-    let t=read(pid_file(&mut path,tid,b"/status\0"),&mut task)?;
-    let group=number(&task[..t],"Tgid")?;
-    if group<2 || field(&task[..t],"Name")? != "SoundServiceFw" {return None;}
-    let c=read(pid_file(&mut path,group,b"/cmdline\0"),&mut cmd)?;
     let p=read(PARAMS,&mut params)?;
-    let result=parse(&status[..n],&params[..p],&task[..t],&cmd[..c])?;
+    let result=parse(&status[..n],&params[..p])?;
     let count=read(OTHER,&mut status)?;
     if &status[..count] != b"closed\n" {return None;}
     let count=read(PCM,&mut status)?;
@@ -94,10 +71,10 @@ fn capture(mut read: impl FnMut(&[u8], &mut [u8]) -> Option<usize>) -> Option<Re
 
 /// A single launcher event loop owns the zero-initialized history.
 /// # Safety
-/// history points to an exclusive, initialized zx_sony_history.
+/// history points to an exclusive, initialized zx_pcm_history.
 #[cfg(target_os="linux")]
 #[no_mangle]
-pub unsafe extern "C" fn zx_sony_pcm(history: *mut History, time: u64, idle: u32) -> u32 {
+pub unsafe extern "C" fn zx_pcm_observe(history: *mut History, time: u64, idle: u32) -> u32 {
     extern "C" {
         fn open(path:*const u8, flags:i32, ...) -> i32;
         fn read(fd:i32, dst:*mut u8, n:usize) -> isize;
@@ -122,11 +99,9 @@ mod tests {
     const STATUS: &[u8] = b"state: RUNNING\nowner_pid   : 794\ntrigger_time: 1584.118673325\nhw_ptr      : 933520\nappl_ptr    : 977624\n";
     const PARAMS: &[u8] = b"format: S16_LE\nsubformat: STD\nchannels: 2\nrate: 48000 (48000/1)\n";
     const FX: &[u8] = b"format: S32_LE\nchannels: 2\nrate: 192000 (192000/1)\n";
-    const TASK: &[u8] = b"Name:\tSoundServiceFw\nTgid:\t517\nPid:\t794\n";
-    const CMD: &[u8] = b"/system/vendor/sony/bin/hagodaemon\0SoundServiceFw\0capabilities=23\0";
 
     #[test]
-    fn recheck_owner_and_exclude_other_pcm() {
+    fn reject_reopen_and_concurrent_pcm() {
         for mode in 0..=3 {
             let mut seen=false;
             let r=capture(|path,dst| {
@@ -135,9 +110,7 @@ mod tests {
                         if mode==1 && seen {b"closed\n"} else {seen=true; STATUS}
                     },
                     b"/proc/asound/card0/pcm0p/sub0/status\0" if mode!=2 => b"closed\n",
-                    b"/proc/794/status\0"=>TASK,
-                    b"/proc/517/cmdline\0" if mode!=3=>CMD,
-                    b"/proc/asound/card0/pcm4p/sub0/hw_params\0"=>PARAMS,
+                    b"/proc/asound/card0/pcm4p/sub0/hw_params\0" if mode!=3=>PARAMS,
                     _=>return None,
                 };
                 dst[..data.len()].copy_from_slice(data);Some(data.len())
@@ -147,32 +120,18 @@ mod tests {
     }
 
     #[test]
-    fn stock_hx_mp3_pcm4_trace() {
-        // Two consecutive ZX300A samples. Output format, not MP3 bit depth.
-        let params=b"format: S32_LE\nchannels: 2\nrate: 176400 (176400/1)\n";
-        let task=b"Name:\tSoundServiceFw\nTgid:\t564\nPid:\t858\n";
-        let first=b"state: RUNNING\nowner_pid   : 858\ntrigger_time: 71.182749080\nhw_ptr      : 18638264\n";
-        let next=b"state: RUNNING\nowner_pid   : 858\ntrigger_time: 71.182749080\nhw_ptr      : 18952832\n";
-        let mut h=History::default();
-        assert_eq!(h.observe(176931,parse(first,params,task,CMD)),None);
-        assert_eq!(h.observe(178657,parse(next,params,task,CMD)),Some((176400,32)));
-        assert_eq!(h.observe(179307,parse(next,params,task,CMD)),None);
-    }
-    #[test]
-    fn only_the_real_thread_and_its_own_group_qualify() {
-        let read = |s: &[u8], p: &[u8], t: &[u8], cmd: &[u8]| parse(s,p,t,cmd);
-        assert_eq!(read(STATUS,PARAMS,TASK,CMD).unwrap().rate,48000);
-        assert!(read(STATUS,FX,b"Name: cloud-player\nPid: 794\nTgid: 794\n",CMD).is_none());
-        assert!(read(STATUS,FX,TASK,b"/system/vendor/sony/bin/hagodaemon\0OneTrackPlayerService\0SoundServiceFw\0").is_none());
-        assert!(read(STATUS,FX,b"Name: SoundServiceFw\nPid: 795\nTgid: 517\n",CMD).is_none());
-        assert!(read(b"closed\n",FX,TASK,CMD).is_none());
-        assert!(read(STATUS,b"channels: 2\nformat: S32_LE\nrate: 192000x\n",TASK,CMD).is_none());
-        assert!(read(STATUS,b"channels: 2\nformat: S32_LE\nrate: 192000\nrate: 48000\n",TASK,CMD).is_none());
+    fn parse_hardware_format_only() {
+        let p=parse(STATUS, PARAMS).unwrap();
+        assert_eq!((p.rate,p.bits),(48000,16));
+        assert!(parse(b"closed\n",FX).is_none());
+        assert!(parse(STATUS,b"channels: 2\nformat: S32_LE\nrate: 192000x\n").is_none());
+        assert!(parse(STATUS,b"channels: 2\nformat: S32_LE\nrate: 192000\nrate: 48000\n").is_none());
+        assert!(parse(STATUS,b"channels: 1\nformat: S32_LE\nrate: 48000\n").is_none());
     }
 
     #[test]
     fn require_fresh_progress_in_the_same_stream() {
-        let mut p = parse(STATUS, PARAMS, TASK, CMD).unwrap();
+        let mut p = parse(STATUS, PARAMS).unwrap();
         let mut history = History::default();
         assert_eq!(history.observe(1000,Some(p)),None);
         assert_eq!(history.observe(2000,Some(p)),None);
@@ -180,14 +139,14 @@ mod tests {
         assert_eq!(history.observe(3000,Some(p)),Some((48000,16)));
         p.pointer+=48000;p.trigger+=1;
         assert_eq!(history.observe(4000,Some(p)),None);
-        p.pointer+=48000;p.group+=1;
+        p.pointer+=48000;p.tid+=1;
         assert_eq!(history.observe(5000,Some(p)),None);
         assert_eq!(history.observe(5100,None),None);
         p.pointer+=48000;
         assert_eq!(history.observe(6000,Some(p)),None);
         p.pointer+=48000;
         assert_eq!(history.observe(10000,Some(p)),None);
-        let mut high = parse(STATUS, FX, TASK, CMD).unwrap();
+        let mut high = parse(STATUS, FX).unwrap();
         assert_eq!(history.observe(11000,Some(high)),None);
         high.pointer+=192000;
         assert_eq!(history.observe(12000,Some(high)),Some((192000,32)));

@@ -4,7 +4,7 @@
 
 用户反馈 3.5 mm、4.4 mm 平衡和热点加蓝牙耳机都在息屏后出现在线歌曲卡顿，完整缓存正常。2026 年 12 月 12 日的空闲采样记录了背光熄灭、CPU1 下线和 ADB 断开。先前的 Sony 播放和 Remix 缓存播放样本在息屏时也都曾只有 CPU0 在线。这些样本没有同时记录在线断流，无法据此判定根因。
 
-本轮修改共用的系统电源调度和流式读取。网易云在线解码仍用 cloud-player 的 minimp3 和 dr_flac。有线输出用 ALSA 硬件 PCM 与 S-Master 的 smaster-se、smaster-btl。蓝牙联网播放使用共享无线控制器的 PAN + A2DP 路径。Sony 原厂蓝牙发送服务独占控制器，仍用于缓存歌曲。本轮没有将在线流交给 Sony SoundService 解码。
+电源调度由不同解码路径共用。网易云通过 `cloud-player` 播放。普通 Rust 构建的有线路径等文件完整后使用已校验的固件解码库，软件流式路径使用 minimp3 和 dr_flac。具体条件见 [PCM 播放路径](PCM_OUTPUT_PATH.md)。有线输出用 ALSA 硬件 PCM 与 S-Master 的 smaster-se、smaster-btl。蓝牙联网播放使用共享无线控制器的 PAN + A2DP 路径。Sony 原厂蓝牙发送服务独占控制器，仍用于缓存歌曲。
 
 ## 已缓存歌曲的有线输出
 

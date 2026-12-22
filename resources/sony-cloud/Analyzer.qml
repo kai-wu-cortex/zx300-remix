@@ -28,7 +28,6 @@ Rectangle {
  property bool probing:false
  // Keep proof separate from the meter. It expires even if polling stops.
  property var verifiedOutput:null
- readonly property string confirmedHint:verifiedOutput&&verifiedOutput.match===true&&host&&typeof host.hxLabel==="function"?host.hxLabel(verifiedOutput.hint):""
  property var outputRequest:null
  property string outputSeries:""
  property real previousElapsed:-1
@@ -165,44 +164,20 @@ Rectangle {
   return typeof rate==="number"&&rate>=8000&&rate<=384000?Number((rate/1000).toFixed(3))+" kHz":"";
  }
  function leadText(d){
-  if(onlineClock){
-   var prefix=host.player.received,total=host.player.total;
-   if(!(typeof prefix==="number"&&typeof total==="number"&&prefix>=0&&prefix<=total&&total>0&&total<=536870912))return "连续前缀  —";
-   if(onlineClock.completeFile&&prefix===total)return "完整文件  "+(total/1048576).toFixed(2)+" MiB";
-   return "连续前缀  "+(prefix/1048576).toFixed(2)+" / "+(total/1048576).toFixed(2)+" MiB";
-  }
   if(d.offline===true)return "本地缓存";
   var b=d.leadBytes;
   if(typeof b!=="number"||!(b>=0&&b<=536870912))return "连续分片  —";
   return "连续分片  "+(b>=1048576?(b/1048576).toFixed(2)+" MiB":b>=1024?(b/1024).toFixed(1)+" KiB":b+" B");
  }
- readonly property var onlineClock:!sony&&host&&host.catalogObservation?host.catalogObservation:null
- readonly property bool onlineMoving:!!onlineClock&&onlineClock.matched===true&&onlineClock.moving===true
- readonly property bool onlineVerified:onlineMoving&&onlineClock.confirmed===true&&onlineClock.sharedPcm!==true
- readonly property bool sharedOutput:onlineMoving&&onlineClock.sharedPcm===true&&onlineClock.confirmed!==true
- // A recent Sony menu reading is not proof of processing on this track.
- readonly property string onlineSetting:{
-  var bridge=onlineVerified&&host?host["shellAnalyzer"]:null;
-  return bridge&&bridge.nativeApp===host&&typeof bridge.recentSetting==="function"?bridge.recentSetting(Date.now()):"";
- }
- readonly property string effectStatus:sony
-  ?(sony.lastSetting?"上次设置  "+sony.lastSetting:"DSEE  ·  状态未知")
-  :(live&&(sample.decoder==="sony-library"||sample.decoder==="software")?"DSEE  ·  未接入":"DSEE  ·  未确认")
+ readonly property string effectStatus:live&&(sample.decoder==="sony-library"||sample.decoder==="software")?"DSEE  ·  未接入":"DSEE  ·  未确认"
  readonly property string outputJack:verifiedOutput?(verifiedOutput.jack===35?"3.5 mm":verifiedOutput.jack===44?"4.4 mm":""):""
  function details(i){
   var d=sample;
-  if(onlineClock){
-   if(i===0)return [host.dispatchedCatalog.name==="track.flac"?"FLAC":"MP3",onlineClock.completeFile?"完整文件":"在线分片"];
-   if(i===1&&sharedOutput)return ["解码待核实","共享进程读取"];
-   if(i===1)return onlineVerified?["Sony 原厂播放","已核对读取"]:["待核实",onlineClock.moving?"进度前进":"等待时钟"];
-   if(i===2)return onlineVerified||sharedOutput?["SoundService",sampleRate(onlineClock.rate)]:["未核实",""];
-   return [host.dispatchedCatalog.output==="balanced"?"4.4 mm":"3.5 mm",onlineSetting?"DSEE · 效果未核实":"DSEE · 未确认"];
-  }
   if(sony){
    if(i===0)return [d.title||"SONY MUSIC",d.hires?"Hi-Res":""];
    if(i===1)return verifiedOutput?["S"+verifiedOutput.bits+"_LE",String(verifiedOutput.rate/1000)+" kHz"]:["--",""];
-   if(i===2)return [verifiedOutput&&verifiedOutput.match===true?"原厂共享进程":"未核实",verifiedOutput&&verifiedOutput.match===true?"已核对缓存读取":""];
-   if(verifiedOutput&&!d.output)return ["SoundService","PCM4"];
+   if(i===2)return ["SONY PLAYER",d.mono?"12 BAND":""];
+   if(verifiedOutput&&!d.output)return ["ALSA","PCM4"];
    return d.output?route():["SONY",""];
   }
   if(i===0)return [d.format||"--",(d.bits?d.bits+" bit / ":"")+sampleRate(d.rate)];
@@ -416,8 +391,6 @@ Rectangle {
  Text {objectName:"AnalyzerStatusHint";x:22;y:753;width:436;height:34;horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter
   text:instrument.hold?"已手动冻结读数 · 点击 HOLD 恢复":!instrument.live&&instrument.sampleReason?instrument.idleHint+(instrument.compact?" · "+instrument.memoryHint:""):
        instrument.compact?instrument.memoryHint:instrument.sony?(instrument.sample.hint||"Sony 原生频谱 · 未提供双声道 PCM"):
-       instrument.tab===2&&instrument.onlineClock?(instrument.onlineVerified?"已核对原厂读取、播放进度与输出":
-        instrument.sharedOutput?"已核对 PCM4 输出，解码线程待核实":"正在核对原厂读取与输出"):
        !instrument.live?instrument.idleHint:instrument.tab===0?"400 ms   /   BPM、调性为估算":instrument.tab===1?"L + R    /    R − L":"缓冲为估算 · CPU 为整机占用"
   color:"#aaa";font.family:instrument.face;font.pixelSize:15;elide:Text.ElideRight}
  Component {
@@ -702,10 +675,6 @@ Rectangle {
    }
    Item {
     visible:!!instrument.sony;y:300;width:436;height:84
-    Text {anchors.horizontalCenter:parent.horizontalCenter;width:252;horizontalAlignment:Text.AlignHCenter
-     text:instrument.effectStatus
-     textFormat:Text.PlainText;elide:Text.ElideRight;font.family:instrument.face;font.pixelSize:17;color:"#c6c6c6"}
-    Text {anchors.horizontalCenter:parent.horizontalCenter;y:26;font.family:instrument.face;font.pixelSize:17;color:instrument.accent;text:instrument.confirmedHint}
     Rectangle {width:436;height:6;y:58;color:"#393939"}
     Rectangle {y:58;height:6;color:instrument.accent;width:instrument.sample.duration?436*instrument.sample.elapsed/instrument.sample.duration:0
      Behavior on width {enabled:!instrument.hold&&!instrument.compact;NumberAnimation {duration:132}}}
@@ -713,11 +682,8 @@ Rectangle {
     Text {text:parent.clock(instrument.sample.elapsed);font.family:instrument.mono;font.pixelSize:22;color:instrument.ink}
     Text {anchors.right:parent.right;text:parent.clock(instrument.sample.duration);font.family:instrument.mono;font.pixelSize:22;color:instrument.ink}
    }
-   Text {id:prefixLabel;visible:!instrument.sony;y:290;width:436;horizontalAlignment:Text.AlignRight
+   Text {visible:!instrument.sony;y:290;width:436;horizontalAlignment:Text.AlignRight
     text:instrument.leadText(instrument.sample);font.family:instrument.mono;font.pixelSize:17;color:instrument.accent}
-   Text {visible:!!instrument.onlineSetting;y:290;width:Math.max(0,424-prefixLabel.paintedWidth)
-    text:"上次设置  "+instrument.onlineSetting;textFormat:Text.PlainText;elide:Text.ElideRight
-    font.family:instrument.face;font.pixelSize:16;color:"#ccc"}
    Item {
     visible:!instrument.sony&&typeof instrument.sample.buffer==="number";y:315;width:436;height:80;clip:true
     Canvas {

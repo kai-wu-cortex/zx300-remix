@@ -112,19 +112,14 @@ Rectangle {
  property string requestedOutput:""
  property string outputToast:""
  readonly property bool stockDirect:sessionData.stockDirect===true
- readonly property bool sonyManaged:!stockDirect&&typeof sessionData.sonyWired==="boolean"
- readonly property bool wiredSelected:sessionData.sonyWired===true&&(sessionData.audioOutput==="wired"||sessionData.audioOutput==="balanced")
- readonly property bool sonyWired:sonyManaged&&wiredSelected
+ readonly property bool wiredSelected:sessionData.audioOutput==="wired"||sessionData.audioOutput==="balanced"
  readonly property bool directWired:stockDirect&&wiredSelected
  // Only the current decoder's first PCM event is evidence. The quality
  // preference, file extension and an open ALSA device are insufficient.
- // Closing freezes the last transport snapshot. The handoff still needs the
- // child's ticket until the service confirms release and consumes it once.
- readonly property bool stockFrame:directWired&&sessionData.active===true&&!!song.id&&
+ readonly property bool stockDecoding:directWired&&!closing&&sessionData.active===true&&!!song.id&&
    player.running===true&&!player.paused&&!player.waiting&&!player.ended&&
    !requestedOutput&&!sessionData.outputSwitching&&!sessionData.downloadRecovering&&
    (sessionData.stockDecoded==="mp3"||sessionData.stockDecoded==="flac")
- readonly property bool stockDecoding:stockFrame&&!closing
  // Only the rate reported with a successful decoded block is authoritative.
  // Preserve e.g. 11.025 kHz without rounding, and never infer it from a tier.
  readonly property string stockRateText:{
@@ -138,7 +133,7 @@ Rectangle {
     "自带解码 · "+sessionData.stockDecoded.toUpperCase()+(stockRateText?" · "+stockRateText:"")+
     (sessionData.pcm4Open===true?" · PCM4 已打开":""):
     "正在确认原厂解码…"
- property var outputOptions:[{mode:"wired",name:"3.5 mm 有线",hint:stockDirect?"固件解码 · 整首就绪后播放":sonyManaged?"整首缓存 · 返回 Sony 播放":"连接耳机即可播放"},{mode:"balanced",name:"4.4 mm 平衡",hint:stockDirect?"固件解码 · 整首就绪后播放":sonyManaged?"整首缓存 · 返回 Sony 播放":"独立音量 · 支持在线播放"},{mode:"bluetooth",name:"Sony 蓝牙耳机",hint:"原厂配对 · 仅播放缓存"}].concat(sessionData.panAudioAvailable?[{mode:"pan-bluetooth",name:"热点 + 蓝牙耳机",hint:"实验 · 支持在线播放"}]:[])
+ property var outputOptions:[{mode:"wired",name:"3.5 mm 有线",hint:stockDirect?"固件解码 · 整首就绪后播放":"连接耳机即可播放"},{mode:"balanced",name:"4.4 mm 平衡",hint:stockDirect?"固件解码 · 整首就绪后播放":"独立音量 · 支持在线播放"},{mode:"bluetooth",name:"Sony 蓝牙耳机",hint:"原厂配对 · 仅播放缓存"}].concat(sessionData.panAudioAvailable?[{mode:"pan-bluetooth",name:"热点 + 蓝牙耳机",hint:"实验 · 支持在线播放"}]:[])
  function outputMode(mode){return mode==="bluetooth"?"sony-bluetooth":mode;}
  property string requestedQuality: ""
  function showToast(text){outputToast=text;outputToastTimer.restart();}
@@ -174,7 +169,7 @@ Rectangle {
   requestedQuality=id;action("quality",id);
  }
  function validDsp(value){return typeof value==="number"&&value>=0&&value<=7&&Math.floor(value)===value;}
- readonly property bool dspAvailable:!sonyManaged&&validDsp(sessionData.dspRequested)
+ readonly property bool dspAvailable:validDsp(sessionData.dspRequested)
  readonly property int dspRequested:dspAvailable?sessionData.dspRequested:0
  readonly property int dspActive:dspAvailable&&validDsp(sessionData.dspActive)?sessionData.dspActive:0
  readonly property bool dspPersistent:dspAvailable&&sessionData.dspPersistent===true
@@ -183,8 +178,7 @@ Rectangle {
  readonly property bool dspPlaying:sessionData.active===true&&player.running===true&&
   !closing&&!player.paused&&!player.ended&&!player.waiting&&!player.buffering&&
   !requestedOutput&&!sessionData.outputSwitching&&!sessionData.downloadRecovering
- readonly property bool dspWired:sessionData.audioOutput==="wired"||sessionData.audioOutput==="balanced"
- readonly property int dspLive:dspPlaying&&dspWired&&sessionData.pcm4Open===true&&
+ readonly property int dspLive:dspPlaying&&wiredSelected&&sessionData.pcm4Open===true&&
   (!stockDirect||stockDecoding)&&(sessionData.sourceRate===44100||sessionData.sourceRate===48000)&&
   sessionData.sourceChannels===2?(dspActive&dspLaunched):0
  readonly property string hxHint:(dspActive&1)?hxLabel(sessionData.hxMode):""
@@ -464,7 +458,6 @@ Rectangle {
  Timer {interval:700;running:app.visible&&imageRetryQueue.length>0;repeat:true;onTriggered:retryArtwork()}
  function artDecodeError(){queueArtRetry(song.id);}
  function showVolume(v){
-  if(sonyWired){showToast("请在 Sony 播放器中确认音量");return;}
   popupVolume=v;volumeVisible=true;volumeHide.restart();
  }
  Timer {id:volumeHide;interval:1600;onTriggered:app.volumeVisible=false}
@@ -598,11 +591,6 @@ Rectangle {
  }
  function bufferingText(){
   if(!fillingAudio)return "";
-  if(sonyWired){
-   if(!player.total)return "正在为 Sony 准备整首歌曲…";
-   if(player.received>=player.total)return "正在保存到 MUSIC…";
-   return "缓存整首 · "+Math.floor(100*(player.received||0)/player.total)+"%"+(bufferKiB>=0?" · "+bufferKiB+" KiB/s":"");
-  }
   if(!player.total)return "正在连接音源…";
   var received=Math.max(0,Math.min(player.total,player.received||0));
   if(received===player.total)return "正在校验音频…";
@@ -735,7 +723,7 @@ Rectangle {
  function submitSearch(){finishComposition();keyboard=false;listing="search";rows=[];action("search",searchText.text);}
  function createRequest(){return new XMLHttpRequest();}
  function request(method,route,body,callback) {
-  var r=createRequest(),done=false,entry={until:Date.now()+(route.indexOf("analysis")===0||route==="sony-clock"||route==="sony-control-check"||route==="sony-step"?850:(route==="status"||route.indexOf("status/")===0||route.indexOf("pulse/")===0)?3000:12000)};
+  var r=createRequest(),done=false,entry={until:Date.now()+(route.indexOf("analysis")===0?850:(route==="status"||route.indexOf("status/")===0||route.indexOf("pulse/")===0)?3000:12000)};
   function finish(code,text){
    if(done)return;
    done=true;r.onreadystatechange=null;
@@ -836,50 +824,17 @@ Rectangle {
   onTriggered:{var f=retry;retry=null;if(app.closing&&f)f();}
  }
  MouseArea {anchors.fill:parent;z:999;visible:app.closing;enabled:visible}
- function closeApp(forSony,confirmedFile,afterRelease){
+ function closeApp(){
   if(closing)return;
-  releaseError="";closing=true;resetPoll();
+  closing=true;resetPoll();
   forgetTarget=null;cancelRestore();firstStatus=false;accountAfterConnect=false;cachePrompt=null;exitCacheSelection();closeAnalyzer();clearCacheConfirm=false;coverMode=false;loginPolling=false;keyboard=false;
   // Keep the Sony controls covered until the service confirms audio release.
   function finish(ok){
-   if(afterRelease){
-    // Keep Sony covered until the unique, unchanged row is rechecked.
-    function complete(allowed){
-     try{afterRelease(allowed);}
-     finally{
-      closing=false;sonyHandoff=null;
-      if(ok){
-       visible=false;
-       var bridge=app["shellAnalyzer"];
-       if((releaseError||!allowed)&&bridge&&typeof bridge.notifyReleaseFailure==="function")
-        bridge.notifyReleaseFailure(releaseError||"已取消 Sony 播放，请确认耳机和曲目");
-      }
-     }
-    }
-    if(!ok||!visible||confirmedFile!==sonyHandoff){complete(false);return;}
-    request("POST","sony-release/"+confirmedFile.ticket,{},function(code){
-     complete(code===202&&visible&&closing&&confirmedFile===sonyHandoff);
-    });
-    return;
-   }
    closing=false;
-   if(ok){
-    visible=false;
-    var guide=app["shellAnalyzer"];
-    if(forSony===true&&confirmedFile&&confirmedFile.name&&guide&&typeof guide.guideSonyFile==="function")
-     guide.guideSonyFile(confirmedFile.name);
-   }
+   if(ok)visible=false;
    else if(visible)notice="未确认播放已停止，请重试退出";
   }
   var body={command:"close"};
-  if(forSony===true){
-   // Automatic wired handoff is allowed while the player overlay is in a
-   // transition, so sonyTarget (which is page/visibility scoped) may be empty.
-   // The direct token's ID is the authoritative current track and is already
-   // checked by requestSonyFile()/SonyStartSong.
-   body.sonyId=(confirmedFile&&confirmedFile.direct)?confirmedFile.id:sonyTarget;
-   if(confirmedFile&&confirmedFile.ticket)body.sonyTicket=confirmedFile.ticket;
-  }
   var attempts=0;
   function verifyRelease(){
    request("GET","status",null,function(status,text){
@@ -889,7 +844,7 @@ Rectangle {
      if(state.active===false&&state.releasePending===true&&++attempts<15){
       releaseCheck.retry=verifyRelease;releaseCheck.restart();return;
      }
-     ok=audioReleased(state)&&(forSony!==true||state.pcm4Open===false);
+     ok=audioReleased(state);
     }catch(e){}}
     finish(ok);
    });
@@ -900,14 +855,6 @@ Rectangle {
   });
  }
  function action(cmd,arg,extra){
-  if(cmd==="play-mode"&&boundCatalogControls)boundCatalogControls.clearStep();
-  if((dispatchedCatalog||sonyCatalogFile||sessionData.sonyTransport||sessionData.sonyDraining)&&
-     (cmd==="toggle"||cmd==="seek"||cmd==="previous"||cmd==="next")){
-   var driver=boundCatalogControls;
-   if(!driver||!driver.submit(cmd,extra&&extra.value))showToast("正在核对 Sony 播放状态");
-   return;
-  }
-  if(cmd==="seek"&&sonyWired){showToast("请在 Sony 播放页拖动进度");return;}
   if(["connect","disconnect","forget-phone","scan","select-phone","scan-headphones","select-headphone","audio-output","cancel"].indexOf(cmd)>=0)cancelRestore();
   if(cmd==="logout"||cmd==="login"||cmd==="verify")accountAfterConnect=false;
   if(cmd==="audio-output"||cmd==="scan-headphones"||cmd==="select-headphone"){accountAfterConnect=false;networkReturnPending=false;}
@@ -963,7 +910,6 @@ Rectangle {
   if(mediaPage)transition.stop();else transition.restart();
  }
  function back(){
-  if(sonyHandoff){sonyHandoff=null;return;}
   navigateBack();
  }
  function navigateBack(){if(forgetTarget){forgetTarget=null;return;}if(waveWide){waveView.item.wide=false;return;}if(cachePrompt){cachePrompt=null;return;}if(selectingCache){exitCacheSelection();return;}if(analysisOpen){analyzerLoader.item.closeView();return;}if(outputMenu){outputMenu=false;return;}if(playerMenu){playerMenu=false;return;}if(clearCacheConfirm){clearCacheConfirm=false;return;}if(coverMode){coverMode=false;return;}keyboard=false;modal=false;loginPolling=false;if(history.length){var h=history.slice(),last=h.pop();history=h;waveStartIndex=last.waveIndex||0;page=last.page;pageTitle=last.title;rows=last.rows;listing=last.listing;offset=last.offset;total=last.total;playlistId=last.playlistId;if(cachedList&&last.scroll)results.contentY=results.originY+last.scroll;}else{page="home";pageTitle="网易云音乐";}motion=-1;transition.restart();}
@@ -1097,8 +1043,7 @@ Rectangle {
    dspWaiting=-1;dspTimeout.stop();
    showToast(s.dspPersistent===true?"已保存 · 下次播放生效":"下次播放生效");
   }
-  if(s.sonyWired===true&&s.stockDirect!==true)volumeVisible=false;
-  else if(!sonyWired&&volumeSeen>=0&&vr!==volumeSeen&&s.active)showVolume(s.player.volume);
+  if(volumeSeen>=0&&vr!==volumeSeen&&s.active)showVolume(s.player.volume);
   var refreshAfterBatch=cachedList&&batchRunning&&(!s.batch||!s.batch.running);
   if(refreshAfterBatch)cacheFetchPending=true;
   var first=firstStatus;firstStatus=false;
@@ -1124,14 +1069,6 @@ Rectangle {
   var message=s.message&&s.message!=="正在连接音源…"&&s.message!=="正在缓冲"?s.message:"";
   if(message===scopedReceipt&&(discovery||!phonePanel||first||(s.revision===seen&&notice!==scopedReceipt)))message="";
   if(message)notice=message;else if(notice===backendNotice)notice="";backendNotice=message;
-  observeCatalog(s);
-  // A complete wired stock-direct session has priority over the optional
-  // catalog-lab handoff.  The catalog status can remain ready for a previous
-  // stream and must never suppress the normal Sony folder navigator.
-  if(stockDirect&&directWired&&directTicket>0&&sessionData.active===true&&
-     sessionData.pcm4Open===true&&player&&player.running&&!player.waiting&&!player.paused)
-   offerSony();
-  else if(!offerCatalog())offerSony();
   syncLyrics();
   updateActiveLyric();
   // Handoffs can finish without a new revision (including an already selected
@@ -1940,8 +1877,8 @@ Rectangle {
     Flickable {contentHeight:lab.height+20;clip:true;boundsBehavior:Flickable.StopAtBounds
      Column {id:lab;width:432;spacing:16
       Text {x:18;width:396;font.family:app.uiFont;font.pixelSize:app.sectionType;color:secondary;wrapMode:Text.Wrap
-       text:app.sonyManaged?"有线输出由 Sony 播放器处理":app.dspPersistent?"自动保存 · 下次播放生效":app.dspAvailable?"仅本次有效 · 下次播放生效":"当前播放服务不支持实验音效"}
-      Rectangle {visible:!app.sonyManaged;width:432;height:options.height;radius:app.groupRadius;color:menuSurface;border.width:1;border.color:menuEdge
+       text:app.dspPersistent?"自动保存 · 下次播放生效":app.dspAvailable?"仅本次有效 · 下次播放生效":"当前播放服务不支持实验音效"}
+      Rectangle {width:432;height:options.height;radius:app.groupRadius;color:menuSurface;border.width:1;border.color:menuEdge
        Column {id:options;width:432
         Repeater {model:[
          {bit:1,label:"HX 自动推荐",note:"按音色推荐预设，交接时可选自动切换"},
@@ -1965,9 +1902,9 @@ Rectangle {
        }
       }
       Text {x:18;width:396;font.family:app.uiFont;font.pixelSize:21;color:accent;wrapMode:Text.Wrap
-       text:app.sonyManaged?"请在 Sony 声音设置中查看 DSEE HX":app.dspActive?[(app.dspActive&1)?app.hxHint||"正在分析音色":"",(app.dspActive&2)?"高频重建已启用":"",(app.dspActive&4)?"慢滚降已启用":""].filter(function(v){return v.length>0}).join("  /  "):"当前未处理"}
+       text:app.dspActive?[(app.dspActive&1)?app.hxHint||"正在分析音色":"",(app.dspActive&2)?"高频重建已启用":"",(app.dspActive&4)?"慢滚降已启用":""].filter(function(v){return v.length>0}).join("  /  "):"当前未处理"}
       Text {x:18;width:396;font.family:app.uiFont;font.pixelSize:19;color:secondary;wrapMode:Text.Wrap;lineHeight:1.24
-       text:app.sonyManaged?"原厂播放不叠加 Remix 的高频重建和 Z1 慢滚降。蓝牙保持原有播放方式。":"适用 3.5 和 4.4 mm 有线输出，限 44.1 或 48 kHz 立体声。蓝牙和高采样率歌曲保持原样。\n\nRemix 自研实验功能。高频估算可能增加杂音。不会更改 Sony 设置或缓存文件。"}
+       text:"适用 3.5 和 4.4 mm 有线输出，限 44.1 或 48 kHz 立体声。蓝牙和高采样率歌曲保持原样。\n\nRemix 自研实验功能。高频估算可能增加杂音。不会更改 Sony 设置或缓存文件。"}
      }
     }
    }
@@ -1977,7 +1914,7 @@ Rectangle {
     Rectangle {width:432;height:80;radius:app.groupRadius;color:labHit.pressed?menuPressed:menuSurface;border.width:1;border.color:menuEdge
      Loader {x:18;y:26;width:28;height:28;sourceComponent:glyph;property string symbol:"analysis";property color ink:accent}
      Text {x:64;y:9;font.family:app.uiFont;font.pixelSize:app.rowType;color:primary;text:"声音实验室"}
-     Text {x:64;y:43;width:310;font.family:app.uiFont;font.pixelSize:17;color:secondary;elide:Text.ElideRight;text:app.sonyManaged?"Sony 声音设置 · DSEE HX":app.hxHint||"HX 推荐 · 高频重建 · 慢滚降"}
+     Text {x:64;y:43;width:310;font.family:app.uiFont;font.pixelSize:17;color:secondary;elide:Text.ElideRight;text:app.hxHint||"HX 推荐 · 高频重建 · 慢滚降"}
      Loader {x:394;y:31;width:18;height:18;sourceComponent:glyph;property string symbol:"chevron";property color ink:secondary}
      MouseArea {id:labHit;objectName:"CloudSetting_dsp";anchors.fill:parent;onClicked:app.openSetting("dsp")}
     }
@@ -1997,7 +1934,7 @@ Rectangle {
      }
     }
     Text {objectName:"CloudActualQuality";x:18;width:396;font.family:app.uiFont;font.pixelSize:20;color:primary;wrapMode:Text.Wrap;text:sourceQualityText()}
-    Text {x:18;width:396;font.family:app.uiFont;font.pixelSize:app.detailType;color:secondary;wrapMode:Text.Wrap;lineHeight:1.26;text:"可用音质取决于歌曲和会员权限。"+(app.sonyManaged?"有线先完整缓存，随后在 Sony 选择文件播放。":"在线播放会提前加载下一首，缓存完成后可离线播放。")+"\n蓝牙输出会转为 48 kHz / 16 bit 再编码，多声道会混合为立体声。实际音质以播放页为准。"}
+    Text {x:18;width:396;font.family:app.uiFont;font.pixelSize:app.detailType;color:secondary;wrapMode:Text.Wrap;lineHeight:1.26;text:"可用音质取决于歌曲和会员权限。在线播放会提前加载下一首，缓存完成后可离线播放。\n蓝牙输出会转为 48 kHz / 16 bit 再编码，多声道会混合为立体声。实际音质以播放页为准。"}
    }
   }
   Flickable {objectName:"CloudAudioPage";visible:page==="audio-output";anchors.fill:parent;contentHeight:audioColumn.height+24;clip:true;boundsBehavior:Flickable.StopAtBounds
@@ -2039,7 +1976,6 @@ Rectangle {
     text:sessionData.audioOutput==="sony-bluetooth"?"切换后热点会断开。请在 Sony 设置中连接耳机，然后播放已缓存的歌曲。":
          sessionData.audioOutput==="pan-bluetooth"?"请保持手机蓝牙共享开启。搜索耳机时热点会暂时断开。实验模式使用 SBC，需要单独选择耳机。":
          app.directWired?"网易云直接调用固件中的 MP3 和 FLAC 解码库。暂停、切歌和音量都在这里控制。":
-         app.sonyWired?"有线播放先缓存整首歌曲，返回 Sony 后从文件夹点选歌曲。":
          "切换输出时保留歌曲进度与暂停状态。"+(sessionData.panAudioAvailable?"边联网边使用蓝牙耳机，请选择实验模式。":"")}
 
   }
@@ -2159,7 +2095,7 @@ Rectangle {
    elide:Text.ElideRight;maximumLineCount:1;verticalAlignment:Text.AlignVCenter
   }
   Rectangle {id:playerMore;x:394;y:452;width:50;height:50;radius:25;color:menuSurface
-   Loader {anchors.centerIn:parent;width:26;height:26;sourceComponent:glyph;property string symbol:page==="lyrics"?((app.boundCatalogControls?app.boundCatalogControls.playing:player.running&&!player.paused)?"pause":"play"):"more"}
+   Loader {anchors.centerIn:parent;width:26;height:26;sourceComponent:glyph;property string symbol:page==="lyrics"?((player.running&&!player.paused)?"pause":"play"):"more"}
    MouseArea {objectName:"CloudPlayerMore";anchors.fill:parent;onClicked:{if(page==="lyrics")action("toggle");else playerMenu=true;}}
   }
   }
@@ -2207,7 +2143,7 @@ Rectangle {
           if(applied)return index===0?(app.hxHint||"HX 分析中"):name;
           if(!app.dspPlaying)return name;
           var shortName=index===0?"HX":index===1?"高频":"Z1";
-          if(!app.dspWired)return shortName+" · 不适用";
+          if(!app.wiredSelected)return shortName+" · 不适用";
           if(!(app.dspLaunched&bit))return shortName+" · 待生效";
           if(!app.sessionData.pcm4Open||!app.sessionData.sourceRate)return name;
           return shortName+" · 不适用";
@@ -2577,289 +2513,9 @@ Rectangle {
   }catch(e){notice="缓存列表读取失败，请重试";}
  }
  property bool playerMenu:false
- property var sonyHandoff:null
- // A service with no staged producer never publishes sonyCatalog. Keep
- // RX2 (which shuts down the producer) out of this transaction.
- property var sonyCatalogFile:null
- property var dispatchedCatalog:null
- readonly property var boundCatalogControls:{
-  var b=app["shellAnalyzer"],d=b&&b.catalogControl;
-  return dispatchedCatalog&&d&&d.bound&&d.selection===dispatchedCatalog?d:null;
- }
- readonly property bool transportPlaying:boundCatalogControls?boundCatalogControls.playing:!!((player.running||player.waiting)&&!player.paused)
- onDispatchedCatalogChanged:{
-  timelineSample=null;
-  var b=app["shellAnalyzer"];
-  if(b&&typeof b.retireCatalogControls==="function")b.retireCatalogControls();
- }
- property var liveClock:null
- property int clockSerial:0
- readonly property var catalogObservation:visible&&!closing&&dispatchedCatalog&&liveClock&&
-  sessionData.active===true&&sessionData.sonyTransport===liveClock&&song.id===dispatchedCatalog.id&&
-  catalogJack(dispatchedCatalog,liveClock)&&
-  sessionData.audioOutput===dispatchedCatalog.output&&wiredSelected&&!sessionData.outputSwitching&&
-  !sessionData.pcm4Open&&player.running===false?liveClock:null
- // Display only. Retain the last accepted time during the next HTTP round
- // trip. Controls and decoder attribution always require catalogObservation.
- property var timelineSample:null
- Timer {id:timelineExpiry;interval:750;onTriggered:app.timelineSample=null}
- readonly property var catalogTimeline:{
-  var f=dispatchedCatalog,v=sessionData.sonyTransport;
-  if(!timelineSample||!visible||closing||!catalogIdentity(f,v)||!v.matched||!catalogJack(f,v)||
-     sessionData.active!==true||song.id!==f.id||sessionData.audioOutput!==f.output||
-     !wiredSelected||sessionData.outputSwitching||sessionData.pcm4Open||player.running!==false)return null;
-  return timelineSample;
- }
- readonly property real playbackDuration:catalogTimeline?dispatchedCatalog.durationMs:(song.duration||0)
- readonly property real currentPosition:catalogTimeline?catalogTimeline.position:(player.elapsed||0)
- function rememberTimeline(v){
-  if(v.matched===true&&typeof v.position==="number"&&v.position>=0&&v.position<=v.durationMs){
-   timelineSample=v;timelineExpiry.restart();
-  }else timelineSample=null;
- }
- Timer {id:clockExpiry;interval:800;onTriggered:app.liveClock=null}
- function catalogJack(f,v){
-  var jack=f.output==="wired"?35:f.output==="balanced"?44:0;
-  return jack&&v.wiredJack===jack?jack:0;
- }
- function catalogSample(b,f,v,includeEnd){
-  if(!b||b.stopped||typeof b.playbackSample!=="function"||!catalogIdentity(f,v)||
-     f!==dispatchedCatalog||sessionData.sonyTransport!==v)return null;
-  var jack=catalogJack(f,v);
-  if(!jack)return null;
-  var a=b.playbackSample(includeEnd,jack);
-  return a&&([0,1,2].indexOf(a.output)>=0||a.output===jack)?a:null;
- }
- function observeCatalog(s){
-  var v=s.sonyTransport,f=dispatchedCatalog,b=app["shellAnalyzer"];
-  if(!f)return;
-  if(!catalogIdentity(f,v)||!catalogJack(f,v)||s.active!==true||!song||song.id!==f.id||
-     !wiredSelected||s.audioOutput!==f.output||s.outputSwitching||s.pcm4Open||player.running!==false||closing||!visible){
-   liveClock=null;dispatchedCatalog=null;clockExpiry.stop();return;
-  }
-  if(!b||b.stopped||typeof b.playbackSample!=="function"||typeof v.challenge!=="number"||
-     !(v.challenge>0&&v.challenge<=4294967295&&Math.floor(v.challenge)===v.challenge))return;
-  var a=catalogSample(b,f,v,true);
-  if(!a||!a.page||a.page.is_activated!==true||String(a.id)!==String(f.entry)||
-     a.track!==1||a.tracks!==1||a.duration!==f.durationMs||
-     typeof a.pos!=="number"||!(a.pos>=0&&a.pos<=a.duration&&Math.floor(a.pos)===a.pos)){
-   liveClock=null;timelineSample=null;return;
-  }
-  if(clockSerial===v.challenge)return;
-  clockSerial=v.challenge;
-  // A previous sample can still be confirmed when this reply is rejected.
-  // Do not present that sample until the same selection acknowledges it.
-  var measured=v.matched===true&&v.moving===true&&(v.confirmed===true||v.sharedPcm===true);
-  if(v.confirmed===true&&v.sharedPcm===true){liveClock=null;timelineSample=null;return;}
-  var sampledRoute=a.output,sampledPos=a.pos;
-  liveClock=measured?null:v;clockExpiry.restart();
-  request("POST","sony-clock",{ticket:f.ticket,challenge:v.challenge,entry:Number(a.id),track:a.track,
-   tracks:a.tracks,duration:a.duration,position:a.pos,route:a.output},function(code){
-    if(f!==dispatchedCatalog||clockSerial!==v.challenge||sessionData.sonyTransport!==v||!clockExpiry.running)return;
-    if(code!==202){liveClock=null;timelineSample=null;return;}
-    if(!measured){
-     rememberTimeline(v);
-     if(boundCatalogControls)boundCatalogControls.afterClock(v);
-     return;
-    }
-    var cur=catalogSample(b,f,v,false);
-    if(!cur||!cur.page||cur.page.is_activated!==true||String(cur.id)!==String(f.entry)||
-       cur.track!==1||cur.tracks!==1||cur.duration!==f.durationMs||cur.output!==sampledRoute||
-       typeof cur.pos!=="number"||!(cur.pos>=sampledPos&&cur.pos<cur.duration&&cur.pos-sampledPos<=1800)){
-     timelineSample=null;return;
-    }
-    liveClock=v;rememberTimeline(v);
-    // A correlated shared-process read can identify the output only.
-    if(v.confirmed!==true)return;
-    if(catalogObservation&&typeof b.bindCatalogControls==="function")b.bindCatalogControls(f,v);
-    if(catalogObservation&&!f.announced){
-     f.announced=true;showToast((v.completeFile?"Sony 文件播放已确认":"Sony 在线播放已确认")+" · "+(v.rate/1000)+" kHz");
-    }
-   });
- }
- property string catalogAttempt:""
- // The stock analyzer has a different owner. Only the NetEase player,
- // lyrics and its own analyzer may authorize a catalog selection.
- readonly property string catalogView:visible&&!closing&&mediaPage&&!analysisSony&&!playerMenu&&
-   !outputMenu&&!modal&&!keyboard&&!cachePrompt&&!clearCacheConfirm&&!coverMode&&
-   !requestedOutput&&!batchRunning?(analysisOpen?"analysis/":"")+page:""
- readonly property string catalogTarget:catalogView&&song.id?String(song.id):""
- property double catalogViewEpoch:0
- onCatalogViewChanged:catalogViewEpoch++
- function catalogIdentity(f,v){
-  return !!(f&&v&&v.id===f.id&&v.ticket===f.ticket&&v.entry===f.entry&&
-    v.revision===f.revision&&v.folder===f.folder&&v.name===f.name&&v.durationMs===f.durationMs);
- }
- function catalogCurrent(f){
-  var v=sessionData.sonyCatalog;
-  // The status poll can see a consumed grant before its POST callback.
-  // This does not authorize a click. The one-shot ACK is still mandatory.
-  var offered=catalogIdentity(f,v)&&v.ready===true&&v.released===true;
-  var consumed=!v&&f&&f.requested===true&&catalogIdentity(f,sessionData.sonyTransport);
-  return !!(f&&f===sonyCatalogFile&&(offered||consumed)&&catalogTarget&&f.id===catalogTarget&&
-   f.viewEpoch===catalogViewEpoch&&f.queueRevision===sessionData.queueRevision&&
-   sessionData.audioOutput===f.output&&sessionData.active===true&&sessionData.pcm4Open===false&&
-   player.running===false&&!player.paused&&wiredSelected&&!sessionData.outputSwitching&&
-   !sessionData.downloadRecovering&&!requestedOutput&&!pending&&!closing&&!analysisSony&&
-   !playerMenu&&!batchRunning&&!sonyHandoff);
- }
- function offerCatalog(){
-  var v=sessionData.sonyCatalog,b=app["shellAnalyzer"];
-  if(sonyCatalogFile)return true;
-  if(!v||v.ready!==true)return false;
-  if(!b||typeof b.beginCatalog!=="function"||!catalogTarget||v.id!==catalogTarget||
-     typeof v.revision!=="number"||v.revision<1||v.revision>4294967295||Math.floor(v.revision)!==v.revision||
-     typeof v.ticket!=="number"||!(v.ticket>0&&v.ticket<=4294967295&&Math.floor(v.ticket)===v.ticket))return true;
-  var key=String(v.ticket)+"/"+v.folder;
-  if(catalogAttempt===key)return true;
-  var f={stream:true,id:v.id,ticket:v.ticket,entry:v.entry,revision:v.revision,folder:v.folder,
-         viewEpoch:catalogViewEpoch,queueRevision:sessionData.queueRevision,
-         name:v.name,durationMs:v.durationMs,output:sessionData.audioOutput};
-  sonyCatalogFile=f;
-  if(!catalogCurrent(f)){sonyCatalogFile=null;return true;}
-  catalogAttempt=key;
-  if(!b.beginCatalog(f)){sonySelectionFailed("未能定位 Sony 在线曲目");return true;}
-  locatingSong=true;return true;
- }
- function confirmCatalog(f,done){
-  if(!catalogCurrent(f)||f.requested){done(false);return;}
-  f.requested=true;
-  // No client-supplied paths. Only the host may authorize its pinned
-  // download and must recheck its catalog entry before consuming a ticket.
-  var began=Date.now();
-  request("POST","sony-catalog/"+f.ticket,{entry:f.entry,revision:f.revision},function(code,text){
-   var v=null;
-   if(code===202&&typeof text==="string"&&text.length<=192)try{v=JSON.parse(text);}catch(e){}
-   // Subtract the entire round trip. A reply issued at the very end of
-   // the lease can be stale even inside the picker's 1.5 second timeout.
-   var remaining=v&&v.remainingMs,age=Date.now()-began;
-   done(!!(catalogCurrent(f)&&v&&v.ticket===f.ticket&&v.entry===f.entry&&v.revision===f.revision&&v.armed===true&&
-    typeof remaining==="number"&&remaining>0&&remaining<=5000&&Math.floor(remaining)===remaining&&age>=0&&age<remaining));
-  });
- }
- function catalogDispatched(f){
-  if(!f||f!==sonyCatalogFile)return;
-  dispatchedCatalog=f;clockSerial=0;liveClock=null;
-  sonyCatalogFile=null;locatingSong=false;
-  // A click is not evidence of a decoder or effect.
-  showToast("已提交 Sony，等待播放确认");
- }
- readonly property real directTicket:stockFrame&&sessionData.pcm4Open===true&&
-   typeof sessionData.sonyDirectTicket==="number"&&sessionData.sonyDirectTicket>0&&
-   sessionData.sonyDirectTicket<=4294967295&&Math.floor(sessionData.sonyDirectTicket)===sessionData.sonyDirectTicket?
-   sessionData.sonyDirectTicket:0
- onDirectTicketChanged:{
-  // Keep the immutable direct token while closeApp() is releasing PCM4. The
-  // service clears its live ticket before the release callback, but the token
-  // still authorizes the one pending Sony row selection.
-  if(!closing&&sonyHandoff&&sonyHandoff.direct&&sonyHandoff.ticket!==directTicket)sonyHandoff=null;
-  if(!directTicket&&!closing)sonyDirectOffered=0;
- }
- // A direct wired session is eligible for an automatic Sony handoff once the
- // producer has published a complete RX2 cache. Keep the ticket as the
- // per-session idempotency key so status polling cannot start two navigators.
- property real sonyDirectOffered:0
- function beginSonySelection(file){
-  var bridge=app["shellAnalyzer"];
-  if(!file||!file.direct||file!==sonyHandoff||!file.name||file.ticket!==directTicket||
-     file.id!==sonyAutoTarget||closing||batchRunning||pending||!bridge||
-     typeof bridge.beginSong!=="function"||!bridge.beginSong(file)){
-   sonyHandoff=null;showToast("当前无法在 Sony 曲库定位，请检查缓存和播放状态");return;
-  }
-  locatingSong=true;
- }
- property bool locatingSong:false
- property string releaseError:""
- property bool sonySelectHx:false
- onSonyHandoffChanged:if(!sonyHandoff){locatingSong=false;sonySelectHx=false;sonyPublication.stop();sonyPublication.owner=null;}
- function sonySelectionFailed(reason){
-  sonyCatalogFile=null;
-  if(closing)releaseError=reason;
-  locatingSong=false;sonyHandoff=null;showToast(reason);
- }
- readonly property real sonyTicket:sonyWired&&typeof sessionData.sonyReady==="number"&&sessionData.sonyReady>0?sessionData.sonyReady:0
- property real sonyOffered:0
- onSonyTicketChanged:sonyHandoff=null
- readonly property string sonyTarget:visible&&page==="player"&&song.id?String(song.id):""
- // The currently playing session remains authoritative even while the user
- // is on search/list pages.  Automatic handoff uses this target; manual
- // handoff continues to require the visible player page above.
- // The backend player remains authoritative while the overlay is transitioning
- // between pages.  Do not lose the current track merely because the root item
- // is momentarily hidden during a native page animation.
- readonly property string sonyAutoTarget:song.id?String(song.id):""
- onSonyTargetChanged:if(!closing)sonyHandoff=null
- // Automatic full-file handoff is an opt-in experiment. Ordinary clicks
- // stay with the owned decoder/PCM4; the explicit menu action is unchanged.
- property bool sonyAutomaticHandoff:false
- function offerSony(){
-  var automatic=sonyAutomaticHandoff&&stockDirect&&directWired&&directTicket>0&&sessionData.active&&
-    sessionData.pcm4Open===true&&(sessionData.audioOutput==="wired"||sessionData.audioOutput==="balanced")&&
-    player&&player.running&&!player.waiting&&!player.paused;
-  if(automatic){
-   if(!sonyAutoTarget||closing||pending||batchRunning||playerMenu||analysisOpen||sessionData.outputSwitching||
-      sonyDirectOffered===directTicket)return;
-   sonyDirectOffered=directTicket;
-   requestSonyFile(true,true);
-   return;
-  }
-  if(!sonyTarget||!sonyTicket||sonyOffered===sonyTicket||!sessionData.active||closing||pending||
-     batchRunning||playerMenu||player.running||player.waiting||player.paused||sessionData.outputSwitching)return;
-  sonyOffered=sonyTicket;
-  requestSonyFile();
- }
- function requestSonyFile(direct,automatic){
-  if(sonyCatalogFile)return;
-  if(directWired&&direct!==true){showToast(stockStatus);return;}
-  if(direct===true&&(!directTicket||pending||locatingSong)){showToast("请等待有线播放稳定后重试");return;}
-  var target=direct===true?sonyAutoTarget:sonyTarget;
-  if(!target||closing||batchRunning){notice="请等待当前缓存任务完成";return;}
-  if(sonyWired&&!sonyTicket){notice=player.waiting?"正在准备整首歌曲":"请先重新选歌";return;}
-  var token={id:target,ticket:direct===true?directTicket:sonyTicket,direct:direct===true,
-             automatic:automatic===true,accepted:automatic===true,until:Date.now()+180000};
-  sonyHandoff=token;
-  lookupSonyFile(token);
- }
- Timer {id:sonyPublication;interval:1800;property var owner:null
-  onTriggered:{var token=owner;owner=null;if(token&&token===app.sonyHandoff)app.lookupSonyFile(token);}
- }
- function awaitSonyPublication(token){
-  if(!token||token!==sonyHandoff||!token.awaiting||!token.direct||!directTicket||token.ticket!==directTicket)return;
-  var waiting={id:token.id,ticket:token.ticket,direct:true,until:token.until,awaiting:true,accepted:true};
-  sonyHandoff=waiting;sonyPublication.interval=1800;sonyPublication.owner=waiting;sonyPublication.restart();
- }
- function lookupSonyFile(token){
-  if(token!==sonyHandoff)return;
-  if(token.direct&&(Date.now()>token.until||Date.now()<token.until-180000||!visible||closing||
-     token.id!==sonyAutoTarget||token.ticket!==directTicket||requestedOutput||batchRunning||pending||analysisOpen)){
-   sonySelectionFailed("歌曲或输出状态已变化，已取消 Sony 播放");return;
-  }
-  request("GET","sony-file/"+token.id,null,function(code,text){
-   if(sonyHandoff!==token||(token.direct?sonyAutoTarget:sonyTarget)!==token.id||
-      (token.direct?directTicket:sonyTicket)!==token.ticket||closing)return;
-   if(token.direct&&Date.now()>token.until){sonySelectionFailed("等待完整缓存超时，继续当前播放");return;}
-   if(code===202&&token.direct){
-    if(token.accepted||token.automatic){token.accepted=true;sonyHandoff=token;sonyPublication.interval=token.automatic?250:1800;sonyPublication.owner=token;sonyPublication.restart();}
-    else sonyHandoff={id:token.id,ticket:token.ticket,direct:true,until:token.until,awaiting:true};
-    return;
-   }
-   if(code===200&&text.length<1600){
-    try{
-     var f=JSON.parse(text);
-     if(typeof f.name==="string"&&f.name.length<240&&!/[\\\/\x00-\x1f]/.test(f.name)&&
-        ((f.codec==="MP3"&&/\.mp3$/.test(f.name))||(f.codec==="FLAC"&&/\.flac$/.test(f.name)))&&
-        typeof f.rate==="number"&&f.rate>0&&f.rate<=384000){
-      if(token.direct&&(f.codec.toLowerCase()!==sessionData.stockDecoded||
-         (sessionData.stockRate>0&&sessionData.stockRate!==f.rate)))throw Error("different source");
-      sonyHandoff={id:token.id,ticket:token.ticket,direct:token.direct,name:f.name,codec:f.codec,rate:f.rate};
-      if(token.accepted)beginSonySelection(sonyHandoff);
-      return;
-     }
-    }catch(e){}
-   }
-   sonyHandoff=null;notice="未确认完整缓存，请先将歌曲缓存到 MUSIC/NetEase";
-  });
- }
+ readonly property bool transportPlaying:!!((player.running||player.waiting)&&!player.paused)
+ readonly property real playbackDuration:song.duration||0
+ readonly property real currentPosition:player.elapsed||0
  property bool analysisOpen:false
  property var analysisSony:null
  function openAnalyzer(provider){
@@ -2872,7 +2528,7 @@ Rectangle {
   // A response may outlive a hold, a page transition, or a later poll.
   var ticket={};
   panel.outputRequest=ticket;
-  request("GET","analysis-sony",null,function(code,text){
+  request("GET","analysis-pcm",null,function(code,text){
    if(!panel||analyzerLoader.item!==panel||!app.analysisSony||panel.outputRequest!==ticket)return;
    panel.outputRequest=null;
    panel.outputReply(code,text,series,previous);
@@ -2900,63 +2556,17 @@ Rectangle {
  }
  Rectangle {anchors.fill:parent;visible:playerMenu;z:28;color:curtain
   MouseArea {anchors.fill:parent;onClicked:playerMenu=false}
-  Rectangle {x:16;y:788-height;width:448;height:app.directWired?556:492;radius:28;color:sheetInk;border.color:menuEdge;border.width:1
+  Rectangle {x:16;y:788-height;width:448;height:app.directWired?492:428;radius:28;color:sheetInk;border.color:menuEdge;border.width:1
    MouseArea {anchors.fill:parent}
    Rectangle {x:201;y:14;width:46;height:5;radius:3;color:"#68ffffff"}
    Column {x:16;y:30;width:416;spacing:4
-   Rectangle {visible:app.directWired;width:416;height:60;radius:app.groupRadius;color:directSony.pressed?menuPressed:"transparent"
-    Loader {x:18;y:16;width:28;height:28;sourceComponent:glyph;property string symbol:"play";property color ink:app.directTicket?accent:secondary}
-    Text {x:64;width:344;anchors.verticalCenter:parent.verticalCenter;font.family:app.uiFont;font.pixelSize:app.rowType;color:app.directTicket?primary:secondary;text:"交给 Sony 原厂播放"}
-    MouseArea {id:directSony;objectName:"CloudSonyPlayCached";anchors.fill:parent;onClicked:{playerMenu=false;app.requestSonyFile(true)}}
-   }
-   Repeater {model:["播放队列","歌词","封面浏览","音量","分析",app.directWired?"查看解码状态":"用 Sony 播放缓存歌曲","取消"]
-    Rectangle {width:416;height:60;radius:app.groupRadius;color:choice.pressed?menuPressed:index===6?menuSurface:"transparent"
+   Repeater {model:["播放队列","歌词","封面浏览","音量","分析","查看解码状态","取消"]
+    Rectangle {visible:index!==5||app.directWired;width:416;height:60;radius:app.groupRadius;color:choice.pressed?menuPressed:index===6?menuSurface:"transparent"
       Loader {visible:index!==6;x:18;y:16;width:28;height:28;sourceComponent:glyph;property string symbol:["queue","lyrics","coverflow","volume","analysis","play","close"][index];property color ink:accent}
       Text {font.family:app.uiFont;x:index===6?0:64;width:index===6?416:345;horizontalAlignment:index===6?Text.AlignHCenter:Text.AlignLeft;anchors.verticalCenter:parent.verticalCenter;text:modelData;color:primary;font.pixelSize:app.rowType}
       Rectangle {x:64;y:59;width:334;height:1;color:line;visible:index<5}
-      MouseArea {id:choice;objectName:index===4?"CloudAnalysisAction":index===5?"CloudSonyHandoff":"";anchors.fill:parent;onClicked:{playerMenu=false;if(index===0){go("queue","播放队列");rows=sessionData.queue||[];}else if(index===1)go("lyrics","歌词");else if(index===2)openFlow();else if(index===3)showVolume(player.volume);else if(index===4)app.openAnalyzer(null);else if(index===5)app.requestSonyFile();}}}
+      MouseArea {id:choice;objectName:index===4?"CloudAnalysisAction":index===5?"CloudDecodeStatus":"";anchors.fill:parent;onClicked:{playerMenu=false;if(index===0){go("queue","播放队列");rows=sessionData.queue||[];}else if(index===1)go("lyrics","歌词");else if(index===2)openFlow();else if(index===3)showVolume(player.volume);else if(index===4)app.openAnalyzer(null);else if(index===5)app.showToast(app.stockStatus);}}}
    }
-   }
-  }
- }
- Loader {
-  anchors.fill:parent;active:!!app.sonyHandoff;z:90
-  sourceComponent:Component {
-   Rectangle {
-    color:curtain
-    property var file:app.sonyHandoff||({})
-    MouseArea {anchors.fill:parent;onClicked:app.sonyHandoff=null}
-    Rectangle {
-     x:16;y:300;width:448;height:480;radius:28;color:sheetInk;border.color:menuEdge
-     MouseArea {anchors.fill:parent}
-     Text {x:24;y:26;font.family:app.uiFont;font.pixelSize:29;font.bold:true;color:primary;text:"Sony 原厂播放"}
-     Text {x:24;y:84;width:400;height:96;font.family:app.uiFont;font.pixelSize:23;color:primary;wrapMode:Text.WrapAnywhere;maximumLineCount:3;elide:Text.ElideMiddle;textFormat:Text.PlainText;text:parent.parent.file.name||(parent.parent.file.awaiting?app.song.name||"当前歌曲":"正在核对缓存文件…")}
-     Text {x:24;y:188;width:400;elide:Text.ElideRight;font.family:app.uiFont;font.pixelSize:19;color:accent;text:parent.parent.file.rate?parent.parent.file.codec+"  ·  "+(parent.parent.file.rate/1000)+" kHz"+(app.hxHint?"  /  "+app.hxHint:""):""}
-     Text {x:24;y:238;width:400;wrapMode:Text.Wrap;font.family:app.uiFont;font.pixelSize:21;color:secondary;text:parent.parent.file.awaiting?
-      (parent.parent.file.accepted?"正在等待完整缓存。确认曲库已收录后，Sony 将从头播放。可随时取消。":"请确认 Sony 音量。下载期间继续用网易云播放。缓存完成且曲库已收录后，自动交给 Sony 从头播放。最多等待 3 分钟。"):parent.parent.file.direct?
-      (app.locatingSong?"正在核对 Sony 曲库，找到同一首后将从头播放…":"请先确认 Sony 音量。只播放 Sony 曲库已识别的完整缓存，歌曲将从头开始，播放和音效由 Sony 控制。"):
-      "请先确认 Sony 音量。返回后打开「文件夹 → 内部存储器 → MUSIC → NetEase」，点选上面的文件。播放和音效由 Sony 控制。"}
-     Rectangle {
-      x:20;y:334;width:408;height:52;radius:10;color:hxOptIn.pressed?menuPressed:menuSurface
-      visible:!!app.sonyHandoff&&app.sonyHandoff.direct&&!!(app.dspRequested&1)&&
-              !!(app.dspLaunched&1)&&[44100,48000].indexOf(app.sessionData.stockRate)>=0
-      Text {anchors.centerIn:parent;font.family:app.uiFont;font.pixelSize:18;color:app.sonySelectHx?accent:primary
-       text:(app.sonySelectHx?"✓  ":"○  ")+"本曲打开 Sony HX 页时按建议切换预设"}
-      MouseArea {id:hxOptIn;objectName:"CloudSonySelectHx";anchors.fill:parent
-       enabled:!app.closing&&!app.locatingSong&&!!app.sonyHandoff&&!app.sonyHandoff.accepted
-       onClicked:app.sonySelectHx=!app.sonySelectHx}
-     }
-     Row {x:20;y:394;spacing:12
-      Repeater {model:["取消",app.sonyHandoff&&app.sonyHandoff.awaiting?"缓存后交接":app.sonyHandoff&&app.sonyHandoff.direct?"交给 Sony 播放":"退出并返回 Sony"]
-       Rectangle {width:index?252:144;height:64;radius:app.groupRadius;color:touch.pressed?menuPressed:menuSurface
-        Text {anchors.centerIn:parent;font.family:app.uiFont;font.pixelSize:22;color:!touch.enabled?secondary:(index?accent:primary);text:index&&!touch.enabled?"请稍候…":modelData}
-        MouseArea {id:touch;objectName:index?"CloudSonyReturn":"CloudSonyCancel";anchors.fill:parent;enabled:index===0||!!(app.sonyHandoff&&(app.sonyHandoff.name||app.sonyHandoff.awaiting&&!app.sonyHandoff.accepted)&&app.sonyHandoff.id===app.sonyTarget&&!app.batchRunning&&!app.closing&&!app.locatingSong)
-         onClicked:{var file=app.sonyHandoff;if(index&&file.direct){if(file.awaiting)app.awaitSonyPublication(file);else app.beginSonySelection(file);return;}app.sonyHandoff=null;if(index)app.closeApp(true,file)}
-        }
-       }
-      }
-     }
-    }
    }
   }
  }

@@ -1,4 +1,4 @@
-# Retained platform transaction: offline tests
+# Archived platform transaction rollback tests
 
 Run these tests from `installer/tests/retained_platform/`.
 No author-specific path, device archive, account data or installation driver is
@@ -24,12 +24,14 @@ python -B test_retained_engine.py --base /path/to/baseline --overlay /path/to/ne
 python -B test_retained_inode_model.py
 ```
 
-The first command runs 22 integration tests, including actual generated
-prepare/load, inherited platform evidence, canonical inode witnesses and actual
+The first command runs integration tests, including ordinary repair preparation,
+archived plan loading, inherited platform evidence, canonical inode witnesses and actual
 `finish()` rollback/cross-boot rejection paths. Only low-level device responses
 are synthetic. It does not mint a successful receipt for a failed old transaction.
 
-The second runs nine isolated generated-shell tests. To repeat only the ninth
+The second runs nine isolated tests. Historical files and inode links are seeded
+in a temporary directory. The production engine only generates rollback scripts.
+To repeat only the ninth
 guard test, append
 `--test test_current_guard_tracks_prewrite_mixed_and_foreign_engine`.
 Unix ownership and the remount predicate are explicit models on Windows;

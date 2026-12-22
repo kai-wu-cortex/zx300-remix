@@ -1,4 +1,5 @@
-"""Catalog helper additions through the real source transaction, on fake files only."""
+"""Archived catalog evidence and rollback on fake files only."""
+import json
 from copy import deepcopy
 from pathlib import Path
 import re
@@ -45,13 +46,22 @@ class Plans(unittest.TestCase):
                        blob+b'CATALOG_START\0CATALOG_SCANNER_READY\0MediaScanner8ScanFileE GetIdByFilePathE\0'
                             b'getsockopt\0/proc/self/mounts\0']
 
-    def test_opt_in_complete_pair_and_strict_absent_rows(self):
+    def test_retired_flags_fail_before_device_selection(self):
+        for option in ('--with-catalog','--with-platform-repair'):
+            argv=['source_upgrade.py','prepare','--adb','unused','--work','unused',option]
+            with patch('sys.argv',argv),patch('sys.stderr'),patch.object(upgrade,'unique') as select:
+                with self.assertRaises(SystemExit) as result:
+                    upgrade.main()
+                self.assertEqual(result.exception.code,2)
+                select.assert_not_called()
+
+    def test_retired_pair_and_strict_absent_rows(self):
         self.assertEqual(upgrade.plan_paths(self.meta),verify.ENTRY_CATALOG_PATHS)
         with self.assertRaises(ValueError):
             upgrade.plan_paths(dict(layout='entry-catalog-v1'))
         with self.assertRaises(ValueError):
-            upgrade.prepare(None,None,None,verify_fixture.COMMIT,with_catalog=True)
-        assets,pending,rows=upgrade.payload(self.previous,self.meta,self.inputs)
+            upgrade.payload(self.previous,self.meta,self.inputs)
+        assets,pending,rows=upgrade._rebuild_payload(self.previous,self.meta,self.inputs)
         self.assertEqual(len(rows),9)
         for index in (5,6):
             self.assertEqual((rows[index]['before'],rows[index]['before_size'],rows[index]['before_mode']), (None,0,0))
@@ -62,29 +72,31 @@ class Plans(unittest.TestCase):
                     rows[:5]+[dict(rows[5],before_mode=False)]+rows[6:],
                     rows[:5]+[dict(rows[5],mode=0o644)]+rows[6:]):
             with self.assertRaises(ValueError):
-                engine.generate(self.meta['id'],bad,'true',sha(pending))
-        code=engine.generate(self.meta['id'],rows,'true',sha(pending)).decode()
+                engine.generate(self.meta['id'],bad,'true',sha(pending),rollback=True)
+        with self.assertRaisesRegex(ValueError,'Retired'):
+            engine.generate(self.meta['id'],rows,'true',sha(pending))
+        code=engine.generate(self.meta['id'],rows,'true',sha(pending),rollback=True).decode()
         self.assertIn('backup/5.absent',code)
         self.assertIn('absent /'+verify.CATALOG_HELPERS[0],code)
         self.assertIn(engine.CATALOG_IDLE,code)
         self.assertEqual(assets[verify.PATHS[-1]].count(verify.CATALOG_HELPERS[0].encode()),1)
         with self.assertRaises(ValueError):
-            upgrade.payload(self.previous,self.meta,self.inputs[:5]+[b'wrong',self.inputs[6]])
+            upgrade._rebuild_payload(self.previous,self.meta,self.inputs[:5]+[b'wrong',self.inputs[6]])
         with self.assertRaises(ValueError):
-            upgrade.payload(self.previous,self.meta,self.inputs[:3]+[self.inputs[3].replace(b'sony-catalog/',b'')]+self.inputs[4:])
+            upgrade._rebuild_payload(self.previous,self.meta,self.inputs[:3]+[self.inputs[3].replace(b'sony-catalog/',b'')]+self.inputs[4:])
         for bad in (self.inputs[:5]+self.inputs[5:7][::-1],
                     self.inputs[:5]+[self.inputs[0],self.inputs[6]],
                     self.inputs[:6]+[self.inputs[0]],
                     self.inputs[:5]+[self.inputs[5].replace(b'/contents/MUSIC/ZXStream-XXXXXX',b'/tmp/stream'),self.inputs[6]]):
-            with self.assertRaises(ValueError):upgrade.payload(self.previous,self.meta,bad)
+            with self.assertRaises(ValueError):upgrade._rebuild_payload(self.previous,self.meta,bad)
         with self.assertRaises(ValueError):
-            upgrade.payload(self.previous,dict(self.meta,layout='entry-v1'),self.inputs[:5])
+            upgrade._rebuild_payload(self.previous,dict(self.meta,layout='entry-v1'),self.inputs[:5])
 
     def test_predecessor_continuity_and_second_upgrade_backups(self):
-        assets,pending,rows=upgrade.payload(self.previous,self.meta,self.inputs)
+        assets,pending,rows=upgrade._rebuild_payload(self.previous,self.meta,self.inputs)
         new=dict(id=self.meta['id'],rows=rows,pending=sha(pending),result='4'*64,engine='3'*64)
         meta=dict(self.meta,id='9'*16,sources=[self.link,new])
-        later,_,updated=upgrade.payload(self.previous,meta,self.inputs)
+        later,_,updated=upgrade._rebuild_payload(self.previous,meta,self.inputs)
         for index in (5,6):
             self.assertEqual(updated[index]['before'],rows[index]['after'])
             self.assertEqual(updated[index]['before_mode'],0o755)
@@ -100,43 +112,53 @@ class Plans(unittest.TestCase):
         for index in (5,6):
             self.assertIn(sha(verify.absent_backup(new['id'],index,rows[index]['path'])),'\n'.join(scripts))
         app=dict(meta,layout='entry-v1')
-        app_assets,_,_=upgrade.payload(self.previous,app,self.inputs[:5])
+        with self.assertRaisesRegex(ValueError,'clean build'):
+            upgrade.payload(self.previous,app,self.inputs[:5])
+        clean=self.inputs[:5]
+        clean[2]=clean[2].split(b' ZX300SonyPlaybackSession')[0]
+        clean[3]=clean[3].split(b' sony-catalog/')[0]
+        with self.assertRaisesRegex(ValueError,'clean build'):
+            upgrade.payload(self.previous,app,clean[:3]+[clean[3]+b'sonyDirectTicket']+clean[4:])
+        app_assets,_,_=upgrade.payload(self.previous,app,clean)
         self.assertIn(rows[5]['after'].encode(),app_assets[verify.PATHS[-1]])
         self.assertIn(b'.absent',app_assets[verify.PATHS[-2]])
 
-    def test_host_prepare_records_absence_without_pulling_missing_files(self):
-        device=Mock()
-        installed=dict(self.base.old)
-        device.pull.side_effect=lambda name,out:out.write_bytes(installed[name[1:]])
-        device.shell.side_effect=lambda cmd,*_: 'idle' if 'pan_name' in cmd else '32768 4096 500000'
-        with tempfile.TemporaryDirectory() as temp, \
-             patch.object(upgrade,'original',return_value=self.previous), \
-             patch.object(upgrade,'source_head',return_value=verify_fixture.COMMIT), \
-             patch.object(upgrade,'source_entry',return_value=self.inputs[4]), \
-             patch.object(upgrade,'source_folders'),patch.object(upgrade,'link_proof',return_value='8'*64), \
-             patch.object(upgrade,'verified_parent',return_value=([self.link],None)), \
-             patch.object(upgrade,'admit_before',return_value=dict(boot=verify_fixture.BEFORE,transactions=21)):
-            root=Path(temp).resolve()
-            build=root/'build';build.mkdir()
-            proof=dict(source_commit=verify_fixture.COMMIT)
-            for name,data in zip(verify.ENTRY_CATALOG_PATHS,self.inputs):
-                (build/Path(name).name).write_bytes(data)
-                proof[Path(name).name]=dict(bytes=len(data),sha256=sha(data))
-            (build/'build.json').write_bytes(canonical(proof))
-            work=root/'new'
-            upgrade.prepare(device,work,build,verify_fixture.COMMIT,verified=root/'old',with_catalog=True)
-            _,meta=upgrade.load_plan(device,work)
-            pulled=[x.args[0] for x in device.pull.call_args_list]
-            self.assertEqual(len(pulled),7)
-            for i in (5,6):
-                self.assertNotIn('/'+meta['rows'][i]['path'],pulled)
-                marker=work/'originals'/(str(i)+'.absent')
-                self.assertEqual(marker.read_bytes(),verify.absent_backup(meta['id'],i,meta['rows'][i]['path']))
+    def test_archived_absence_proofs_still_required_but_not_deployable(self):
+        assets,pending,rows=upgrade._rebuild_payload(self.previous,self.meta,self.inputs)
+        meta=dict(self.meta,rows=rows,pending=sha(pending))
+        with tempfile.TemporaryDirectory() as temp:
+            work=Path(temp)
+            (work/'originals').mkdir();(work/'new').mkdir()
+            (work/'pending').write_bytes(pending)
+            proof=dict(source_commit=meta['commit'])
+            for i,row in enumerate(rows):
+                path=row['path'];data=assets[path]
+                proof[Path(path).name]=dict(bytes=len(data),sha256=sha(data))
+                (work/'new'/str(i)).write_bytes(data)
+                if row['before'] is None:
+                    marker=work/'originals'/(str(i)+'.absent')
+                    marker.write_bytes(verify.absent_backup(meta['id'],i,path))
+                else:
+                    (work/'originals'/str(i)).write_bytes(self.base.old[path])
+            (work/'build.json').write_bytes(canonical(proof))
+            upgrade.check_artifacts(work,self.previous,meta)
+            with self.assertRaisesRegex(ValueError,'Retired'):
+                upgrade.check_artifacts(work,self.previous,meta,deploy=True)
+            meta.update(parent=sha(canonical(self.previous)),system_backup='explicit-skip')
+            (work/'plan.json').write_bytes(canonical(meta))
+            device=Mock()
+            with patch.object(upgrade,'original',return_value=self.previous), \
+                 patch.object(upgrade,'verified_parent',return_value=([self.link],None)):
+                actions=((upgrade.resume_staged,()),(upgrade.migrate,(False,)),(upgrade.restart,(False,)))
+                for operation,args in actions:
+                    with self.assertRaisesRegex(ValueError,'Retired'):
+                        operation(device,work,*args)
+                self.assertEqual(device.mock_calls,[])
             marker.write_bytes(b'wrong')
             with self.assertRaises(ValueError):upgrade.check_artifacts(work,self.previous,meta)
 
     def test_host_activation_and_rollback_verify_absence_evidence(self):
-        _,pending,rows=upgrade.payload(self.previous,self.meta,self.inputs)
+        _,pending,rows=upgrade._rebuild_payload(self.previous,self.meta,self.inputs)
         meta=dict(self.meta,rows=rows,pending=sha(pending))
         _,state,tx=upgrade.paths(meta['id'])
         digests={state+'/pending':meta['pending'],tx+'/state':sha(b'committed\n')}
@@ -168,7 +190,7 @@ class Plans(unittest.TestCase):
                  old_state+'pending':b'pending',old_state+'result':b'result'}
         for i,r in enumerate(link['rows']):records[old_tx+'backup/'+str(i)]=self.base.old[r['path']]
         link.update(pending=sha(b'pending'),result=sha(b'result'),engine=sha(b'engine\n'))
-        assets,pending,rows=upgrade.payload(self.previous,self.meta,self.inputs)
+        assets,pending,rows=upgrade._rebuild_payload(self.previous,self.meta,self.inputs)
         content=dict(self.base.old);content.update(assets)
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp)
@@ -237,8 +259,6 @@ class Engine(unittest.TestCase):
         bb=bb.replace('*/network/client|', '*/network/sony-*|*/sony-cloud-entry.sh|*/backup/4|*/backup/5|*/backup/6|*/network/client|')
         bb=bb.replace('case "$3" in\n', 'case "$3" in\n      */backup/*.absent) printf \'%s:600:0:1\\n\' "$(stat -c %s "$3")"; return;;\n')
         bb=bb.replace('cp|chmod|','rm|cp|chmod|')
-        bb=bb.replace('if test -e fail-pan', 'if test -e fail-helper && test "$2" = ./device/'+verify.CATALOG_HELPERS[1]+'; then\n'
-                      '    command mv fail-helper fault-exercised; return 84\n   fi\n   if test -e fail-pan')
         pin=patch.object(engine_fixture,'BB',bb);pin.start();self.addCleanup(pin.stop)
         (self.f.root/'pan-layout').touch()
 
@@ -250,29 +270,29 @@ class Engine(unittest.TestCase):
         self.assertIn(' ext4 ro,',self.f.mounts.read_text())
         self.assertFalse(self.f.saved.exists())
 
-    def test_commit_and_rollback_only_new_helpers(self):
-        result=self.f.execute()
-        self.assertEqual(result.returncode,0,result.stderr)
-        for i in (5,6):
-            self.assertEqual((self.f.tx/'backup'/(str(i)+'.absent')).read_bytes(),
-                             verify.absent_backup(engine_fixture.IDENT,i,self.f.rows[i]['path']))
-            self.assertFalse((self.f.tx/'backup'/str(i)).exists())
+    def committed(self):
+        f=self.f
+        (f.tx/'backup').mkdir(parents=True)
+        (f.tx/'state').write_bytes(b'committed\n')
+        (f.tx/'engine-id').write_bytes((sha(json.dumps(f.rows,sort_keys=True).encode())+'\n').encode())
+        for i,row in enumerate(f.rows):
+            p=f.device/row['path'];p.parent.mkdir(parents=True,exist_ok=True)
+            if row['before'] is None:
+                (f.tx/'backup'/(str(i)+'.absent')).write_bytes(verify.absent_backup(engine_fixture.IDENT,i,row['path']))
+            else:
+                (f.tx/'backup'/str(i)).write_bytes(p.read_bytes())
+            p.write_bytes(b'after')
+
+    def test_rollback_only_new_helpers(self):
+        self.committed()
         unrelated=self.f.device/verify.BASE/'network/unrelated';unrelated.write_bytes(b'keep')
         result=self.f.execute(rollback=True)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assert_restored()
         self.assertEqual(unrelated.read_bytes(),b'keep')
 
-    def test_second_helper_write_failure_restores_all(self):
-        (self.f.root/'fail-helper').touch()
-        result=self.f.execute()
-        self.assertNotEqual(result.returncode,0)
-        self.assertTrue((self.f.root/'fault-exercised').exists(),result.stderr)
-        self.assertEqual((self.f.tx/'state').read_text().strip(),'rolled-back',result.stderr)
-        self.assert_restored()
-
     def test_corrupted_absence_evidence_blocks_rollback(self):
-        result=self.f.execute();self.assertEqual(result.returncode,0,result.stderr)
+        self.committed()
         (self.f.tx/'backup/5.absent').write_bytes(b'wrong')
         result=self.f.execute(rollback=True)
         self.assertNotEqual(result.returncode,0)
@@ -281,12 +301,7 @@ class Engine(unittest.TestCase):
 
     def test_foreign_new_destination_is_never_overwritten_or_deleted(self):
         target=self.f.device/verify.CATALOG_HELPERS[0]
-        target.write_bytes(b'foreign')
-        result=self.f.execute();self.assertNotEqual(result.returncode,0)
-        self.assertFalse(self.f.tx.exists())
-        self.assertEqual(target.read_bytes(),b'foreign')
-        target.unlink()
-        result=self.f.execute();self.assertEqual(result.returncode,0,result.stderr)
+        self.committed()
         target.write_bytes(b'foreign')
         result=self.f.execute(rollback=True);self.assertNotEqual(result.returncode,0)
         self.assertEqual(target.read_bytes(),b'foreign')

@@ -25,7 +25,7 @@
 
 ## 路由与 Sony 原生界面
 
-普通 Rust 构建的有线输出使用经接口校验的 Sony MP3/FLAC 解码库，由 Remix 的 `cloud-player` 写入 ALSA `hw:0,4`，即 ZX300 的 `cxd3778gf-icx-lowpower`。这不是完整 SoundService 会话，也不会自动启用 Sony DSEE。该构建的在线有线歌曲需整首下载就绪，完整缓存可直接播放；普通点歌不再自动交接 Sony。未启用该固件解码路线的构建仍有 minimp3/dr_flac 软件解码实现，不能混淆不同构建的行为。源码依据和验收边界见 [PCM 播放路径](PCM_OUTPUT_PATH.md)。选择 3.5 mm 时写入 `headphone amp=smaster-se`，选择 4.4 mm 时写入 `smaster-btl`。这些枚举已在 ZX300A 实机读取确认；驱动也提供独立的 `jack status se` 与 `jack status btl`。
+普通 Rust 构建的有线输出使用经接口校验的 Sony MP3/FLAC 解码库，由 Remix 的 `cloud-player` 写入 ALSA `hw:0,4`，即 ZX300 的 `cxd3778gf-icx-lowpower`。这不是完整 SoundService 会话，也不会自动启用 Sony DSEE。该构建的在线有线歌曲需整首下载就绪，完整缓存可直接播放；点歌和切歌由网易云控制。未启用该固件解码路线的构建仍有 minimp3/dr_flac 软件解码实现，不能混淆不同构建的行为。源码依据和验收边界见 [PCM 播放路径](PCM_OUTPUT_PATH.md)。选择 3.5 mm 时写入 `headphone amp=smaster-se`，选择 4.4 mm 时写入 `smaster-btl`。这些枚举已在 ZX300A 实机读取确认；驱动也提供独立的 `jack status se` 与 `jack status btl`。
 
 选择菜单只保存本应用的输出偏好，不永久覆盖 Sony 的耳机路由。接口切换仅关闭当前解码器，保留歌曲下载、封面及歌词，新解码器在首次出声前收到恢复进度与暂停状态。打开前核对 PCM4 设备名和播放端口占用情况。保存混音器状态后先静音，再设置放大器，确认参数和耳机匹配后淡入。驱动拒绝参数或设备繁忙时停止本次启动，不切往 PCM0。正常结束且端口未变时恢复混音器。检测到拔出、双插、选错接口或读数异常时停止并保留进度，重新插入后需手动继续。驱动上报插拔有延迟，极快的同类重插可能无法识别。播放器退出最多等待 2 秒完成恢复，其他后台任务仍使用原有的较短取消期限。
 

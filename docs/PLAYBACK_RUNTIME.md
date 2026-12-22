@@ -37,7 +37,7 @@
 | 电源接口写入失败 | 间隔 500 毫秒再试。超过上一次成功申请的有效期，不再报告持有 |
 | 有线输出 | 先完整保存混音器状态，音量归零后切换耳放并逐项读回。恢复时最后才恢复音量。若设备不能确认恢复，记录错误并尽量维持静音 |
 
-保留独立解码进程，沿用 minimp3 和 dr_flac。有线输出经系统 ALSA 和 Sony S-Master，蓝牙在线输出通过 PAN 与 A2DP 共存后端。Sony 原厂蓝牙发送服务仍只用于缓存播放。系统调度接口不代表 SoundService 已经接管在线解码。更多限制和采样方法见[息屏在线播放](SCREEN_OFF_STREAMING.md)。
+独立进程 `cloud-player` 负责解码。普通 Rust 构建的有线播放使用已校验的固件解码库，在线歌曲等文件完整后再打开。软件解码路径使用 minimp3 和 dr_flac。有线输出经系统 ALSA 和 Sony S-Master，蓝牙在线输出通过 PAN 与 A2DP 共存后端。Sony 原厂蓝牙发送服务仍只用于缓存播放。具体条件见 [PCM 播放路径](PCM_OUTPUT_PATH.md) 和 [息屏在线播放](SCREEN_OFF_STREAMING.md)。
 
 ## 可重复验证
 

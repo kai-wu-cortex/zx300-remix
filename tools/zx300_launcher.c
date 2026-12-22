@@ -112,33 +112,15 @@ static bool audio_idle(void){return audio_idle_checked(false);}
 /* Reuse the existing UI identity check. Never enumerate /proc on an art request. */
 static pid_t sony_ui_pid;
 #define ZX_SONY_UI_PID sony_ui_pid
-static bool sony_keys_released;
-#define ZX_SONY_KEYS_RELEASED sony_keys_released
-#include "sony_release_keys.h"
+static bool cloud_keys_released;
 #endif
 #include "native-cloud/analyzer_link.h"
-#ifdef ZX_SONY_CATALOG_LAB
-static bool online_busy(void);
-static bool online_begin(int progress);
-static void online_tick(void);
-static bool online_cancel(void);
-static bool online_grant_safe(void);
-static bool online_cacheable(void);
-static bool online_prefetch_position(unsigned *position,int *duration);
-#endif
-static bool cloud_owns_keys(bool active){
-#ifdef ZX_SONY_CATALOG_LAB
-    return active&&!online_busy();
-#else
-    return active;
-#endif
-}
 #include "native-cloud/service.h"
 #ifdef ZX_STOCK_DIRECT
 #include <sound/asound.h>
 #include "native-cloud/output_policy.h"
-/* The saved routing preference survives unplugging. Only read the mixer,
- * before closing the player and again after release. Sony owns its volume. */
+/* Report the physical jack to the read-only analyzer, independent of the
+ * saved output preference. */
 static int sony_jack_enum(int fd,const char *name){
     struct snd_ctl_elem_value v={0};
     v.id.iface=SNDRV_CTL_ELEM_IFACE_MIXER;
@@ -155,15 +137,7 @@ static int sony_jack_snapshot(bool *balanced){
     if(output_jack_ok(true,se,btl)){*balanced=true;return btl;}
     return 0;
 }
-static int sony_jack_kind(bool balanced){
-    bool actual=false;
-    int kind=sony_jack_snapshot(&actual);
-    return actual==balanced?kind:0;
-}
 #define ZX_ANALYZER_JACK 1
-#endif
-#ifdef ZX_SONY_CATALOG_LAB
-#include "native-cloud/sony_online_lab.h"
 #endif
 #include "native-cloud/analyzer_service.h"
 #define ZX_WAVE
@@ -234,9 +208,6 @@ static void keyboard_lost(int *fd,struct launcher_keys *keys)
      * Give up playback before accepting another input source or session. */
     if(native.active||native.player)native_close();
     launcher_keys_reset(keys,*fd);
-#ifdef ZX_SONY_RELEASE_KEYS_H
-    sr_keys_bind(-1,NULL);
-#endif
     if(*fd>=0)close(*fd);
     *fd=-1;
 }
@@ -308,20 +279,19 @@ int main(void)
 #endif
         az_drain();wave_tick();apple_tick();
         /* Do not allow /open to race an existing UI reload. */
-#ifdef ZX_SONY_KEYS_RELEASED
-        sony_keys_released=fd>=0&&!keys.grabbed&&!keys.passing_power;
+#ifdef ZX_STOCK_DIRECT
+        cloud_keys_released=fd>=0&&!keys.grabbed&&!keys.passing_power;
 #endif
         if(listener>=0)cloud_accept(listener,inject_child||fd<0);
         if(!native.active)keys.passing_power=false;
-        bool take_keys=cloud_owns_keys(native.active);
-        if(fd>=0 && keys.grabbed!=(take_keys&&!keys.passing_power)) {
-            if(!launcher_keys_grab(&keys,fd,take_keys,&native.hold,native.key_down)){
+        if(fd>=0 && keys.grabbed!=(native.active&&!keys.passing_power)) {
+            if(!launcher_keys_grab(&keys,fd,native.active,&native.hold,native.key_down)){
                 keyboard_lost(&fd,&keys);
                 continue;
             }
             /* Close the gap between /open's first idle check and the grab.
              * An already playing decoder may own PCM during power handoff. */
-            if(take_keys&&!native.player&&!audio_idle()){native_close();continue;}
+            if(native.active&&!native.player&&!audio_idle()){native_close();continue;}
         }
         if (fd < 0) {
             fd = keyboard();
@@ -330,9 +300,6 @@ int main(void)
                 keyboard_lost(&fd,&keys);
                 continue;
             }
-#ifdef ZX_SONY_RELEASE_KEYS_H
-            sr_keys_bind(fd,&keys);
-#endif
         }
         /* Local cover requests arrive in bursts. Wake on the next pending
          * request instead of charging 50 ms per image. Still accept only one
@@ -344,7 +311,7 @@ int main(void)
         struct input_event e;
         int rc;
         while ((rc=launcher_key_read(fd,&e))>0) {
-            enum launcher_key_action action=launcher_key_route(&keys,cloud_owns_keys(native.active),&e);
+            enum launcher_key_action action=launcher_key_route(&keys,native.active,&e);
             if(action==ZX_KEY_RESYNC){
                 if(!launcher_keys_sync(&keys,fd,&native.hold,native.key_down))rc=-1;
                 break;
